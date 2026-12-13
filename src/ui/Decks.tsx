@@ -178,6 +178,8 @@ export function DeckList({
   cards,
   onChange,
   onSelect,
+  onShare,
+  onImport,
   onBack,
 }: {
   decks: Deck[];
@@ -185,6 +187,8 @@ export function DeckList({
   cards: CardDef[];
   onChange: (d: Deck[]) => void;
   onSelect: (id: string) => void;
+  onShare: (d: Deck) => void;
+  onImport: () => void;
   onBack: () => void;
 }) {
   const [editing, setEditing] = useState<Deck | null>(null);
@@ -211,12 +215,15 @@ export function DeckList({
           ←
         </button>
         <h2>Mazzi</h2>
+        <button className="btn small" onClick={onImport} title="Importa un mazzo da un link o un codice">
+          Importa
+        </button>
         <button className="btn small" onClick={() => setEditing({ id: newId(), name: 'Nuovo mazzo', cards: [] })}>
           + Nuovo
         </button>
       </div>
       <div className="page">
-        <p className="muted small">Un mazzo ha {CONFIG.deckSize} personaggi diversi, scelti liberamente dal catalogo. Il mazzo con ★ è quello con cui giochi.</p>
+        <p className="muted small">Un mazzo ha {CONFIG.deckSize} carte diverse, scelte liberamente dal catalogo. Il mazzo con ★ è quello con cui giochi. Con «Condividi» mandi un mazzo a qualcuno con un link.</p>
         {decks.map((d) => {
           const valid = d.cards.length === CONFIG.deckSize && d.cards.every((c) => byCode.has(c));
           const avg = valid ? (d.cards.reduce((a, c) => a + byCode.get(c)!.cost, 0) / d.cards.length).toFixed(1) : '—';
@@ -231,27 +238,32 @@ export function DeckList({
                   {d.cards.length}/{CONFIG.deckSize} carte · Costo medio {avg} {valid ? '' : '· incompleto'}
                 </div>
               </div>
-              <button className="btn small" onClick={() => setEditing(d)}>
-                Modifica
-              </button>
-              <button className="btn small" onClick={() => setEditing({ ...d, id: newId(), name: `${d.name} (copia)` })} title="Duplica">
-                ⧉
-              </button>
-              {decks.length > 1 && (
-                <button
-                  className="btn small danger"
-                  onClick={() => {
-                    if (confirm(`Eliminare il mazzo «${d.name}»?`)) {
-                      const rest = decks.filter((x) => x.id !== d.id);
-                      onChange(rest);
-                      if (activeId === d.id) onSelect(rest[0].id);
-                    }
-                  }}
-                  title="Elimina"
-                >
-                  ✕
+              <div className="deck-actions">
+                <button className="btn small" onClick={() => setEditing(d)}>
+                  Modifica
                 </button>
-              )}
+                <button className="btn small" onClick={() => onShare(d)} title="Condividi con un link">
+                  Condividi
+                </button>
+                <button className="btn small" onClick={() => setEditing({ ...d, id: newId(), name: `${d.name} (copia)` })} title="Duplica">
+                  ⧉
+                </button>
+                {decks.length > 1 && (
+                  <button
+                    className="btn small danger"
+                    onClick={() => {
+                      if (confirm(`Eliminare il mazzo «${d.name}»?`)) {
+                        const rest = decks.filter((x) => x.id !== d.id);
+                        onChange(rest);
+                        if (activeId === d.id) onSelect(rest[0].id);
+                      }
+                    }}
+                    title="Elimina"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
             </div>
           );
         })}

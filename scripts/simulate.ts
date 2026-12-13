@@ -2,12 +2,14 @@
 //
 //   npm run sim -- --report all --matches 400 --seed 1
 //   npm run sim -- --report mixed --matches 3000 --bonus argento=1,oro=2 --cost oro=-1
+//   npm run sim -- --report duel --level hard --vs normal --matches 200
 //
-// Rapporti: rarity | cards | mixed | repeat | all
+// Rapporti: rarity | cards | mixed | repeat | duel | all (duel solo se chiesto)
 import { CARDS, OFFICIAL_OVERRIDES, applyOverrides } from '../src/data/catalog';
 import { THREATS } from '../src/data/threats';
-import { botDeckFor, type BotLevel } from '../src/engine/bot';
+import { HARD, botDeckFor, chooseBotPlays, type BotLevel } from '../src/engine/bot';
 import { buildDb } from '../src/engine/effects/compile';
+import { createGame, playTurn } from '../src/engine/game';
 import { makeRng } from '../src/engine/rng';
 import { playMatch } from '../src/engine/sim';
 import { RARITY_NAMES } from '../src/engine/theme';
@@ -22,6 +24,12 @@ const report = arg('report', 'all');
 const matches = Number(arg('matches', '400'));
 const seed = Number(arg('seed', '1'));
 const level = arg('level', 'normal') as BotLevel;
+const vs = arg('vs', 'normal') as BotLevel;
+// Per provare il bot «Difficile»: --hard worlds=8,cands=6,beam=3,depth=6
+for (const part of arg('hard', '').split(',').filter(Boolean)) {
+  const [k, v] = part.split('=');
+  if (k in HARD) (HARD as Record<string, number>)[k] = Number(v);
+}
 
 const rarityByName = (n: string): Rarity | undefined => {
   const k = Object.entries(RARITY_NAMES).find(([, v]) => v.toLowerCase() === n.toLowerCase());
@@ -142,10 +150,54 @@ function repeatReport() {
   if (!ok) process.exitCode = 1;
 }
 
+/** Due livelli di bot uno contro l'altro: ogni coppia di mazzi si gioca due
+ *  volte, scambiando chi ha quale mazzo e quale lato. */
+function duelReport() {
+  console.log(`\n== duel: bot ${level} contro bot ${vs} (${matches} coppie di mazzi, ${matches * 2} partite) ==`);
+  console.log(`   impostazioni Difficile: ${JSON.stringify(HARD)}`);
+  const time: Record<string, { ms: number; n: number; max: number }> = {};
+  const think = (g: ReturnType<typeof createGame>, side: 0 | 1, lv: BotLevel, tag: string) => {
+    const t = performance.now();
+    const p = chooseBotPlays(g, side, lv);
+    const dt = performance.now() - t;
+    const st = (time[tag] ??= { ms: 0, n: 0, max: 0 });
+    st.ms += dt;
+    st.n++;
+    st.max = Math.max(st.max, dt);
+    return p;
+  };
+  let score = 0;
+  for (let i = 0; i < matches; i++) {
+    const a = randomDeck();
+    const b = randomDeck();
+    for (const swap of [false, true]) {
+      const lv: [BotLevel, BotLevel] = swap ? [vs, level] : [level, vs];
+      const g = createGame(db, { decks: [a, b], seed: seed * 7919 + i });
+      g.rt.quiet = true;
+      let guard = 0;
+      while (g.s.phase !== 'over' && guard++ < 20) {
+        const p0 = think(g, 0, lv[0], swap ? 'B' : 'A');
+        const p1 = think(g, 1, lv[1], swap ? 'A' : 'B');
+        playTurn(g, [p0.plays, p1.plays], [p0.acts, p1.acts], [p0.moves ?? [], p1.moves ?? []]);
+      }
+      score += scoreOf(g.s.result!.winner, swap ? 1 : 0);
+    }
+    if ((i + 1) % 20 === 0) process.stderr.write(`  ${i + 1}/${matches}\r`);
+  }
+  const n = matches * 2;
+  const se = Math.sqrt(0.25 / n);
+  console.log(`${level} vince ${pct(score / n)} contro ${vs} (± ${pct(1.96 * se)} al 95%)`);
+  for (const [tag, lv] of [['A', level], ['B', vs]] as const) {
+    const st = time[tag];
+    console.log(`  tempo per turno, ${lv}: media ${(st.ms / st.n).toFixed(1)} ms, massimo ${st.max.toFixed(0)} ms`);
+  }
+}
+
 const t0 = Date.now();
 console.log(`Simulatore ALEA — ${matches} partite, seme ${seed}, bot ${level}`);
 if (bonus.size || costAdj.size) console.log(`Ritocchi: Influenza ${[...bonus].map(([r, v]) => `${RARITY_NAMES[r]} ${v >= 0 ? '+' : ''}${v}`).join(', ') || '—'}; Costo ${[...costAdj].map(([r, v]) => `${RARITY_NAMES[r]} ${v >= 0 ? '+' : ''}${v}`).join(', ') || '—'}`);
 if (report === 'rarity' || report === 'all') rarityReport();
 if (report === 'cards' || report === 'mixed' || report === 'all') mixedAndCards(report !== 'mixed', report !== 'cards');
 if (report === 'repeat' || report === 'all') repeatReport();
+if (report === 'duel') duelReport();
 console.log(`\nFatto in ${((Date.now() - t0) / 1000).toFixed(1)} s.`);

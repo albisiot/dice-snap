@@ -115,9 +115,11 @@ export function cardPlainText(c: CardDef): string {
 // ---------- Controllo dei limiti ----------
 
 export function validateSpec(spec: EffectSpec): string | null {
-  if (!spec || typeof spec !== 'object') return 'Effetto non valido.';
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return 'Effetto non valido.';
+  // Object.hasOwn: «constructor», «toString»… non sono modelli (le modifiche possono arrivare da un link).
+  if (typeof spec.template !== 'string' || !Object.hasOwn(TEMPLATES, spec.template)) return `Modello sconosciuto: ${String(spec.template)}.`;
   const t = TEMPLATES[spec.template];
-  if (!t) return `Modello sconosciuto: ${spec.template}.`;
+  if (spec.params !== undefined && (spec.params === null || typeof spec.params !== 'object' || Array.isArray(spec.params))) return `Parametri non validi per ${t.label}.`;
   const params = spec.params ?? {};
   for (const k of Object.keys(params)) {
     if (!t.params.some((d) => d.key === k)) return `Parametro sconosciuto «${k}» per ${t.label}.`;
@@ -134,13 +136,14 @@ export function validateSpec(spec: EffectSpec): string | null {
   }
   if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
   if (spec.limit !== undefined) {
-    if (!LIMIT_TEXT[spec.limit]) return `Limite sconosciuto: ${spec.limit}.`;
+    if (typeof spec.limit !== 'string' || !Object.hasOwn(LIMIT_TEXT, spec.limit)) return `Limite sconosciuto: ${String(spec.limit)}.`;
     if (!TRIGGERS.some((tr) => tr.v === spec.on)) return '«Una volta per turno» e «una volta per partita» valgono solo per le reazioni («Quando…»).';
   }
   if (spec.on !== undefined && spec.on !== 'arrive') {
     if (!t.act) return `${t.label}: solo i modelli «All'arrivo» possono scattare in altri momenti.`;
     if (!ON_MOMENTS.some((m) => m.v === spec.on)) return `Momento sconosciuto: ${spec.on}.`;
   }
+  if (spec.onEach !== undefined && typeof spec.onEach !== 'boolean') return '«Per ogni…» deve essere vero o falso.';
   if (spec.onCost !== undefined && (!Number.isInteger(spec.onCost) || spec.onCost < 0 || spec.onCost > 6)) return 'Il costo di attivazione va da 0 a 6.';
   if (spec.ef !== undefined && spec.ef !== 'none') {
     const trig = TRIGGERS.find((x) => x.v === spec.on);

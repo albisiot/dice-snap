@@ -65,6 +65,8 @@ select {
   min-height: 100vh;
   display: flex;
   justify-content: center;
+  /* App installata su iPhone: niente contenuti sotto la barra di stato. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 
 .app {
@@ -1028,7 +1030,20 @@ select {
 .deck-item {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+}
+
+.deck-item .grow {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+/* Sui telefoni stretti i pulsanti scendono tutti insieme sotto il nome. */
+.deck-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
 }
 
 /* ---------- editor ---------- */
@@ -1179,4 +1194,64 @@ select {
 .zevent.shown {
   border-style: solid;
   animation: flash 0.6s ease-out;
+}
+
+/* ---------- app installabile ---------- */
+
+.install-hint {
+  text-align: center;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin: 0;
+}
+
+/* ---------- condivisione ---------- */
+
+.share-box {
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.share-link {
+  width: 100%;
+  resize: vertical;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.check input {
+  margin-top: 2px;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: min(92vw, 480px);
+  background: var(--panel);
+  border: 1px solid var(--gold2);
+  border-radius: 12px;
+  padding: 10px 14px;
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  animation: rise 0.18s ease;
+  cursor: pointer;
+}
+
+.toast.bad {
+  border-color: #ff9b9b;
 }

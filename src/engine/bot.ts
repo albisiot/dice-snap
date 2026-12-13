@@ -1,9 +1,9 @@
 // Il bot (sezione 10). «Goloso»: prova ogni carta in ogni rione su una copia della partita,
 // tiene la giocata che migliora di più il punteggio e ripete finché ci sono Dadi.
 import { CONFIG } from './config';
-import { canMoveInto, card, cloneG, other } from './core';
+import { canMoveInto, card, cloneG, computeBoard, other } from './core';
 import { botDecider, scoreFor } from './deciders';
-import { canActivateNow, canMoveNow, resolveTurn, validatePlays } from './game';
+import { canActivateNow, canMoveNow, playTurn, resolveTurn, validatePlays } from './game';
 import { hashSeed, makeRng } from './rng';
 import type { Db, G, Move, Play, Rarity, Side } from './types';
 
@@ -12,7 +12,11 @@ export type BotLevel = 'easy' | 'normal' | 'hard';
 export const BOT_LEVELS: { v: BotLevel; label: string; help: string }[] = [
   { v: 'easy', label: 'Facile', help: 'Gioca a caso fra le giocate valide.' },
   { v: 'normal', label: 'Normale', help: 'Goloso: sceglie la giocata che migliora di più il tabellone.' },
-  { v: 'hard', label: 'Difficile', help: "Goloso, e tiene conto delle carte avversarie che ha visto." },
+  {
+    v: 'hard',
+    label: 'Difficile',
+    help: 'Pensa fino alla fine della partita: confronta più piani, immagina cosa potresti avere in mano (non guarda le tue carte) e gioca Eventi e reazioni al momento giusto.',
+  },
 ];
 
 export interface BotPlan {
@@ -147,11 +151,149 @@ function randomPlan(g: G, side: Side): BotPlan {
   return { plays, acts };
 }
 
+// ---------- «Difficile»: guarda avanti ----------
+//
+// 1. Candidati: il piano goloso, più i migliori trovati con una ricerca «a
+//    fascio» (tiene i 3 piani parziali migliori a ogni carta aggiunta: così
+//    trova le coppie che valgono solo insieme, come Evento + reazione).
+// 2. Mondi: copie della partita in cui la mano avversaria non vista è
+//    rimescolata con il suo mazzo, e anche l'ordine dei mazzi è ignoto. Il bot
+//    non sbircia: in ogni mondo l'avversario gioca il suo piano goloso.
+// 3. Ogni candidato si gioca in ogni mondo fino alla fine della partita (turni
+//    seguenti con una regola veloce) e vince quello col punteggio medio migliore.
+
+export const HARD = { worlds: 6, cands: 10, beam: 4, depth: 6 };
+
+function shuffleIn<T>(a: T[], rnd: () => number) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+}
+
+/** Un mondo possibile, visto da side: mano avversaria non vista e mazzi rimescolati. */
+function determinize(g: G, side: Side, w: number): G {
+  const g2 = cloneG(g, { quiet: true, deciders: [botDecider, botDecider] });
+  const rnd = makeRng(hashSeed(g.s.rng, side, g.s.turn, 'world', w));
+  const seen = new Set(g.s.sides[side].seen.flatMap((x) => x.codes ?? []));
+  const fs = g2.s.sides[other(side)];
+  const hidden = fs.hand.filter((h) => !seen.has(h.code));
+  // In ordine alfabetico prima di mescolare: il mondo dipende solo da quali carte
+  // l'avversario ha fra mano e mazzo, non da quali ha davvero in mano.
+  const pool = [...hidden.map((h) => h.code), ...fs.deck].sort();
+  shuffleIn(pool, rnd);
+  hidden.forEach((h, i) => {
+    h.code = pool[i];
+  });
+  fs.deck = pool.slice(hidden.length);
+  const own = g2.s.sides[side].deck.sort();
+  shuffleIn(own, rnd);
+  g2.s.rng = hashSeed(g.s.rng, side, g.s.turn, 'rng', w);
+  return g2;
+}
+
+/** Regola veloce per i turni futuri: ogni carta, dalla più forte, nel rione dove si sta peggio. */
+function quickPlan(g: G, side: Side): Play[] {
+  const foe = other(side);
+  const b = computeBoard(g);
+  const margin = [0, 1, 2].map((z) => (g.s.zones[z].destroyed ? Infinity : b.totals[z][side] - b.totals[z][foe]));
+  const pres = (hid: number) => {
+    const hc = g.s.sides[side].hand.find((h) => h.hid === hid)!;
+    return card(g, hc.code).presence + hc.presMod;
+  };
+  const hand = g.s.sides[side].hand.slice().sort((a, c) => pres(c.hid) - pres(a.hid));
+  const plays: Play[] = [];
+  for (const hc of hand) {
+    const zones = [0, 1, 2].filter((z) => margin[z] !== Infinity).sort((a, c) => margin[a] - margin[c]);
+    for (const z of zones) {
+      const trial = [...plays, { hid: hc.hid, zone: z }];
+      if (!validatePlays(g, side, trial)) {
+        plays.push({ hid: hc.hid, zone: z });
+        margin[z] += pres(hc.hid);
+        break;
+      }
+    }
+  }
+  return plays;
+}
+
+function rollout(g: G, side: Side, maxTurns: number): number {
+  for (let n = 0; g.s.phase !== 'over' && n < maxTurns; n++) playTurn(g, [quickPlan(g, 0), quickPlan(g, 1)]);
+  return scoreFor(g, side);
+}
+
+const playsKey = (plays: Play[]) => plays.map((p) => `${p.hid}@${p.zone}`).sort().join(',');
+const planKey = (p: BotPlan) => `${playsKey(p.plays)}|${p.acts.slice().sort().join(',')}|${(p.moves ?? []).map((m) => `${m.uid}@${m.zone}`).sort().join(',')}`;
+
+/** Ricerca a fascio sulle carte da giocare (attivazioni e spostamenti presi dal piano goloso). */
+function beamPlans(g: G, side: Side, foePlays: Play[], base: BotPlan, width: number): BotPlan[] {
+  const { acts } = base;
+  const moves = base.moves ?? [];
+  const hand = g.s.sides[side].hand;
+  let frontier: { plays: Play[]; score: number }[] = [{ plays: [], score: simulate(g, side, [], acts, foePlays, moves) }];
+  const all = [...frontier];
+  const tried = new Set([playsKey([])]);
+  for (let step = 0; step < hand.length && frontier.length; step++) {
+    const next: { plays: Play[]; score: number }[] = [];
+    for (const node of frontier) {
+      for (const hc of hand) {
+        if (node.plays.some((p) => p.hid === hc.hid)) continue;
+        for (let z = 0; z < CONFIG.zones; z++) {
+          const trial = [...node.plays, { hid: hc.hid, zone: z }];
+          const k = playsKey(trial);
+          if (tried.has(k)) continue;
+          tried.add(k);
+          if (validatePlays(g, side, trial, acts, moves)) continue;
+          next.push({ plays: trial, score: simulate(g, side, trial, acts, foePlays, moves) });
+        }
+      }
+    }
+    next.sort((a, b) => b.score - a.score);
+    frontier = next.slice(0, width);
+    all.push(...frontier);
+  }
+  all.sort((a, b) => b.score - a.score);
+  return all.map((n) => (moves.length ? { plays: n.plays, acts, moves } : { plays: n.plays, acts }));
+}
+
+function hardPlan(g: G, side: Side): BotPlan {
+  const foe = other(side);
+  const expected = expectedFoePlays(g, side);
+  const base = greedy(g, side, expected);
+  const cands = new Map<string, BotPlan>([[planKey(base), base]]);
+  const add = (p: BotPlan) => {
+    if (cands.size < HARD.cands && !cands.has(planKey(p))) cands.set(planKey(p), p);
+  };
+  add(greedy(g, side, []));
+  for (const p of beamPlans(g, side, expected, base, HARD.beam)) add(p);
+  const list = [...cands.values()];
+  if (list.length === 1) return base;
+
+  const value = list.map(() => 0);
+  for (let w = 0; w < HARD.worlds; w++) {
+    const gw = determinize(g, side, w);
+    const fp = greedy(gw, foe, expectedFoePlays(gw, foe));
+    list.forEach((p, i) => {
+      const g3 = cloneG(gw, { quiet: true, deciders: [botDecider, botDecider] });
+      const [a, b] = side === 0 ? [p, fp] : [fp, p];
+      try {
+        playTurn(g3, [a.plays, b.plays], [a.acts, b.acts], [a.moves ?? [], b.moves ?? []]);
+        value[i] += rollout(g3, side, HARD.depth);
+      } catch {
+        value[i] -= 100;
+      }
+    });
+  }
+  let best = 0;
+  for (let i = 1; i < list.length; i++) if (value[i] > value[best] + 1e-9) best = i;
+  return list[best];
+}
+
 export function chooseBotPlays(g: G, side: Side, level: BotLevel = 'normal'): BotPlan {
   if (g.s.phase !== 'plan') return { plays: [], acts: [] };
   if (level === 'easy') return randomPlan(g, side);
-  const foePlays = level === 'hard' ? expectedFoePlays(g, side) : [];
-  return greedy(g, side, foePlays);
+  if (level === 'hard') return hardPlan(g, side);
+  return greedy(g, side, []);
 }
 
 /** Mazzo del bot: per ogni carta del giocatore, un personaggio diverso della stessa rarità. */

@@ -57,6 +57,14 @@ restano salvati sul dispositivo (localStorage).
   giocato N Eventi». Ogni carta può avere fino a 4 effetti.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
+- **App installabile e gioco senza rete**: manifest, icone e un service worker generato dalla build; dopo la prima
+  visita si gioca offline, e su telefono si installa come app («Installa l'app», o Condividi → Aggiungi alla schermata
+  Home su iPhone).
+- **Condividere mazzi e carte**: un link (`…#alea=codice`) o il solo codice, al posto del file JSON. Un mazzo da solo
+  diventa un codice corto e leggibile; carte modificate e mazzi con modifiche allegate vanno compressi. Chi riceve vede
+  cosa arriva e sceglie; le modifiche non valide vengono scartate.
+- **Bot Difficile che guarda avanti**: confronta il piano goloso con altri trovati da una ricerca a fascio e li gioca fino
+  alla fine della partita in più mondi possibili (mano avversaria immaginata, mazzi rimescolati), senza sbirciare.
 
 ## Comandi
 
@@ -81,6 +89,7 @@ npm run build
 - `npm run typecheck`: controllo dei tipi.
 - `npm run build`: crea il sito statico in `dist/`.
 - `npm run sim`: simulatore di bilanciamento (vedi sotto).
+- `npm run icons`: ridisegna le icone dell'app in `public/` (dal dado di `favicon.svg`).
 
 ## Pubblicazione su GitHub Pages
 
@@ -88,6 +97,8 @@ Il workflow `.github/workflows/deploy.yml` a ogni push su `main` controlla i tip
 crea il sito e lo pubblica. Nel repository su GitHub va attivato una volta:
 **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 Il sito usa percorsi relativi (`base: './'`), quindi funziona con qualunque nome di repository.
+La build genera anche `sw.js` (plugin in `scripts/sw.ts`): salva tutti i file del sito per giocare senza rete e,
+a ogni pubblicazione, cambia versione da sola. La pagina si chiede prima alla rete, così un aggiornamento arriva subito.
 
 ## Come sono fatte le cose
 
@@ -98,13 +109,13 @@ src/engine/   motore delle regole, puro e deterministico (nessun Date.now o Math
   core.ts         stato, calcolo del tabellone, eventi e azioni di base
   game.ts         creazione della partita, turno, svelamento, fine partita
   effects/        modelli d'effetto (templates.ts), condizioni e bersagli (helpers.ts), testo e controlli (compile.ts)
-  bot.ts          bot goloso (prova le giocate su una copia e tiene la migliore)
+  bot.ts          bot: goloso (prova le giocate su una copia), e il Difficile che gioca i piani fino in fondo
   match.ts        registro della partita e "replay": la partita si ricostruisce da seme + scelte
   view.ts         ciò che un giocatore può vedere (carte coperte escluse)
 src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json)
-src/ui/       schermate React
+src/ui/       schermate React; share.ts (link di condivisione), pwa.ts (app installabile)
 tests/        test (Vitest)
-scripts/      simulatore
+scripts/      simulatore, icone, service worker
 ```
 
 La partita salvata è solo il seme casuale, i mazzi, una copia del catalogo e le scelte di ogni turno:
@@ -119,6 +130,8 @@ Le modifiche dell'EDITOR valgono solo nel browser in cui sono fatte. Per renderl
 2. sostituisci `src/data/overrides.json` nel repository con quel file;
 3. fai push: il sito si ripubblica con le carte nuove.
 
+Per mandare le modifiche a un'altra persona basta «Condividi» (tutte le carte modificate o una sola): riceve un link.
+
 Il motore ricontrolla sempre le modifiche: un valore fuori limite viene scartato e la carta tiene il suo effetto.
 
 ## Simulatore di bilanciamento
@@ -130,6 +143,9 @@ npm run sim -- --report all --matches 400 --seed 1
 Rapporti: `rarity` (scala delle rarità), `mixed` (vittorie per rarità in mazzi misti), `cards` (vittorie per carta,
 segnala con ⚠ quelle fuori dal 40–60%), `repeat` (stessa partita, stesso risultato), `all`.
 Opzioni: `--level easy|normal|hard`, `--bonus legno=1,rame=1` (Influenza in più per rarità), `--cost …`.
+
+`--report duel --level hard --vs normal` mette due livelli di bot uno contro l'altro (ogni coppia di mazzi due volte,
+scambiando i lati) e misura anche quanto pensa ciascuno; `--hard worlds=6,cands=6,beam=3` prova altre impostazioni del Difficile.
 
 ## Limiti noti
 

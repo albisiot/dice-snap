@@ -25,8 +25,12 @@ export function applyOverrides(base: CardDef[], ...layers: Overrides[]): { cards
   const cards = base.map((c) => {
     let out: CardDef = { ...c, effects: c.effects.map((e) => ({ ...e, params: { ...e.params } })) };
     for (const layer of layers) {
-      const o = layer?.[c.code];
+      const o = layer && Object.hasOwn(layer, c.code) ? layer[c.code] : undefined;
       if (!o) continue;
+      if (typeof o !== 'object' || Array.isArray(o)) {
+        errors.push(`${c.code}: modifica non valida.`);
+        continue;
+      }
       // Il tipo (personaggio o Evento) vale solo se anche gli effetti che avrà la carta vanno bene per quel tipo.
       if (o.kind !== undefined) {
         const kind = o.kind === 'event' ? ('event' as const) : o.kind === 'character' ? undefined : null;

@@ -4,6 +4,7 @@ import { CONFIG } from '../engine/config';
 import type { MatchRecord } from '../engine/match';
 import { GAME_SUBTITLE, GAME_TITLE } from '../engine/theme';
 import { Die } from './common';
+import { promptInstall, useInstallState } from './pwa';
 import type { Deck, Settings } from './store';
 
 const SPEEDS = [
@@ -33,6 +34,7 @@ export function Home({
 }) {
   const deck = decks.find((d) => d.id === settings.deckId) ?? decks[0];
   const savedTurn = saved ? Math.min(saved.turns.length + 1, CONFIG.turns) : 0;
+  const install = useInstallState();
 
   return (
     <div className="app">
@@ -107,6 +109,16 @@ export function Home({
             ))}
           </div>
         </div>
+        {install === 'prompt' && (
+          <button className="btn" onClick={() => void promptInstall()}>
+            Installa l'app <span className="muted small">si gioca anche senza rete</span>
+          </button>
+        )}
+        {install === 'ios' && (
+          <p className="small muted install-hint">
+            Per averla come app: tocca <b>Condividi</b> e poi <b>Aggiungi alla schermata Home</b>. Funziona anche senza rete.
+          </p>
+        )}
         <p className="small muted" style={{ textAlign: 'center' }}>
           Si gioca contro il computer, tutto nel browser. Mazzi, modifiche e partita in corso restano salvati su questo dispositivo.
         </p>

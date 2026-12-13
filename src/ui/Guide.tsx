@@ -211,6 +211,27 @@ export function Guide({ compact }: { compact?: boolean }) {
         </div>
       </section>
       <section>
+        <h3>Avversario, app e condivisione</h3>
+        <ul className="small">
+          <li>
+            <b>Facile</b> gioca a caso fra le giocate valide; <b>Normale</b> sceglie la giocata che migliora di più il tabellone adesso;{' '}
+            <b>Difficile</b> confronta più piani e li gioca fino alla fine della partita in tanti «mondi possibili», immaginando le carte che
+            potresti avere in mano: non guarda la tua mano né l'ordine del tuo mazzo.
+          </li>
+          <li>
+            <b>Come app, anche senza rete</b>: dal telefono, nella schermata iniziale tocca «Installa l'app» (Android, Chrome, Edge). Su iPhone e
+            iPad apri il sito in Safari, tocca <b>Condividi</b> e poi <b>Aggiungi alla schermata Home</b>. Dopo la prima visita il gioco funziona
+            anche offline; gli aggiornamenti arrivano da soli quando c'è rete.
+          </li>
+          <li>
+            <b>Condividere</b>: in Mazzi ogni mazzo ha «Condividi», nell'EDITOR si condividono tutte le carte modificate o una sola. Si ottiene un
+            link (o un codice da copiare): chi lo apre vede cosa riceve e sceglie se aggiungerlo. Con «Importa» si incolla un link o un codice
+            ricevuto.
+          </li>
+          <li>Mazzi, carte modificate e partita in corso restano salvati su questo dispositivo.</li>
+        </ul>
+      </section>
+      <section>
         <h3>Rarità e fazioni</h3>
         <p className="small">
           {([1, 2, 3, 4, 5] as Rarity[]).map((r) => (

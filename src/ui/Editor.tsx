@@ -104,7 +104,19 @@ function newEffect(): EditEffect {
   return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, link: 'none', limit: 'none' };
 }
 
-export function Editor({ overrides, onChange, onBack }: { overrides: Overrides; onChange: (o: Overrides) => void; onBack: () => void }) {
+export function Editor({
+  overrides,
+  onChange,
+  onShare,
+  onImport,
+  onBack,
+}: {
+  overrides: Overrides;
+  onChange: (o: Overrides) => void;
+  onShare: (title: string, cards: Overrides) => void;
+  onImport: () => void;
+  onBack: () => void;
+}) {
   const base = useMemo(() => applyOverrides(CARDS, OFFICIAL_OVERRIDES).cards, []);
   const effective = useMemo(() => applyOverrides(CARDS, OFFICIAL_OVERRIDES, overrides).cards, [overrides]);
   const [q, setQ] = useState('');
@@ -115,6 +127,7 @@ export function Editor({ overrides, onChange, onBack }: { overrides: Overrides; 
 
   const list = effective.filter((c) => (!rar || c.rarity === rar) && (!q.trim() || c.name.toLowerCase().includes(q.trim().toLowerCase()) || c.code.toLowerCase().includes(q.trim().toLowerCase())));
   const current = effective.find((c) => c.code === code)!;
+  const nMod = Object.keys(overrides).length;
 
   function exportJson() {
     const blob = new Blob([JSON.stringify(overrides, null, 2)], { type: 'application/json' });
@@ -147,19 +160,32 @@ export function Editor({ overrides, onChange, onBack }: { overrides: Overrides; 
           ←
         </button>
         <h2>EDITOR delle carte</h2>
-        <button className="btn small" onClick={exportJson}>
-          Esporta JSON
+        <button
+          className="btn small"
+          disabled={!nMod}
+          onClick={() => onShare(nMod === 1 ? 'la carta modificata' : `le ${nMod} carte modificate`, overrides)}
+          title={nMod ? 'Manda tutte le tue modifiche con un link' : 'Non hai ancora modificato carte'}
+        >
+          Condividi
         </button>
-        <button className="btn small" onClick={() => fileRef.current?.click()}>
+        <button className="btn small" onClick={onImport} title="Importa carte da un link o un codice">
           Importa
         </button>
-        <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
       </div>
       <div className="page">
         <p className="muted small" style={{ margin: 0 }}>
           Le modifiche si salvano in questo browser e valgono per le partite nuove (una partita già cominciata non cambia). Per renderle ufficiali per tutti,
-          esporta il JSON e mettilo nel repository in <code>src/data/overrides.json</code>.
+          esporta il JSON e mettilo nel repository in <code>src/data/overrides.json</code>. Per mandarle a un amico usa «Condividi»: riceve un link.
         </p>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <button className="btn small" onClick={exportJson}>
+            Esporta JSON
+          </button>
+          <button className="btn small" onClick={() => fileRef.current?.click()}>
+            Importa JSON
+          </button>
+          <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
+        </div>
         {msg && <div className="panel small">{msg}</div>}
         <div className="editor-layout">
           <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -194,6 +220,7 @@ export function Editor({ overrides, onChange, onBack }: { overrides: Overrides; 
             card={current}
             original={base.find((c) => c.code === code)!}
             modified={!!overrides[code]}
+            onShare={() => onShare(`«${current.name}»`, { [code]: overrides[code] })}
             onSave={(o) => {
               onChange({ ...overrides, [code]: o });
               setMsg(`Salvata: ${current.name}.`);
@@ -215,12 +242,14 @@ function CardForm({
   card,
   original,
   modified,
+  onShare,
   onSave,
   onReset,
 }: {
   card: CardDef;
   original: CardDef;
   modified: boolean;
+  onShare: () => void;
   onSave: (o: { cost: number; presence: number; effects: EffectSpec[]; kind?: 'event' | 'character' }) => void;
   onReset: () => void;
 }) {
@@ -266,6 +295,11 @@ function CardForm({
         <h3 style={{ margin: 0 }} className="grow">
           {card.name} <span className="muted small">{card.code}</span>
         </h3>
+        {modified && (
+          <button className="btn small" onClick={onShare} title="Manda questa carta modificata con un link">
+            Condividi
+          </button>
+        )}
         {modified && (
           <button className="btn small" onClick={onReset}>
             Ripristina originale
