@@ -1,0 +1,277 @@
+// Mazzi (catalogo libero) e consultazione delle carte.
+import { useMemo, useState } from 'react';
+import { CONFIG } from '../engine/config';
+import { familyOf } from '../engine/core';
+import { cardPlainText } from '../engine/effects/compile';
+import { FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES } from '../engine/theme';
+import { FAMILIES, type CardDef, type Faction, type Family, type Rarity } from '../engine/types';
+import { BigCard, Die, HandCard, Modal, RARITY_COLOR } from './common';
+import { newId, type Deck } from './store';
+
+export function CardBrowser({ cards, picked, onPick }: { cards: CardDef[]; picked?: Set<string>; onPick?: (c: CardDef) => void }) {
+  const [rar, setRar] = useState<Rarity | 0>(0);
+  const [fac, setFac] = useState<Faction | ''>('');
+  const [fam, setFam] = useState<Family | ''>('');
+  const [cost, setCost] = useState<number>(-1);
+  const [q, setQ] = useState('');
+  const [info, setInfo] = useState<CardDef | null>(null);
+  const list = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return cards
+      .filter((c) => (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || familyOf(c.stats) === fam) && (cost < 0 || c.cost === cost))
+      .filter((c) => !needle || c.name.toLowerCase().includes(needle) || cardPlainText(c).toLowerCase().includes(needle))
+      .sort((a, b) => a.rarity - b.rarity || a.cost - b.cost || a.name.localeCompare(b.name));
+  }, [cards, rar, fac, fam, cost, q]);
+
+  return (
+    <div className="page" style={{ padding: 0 }}>
+      <div className="filters">
+        <input placeholder="Cerca nome o effetto…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, minWidth: 140 }} />
+        <select value={cost} onChange={(e) => setCost(Number(e.target.value))}>
+          <option value={-1}>Ogni Costo</option>
+          {[0, 1, 2, 3, 4, 5, 6].map((c) => (
+            <option key={c} value={c}>
+              Costo {c}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="filters">
+        {([1, 2, 3, 4, 5] as Rarity[]).map((r) => (
+          <button key={r} className={`chip ${rar === r ? 'on' : ''}`} style={{ borderColor: RARITY_COLOR[r] }} onClick={() => setRar(rar === r ? 0 : r)}>
+            {RARITY_NAMES[r]}
+          </button>
+        ))}
+      </div>
+      <div className="filters">
+        {(['hero', 'villain', 'neutral'] as Faction[]).map((f) => (
+          <button key={f} className={`chip ${fac === f ? 'on' : ''}`} onClick={() => setFac(fac === f ? '' : f)}>
+            {FACTION_NAMES[f]}
+          </button>
+        ))}
+        {FAMILIES.map((f) => (
+          <button key={f} className={`chip ${fam === f ? 'on' : ''}`} onClick={() => setFam(fam === f ? '' : f)}>
+            {FAMILY_NAMES[f]}
+          </button>
+        ))}
+      </div>
+      <div className="muted small">
+        {list.length} carte{onPick ? ' · tocca per aggiungere o togliere, tieni premuto o usa ⓘ per i dettagli' : ' · tocca per i dettagli'}
+      </div>
+      <div className="grid-cards">
+        {list.map((c) => (
+          <div key={c.code} style={{ position: 'relative' }}>
+            <HandCard card={c} inDeck={picked?.has(c.code)} onClick={() => (onPick ? onPick(c) : setInfo(c))} />
+            {onPick && (
+              <button
+                className="icon-btn"
+                style={{ position: 'absolute', bottom: -6, right: -6, width: 24, height: 24, fontSize: 12 }}
+                onClick={() => setInfo(c)}
+                aria-label="Dettagli"
+              >
+                i
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {info && (
+        <Modal onClose={() => setInfo(null)} title={info.code}>
+          <BigCard card={info} />
+          {onPick && (
+            <div className="page" style={{ paddingTop: 0 }}>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  onPick(info);
+                  setInfo(null);
+                }}
+              >
+                {picked?.has(info.code) ? 'Togli dal mazzo' : 'Aggiungi al mazzo'}
+              </button>
+            </div>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function Curve({ cards }: { cards: CardDef[] }) {
+  const counts = [0, 1, 2, 3, 4, 5, 6].map((c) => cards.filter((x) => (c === 6 ? x.cost >= 6 : x.cost === c)).length);
+  const max = Math.max(1, ...counts);
+  return (
+    <div className="curve" title="Curva dei Costi">
+      {counts.map((n, i) => (
+        <div key={i} style={{ height: `${(n / max) * 100}%`, minHeight: 3, background: n ? 'var(--gold)' : undefined }}>
+          <span>{i === 6 ? '6+' : i}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function DeckEditor({ deck, cards, onSave, onCancel }: { deck: Deck; cards: CardDef[]; onSave: (d: Deck) => void; onCancel: () => void }) {
+  const [name, setName] = useState(deck.name);
+  const [list, setList] = useState<string[]>(deck.cards.filter((c) => cards.some((x) => x.code === c)));
+  const byCode = new Map(cards.map((c) => [c.code, c]));
+  const picked = new Set(list);
+  const toggle = (c: CardDef) => {
+    if (picked.has(c.code)) setList(list.filter((x) => x !== c.code));
+    else if (list.length < CONFIG.deckSize) setList([...list, c.code]);
+  };
+  const deckCards = list.map((c) => byCode.get(c)!).filter(Boolean);
+  const ok = list.length === CONFIG.deckSize;
+  return (
+    <div className="app">
+      <div className="topbar">
+        <button className="icon-btn" onClick={onCancel} aria-label="Indietro">
+          ←
+        </button>
+        <h2>Mazzo</h2>
+        <button className="btn primary small" disabled={!ok} onClick={() => onSave({ ...deck, name: name.trim() || 'Mazzo', cards: list })}>
+          Salva
+        </button>
+      </div>
+      <div className="page">
+        <div className="panel">
+          <div className="row">
+            <input value={name} onChange={(e) => setName(e.target.value)} className="grow" aria-label="Nome del mazzo" />
+            <b style={{ color: ok ? 'var(--ok)' : 'var(--warn)' }}>
+              {list.length}/{CONFIG.deckSize}
+            </b>
+          </div>
+          <div className="row" style={{ marginTop: 10, alignItems: 'flex-end' }}>
+            <Curve cards={deckCards} />
+            <div className="grow small muted" style={{ paddingLeft: 8 }}>
+              {([1, 2, 3, 4, 5] as Rarity[]).map((r) => {
+                const n = deckCards.filter((c) => c.rarity === r).length;
+                return n ? (
+                  <span key={r} className="chip" style={{ borderColor: RARITY_COLOR[r], margin: 2 }}>
+                    {RARITY_NAMES[r]} {n}
+                  </span>
+                ) : null;
+              })}
+            </div>
+          </div>
+          <div className="row wrap" style={{ marginTop: 16, gap: 4 }}>
+            {deckCards
+              .slice()
+              .sort((a, b) => a.cost - b.cost)
+              .map((c) => (
+                <button key={c.code} className="chip" onClick={() => toggle(c)} title="Togli">
+                  <Die n={c.cost} size={14} /> {c.name} ✕
+                </button>
+              ))}
+            {list.length === 0 && <span className="muted small">Scegli {CONFIG.deckSize} personaggi diversi qui sotto.</span>}
+          </div>
+        </div>
+        <CardBrowser cards={cards} picked={picked} onPick={toggle} />
+      </div>
+    </div>
+  );
+}
+
+export function DeckList({
+  decks,
+  activeId,
+  cards,
+  onChange,
+  onSelect,
+  onBack,
+}: {
+  decks: Deck[];
+  activeId: string;
+  cards: CardDef[];
+  onChange: (d: Deck[]) => void;
+  onSelect: (id: string) => void;
+  onBack: () => void;
+}) {
+  const [editing, setEditing] = useState<Deck | null>(null);
+  const byCode = new Map(cards.map((c) => [c.code, c]));
+  if (editing) {
+    return (
+      <DeckEditor
+        deck={editing}
+        cards={cards}
+        onCancel={() => setEditing(null)}
+        onSave={(d) => {
+          const exists = decks.some((x) => x.id === d.id);
+          onChange(exists ? decks.map((x) => (x.id === d.id ? d : x)) : [...decks, d]);
+          onSelect(d.id);
+          setEditing(null);
+        }}
+      />
+    );
+  }
+  return (
+    <div className="app">
+      <div className="topbar">
+        <button className="icon-btn" onClick={onBack} aria-label="Indietro">
+          ←
+        </button>
+        <h2>Mazzi</h2>
+        <button className="btn small" onClick={() => setEditing({ id: newId(), name: 'Nuovo mazzo', cards: [] })}>
+          + Nuovo
+        </button>
+      </div>
+      <div className="page">
+        <p className="muted small">Un mazzo ha {CONFIG.deckSize} personaggi diversi, scelti liberamente dal catalogo. Il mazzo con ★ è quello con cui giochi.</p>
+        {decks.map((d) => {
+          const valid = d.cards.length === CONFIG.deckSize && d.cards.every((c) => byCode.has(c));
+          const avg = valid ? (d.cards.reduce((a, c) => a + byCode.get(c)!.cost, 0) / d.cards.length).toFixed(1) : '—';
+          return (
+            <div key={d.id} className="panel deck-item">
+              <button className="icon-btn" onClick={() => onSelect(d.id)} aria-label="Usa questo mazzo" style={{ color: d.id === activeId ? 'var(--gold2)' : undefined }}>
+                {d.id === activeId ? '★' : '☆'}
+              </button>
+              <div className="grow">
+                <b>{d.name}</b>
+                <div className="muted small">
+                  {d.cards.length}/{CONFIG.deckSize} carte · Costo medio {avg} {valid ? '' : '· incompleto'}
+                </div>
+              </div>
+              <button className="btn small" onClick={() => setEditing(d)}>
+                Modifica
+              </button>
+              <button className="btn small" onClick={() => setEditing({ ...d, id: newId(), name: `${d.name} (copia)` })} title="Duplica">
+                ⧉
+              </button>
+              {decks.length > 1 && (
+                <button
+                  className="btn small danger"
+                  onClick={() => {
+                    if (confirm(`Eliminare il mazzo «${d.name}»?`)) {
+                      const rest = decks.filter((x) => x.id !== d.id);
+                      onChange(rest);
+                      if (activeId === d.id) onSelect(rest[0].id);
+                    }
+                  }}
+                  title="Elimina"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function CardsScreen({ cards, onBack }: { cards: CardDef[]; onBack: () => void }) {
+  return (
+    <div className="app">
+      <div className="topbar">
+        <button className="icon-btn" onClick={onBack} aria-label="Indietro">
+          ←
+        </button>
+        <h2>Carte</h2>
+      </div>
+      <div className="page">
+        <CardBrowser cards={cards} />
+      </div>
+    </div>
+  );
+}

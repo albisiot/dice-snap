@@ -1,0 +1,308 @@
+// Tipi del motore di regole. Lo stato (State) è un oggetto semplice, clonabile con structuredClone.
+// Gli effetti compilati stanno fuori dallo stato, nel database della partita (Db).
+
+export type Side = 0 | 1;
+
+export const ABILITIES = [
+  'str', 'spd', 'res', // Corpo
+  'int', 'wil', 'per', // Mente
+  'luk', 'mag', 'psy', // Arcano
+  'cmb', 'tec', 'stl', // Mestiere
+] as const;
+export type Ability = (typeof ABILITIES)[number];
+
+export const FAMILIES = ['body', 'mind', 'arcane', 'craft'] as const;
+export type Family = (typeof FAMILIES)[number];
+
+export const FAMILY_ABILITIES: Record<Family, readonly Ability[]> = {
+  body: ['str', 'spd', 'res'],
+  mind: ['int', 'wil', 'per'],
+  arcane: ['luk', 'mag', 'psy'],
+  craft: ['cmb', 'tec', 'stl'],
+};
+
+export type Faction = 'hero' | 'villain' | 'neutral';
+export type Rarity = 1 | 2 | 3 | 4 | 5;
+export type Stats = Record<Ability, number>;
+
+/** Un effetto come lo salva l'EDITOR: modello + parametri (+ momento alternativo, + «solo dopo l'obiettivo»). */
+export interface EffectSpec {
+  template: string;
+  params: Record<string, number | string>;
+  /** Per i modelli d'azione: in che momento scatta (default: all'arrivo). */
+  on?: string;
+  /** Per on = 'activate': costo in Dadi. */
+  onCost?: number;
+  /** Per on = 'activate': si può usare ogni turno invece che una volta per partita. */
+  onEach?: boolean;
+  after?: 'objective';
+}
+
+export interface CardDef {
+  code: string;
+  name: string;
+  epithet: string;
+  faction: Faction;
+  rarity: Rarity;
+  stats: Stats;
+  cost: number;
+  presence: number;
+  effects: EffectSpec[];
+  lore: string;
+}
+
+export interface Threat {
+  id: string;
+  name: string;
+  place: string;
+  abilities: Ability[];
+}
+
+export interface Unit {
+  uid: number;
+  /** null per le pedine. */
+  code: string | null;
+  name: string;
+  owner: Side;
+  side: Side;
+  zone: number;
+  /** Presenza scritta (o nuova Presenza scritta dopo una trasformazione). */
+  base: number;
+  /** Bonus permanenti. */
+  bonus: number;
+  order: number;
+  arrivedTurn: number;
+  silenced: boolean;
+  costMod: number;
+  /** Contatori dell'istanza (attivazioni usate, carte pescate da quando è in gioco, ecc.). */
+  data: Record<string, number>;
+}
+
+export interface HandCard {
+  hid: number;
+  code: string;
+  costMod: number;
+  presMod: number;
+  drawnTurn: number;
+}
+
+export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first';
+
+export interface Mark {
+  kind: MarkKind;
+  /** Lato a cui si applica. null = entrambi. */
+  side: Side | null;
+  /** Rione; undefined = ovunque. */
+  zone?: number;
+  /** Primo turno in cui vale. */
+  from: number;
+  /** Ultimo turno in cui vale (incluso). */
+  until: number;
+  amount?: number;
+  mode?: string;
+  maxCost?: number;
+  /** Quante carte colpisce ancora (next_card); undefined = tutte nel periodo. */
+  uses?: number;
+  source?: number;
+}
+
+export interface Seen {
+  turn: number;
+  text: string;
+  codes?: string[];
+}
+
+export interface SideState {
+  deck: string[];
+  hand: HandCard[];
+  eliminated: string[];
+  discard: string[];
+  exiled: string[];
+  charge: number;
+  spent: number;
+  leftover: number;
+  chargePerm: number;
+  chargeNext: Record<number, number>;
+  objDone: string[];
+  seen: Seen[];
+  drawn: number;
+  discarded: number;
+  returned: number;
+  foesEliminated: number;
+  playedZones: number[];
+  playedCodes: string[];
+}
+
+export interface LogLine {
+  turn: number;
+  text: string;
+  /** uid citati nel testo come {0}, {1}…: il client mostra «carta coperta» se non li vede. */
+  refs?: { uid: number; name: string }[];
+  side?: Side;
+}
+
+export interface ZoneSlot {
+  destroyed: boolean;
+  silenced: boolean;
+}
+
+export interface Result {
+  winner: Side | null;
+  zones: (Side | null)[];
+  totals: number[][];
+  sum: [number, number];
+  reason: 'zones' | 'total' | 'draw';
+}
+
+export interface State {
+  turn: number;
+  lastTurn: number;
+  threats: Threat[];
+  revealed: boolean[];
+  peeked: [boolean[], boolean[]];
+  reserve: Threat[];
+  pool: string[];
+  zones: ZoneSlot[];
+  units: Unit[];
+  sides: [SideState, SideState];
+  marks: Mark[];
+  rng: number;
+  nextId: number;
+  nextOrder: number;
+  log: LogLine[];
+  phase: 'plan' | 'over';
+  result: Result | null;
+  firstThisTurn: Side | null;
+}
+
+export interface Play {
+  hid: number;
+  zone: number;
+}
+
+// ---------- Eventi ----------
+
+export type EvType =
+  | 'arrived'
+  | 'arrive_effect'
+  | 'eliminated'
+  | 'exiled'
+  | 'moved'
+  | 'left'
+  | 'returned'
+  | 'lost'
+  | 'gained'
+  | 'discarded'
+  | 'side_changed'
+  | 'transformed'
+  | 'activated'
+  | 'shuffled'
+  | 'hand_added'
+  | 'silenced'
+  | 'drawn';
+
+export interface Ev {
+  type: EvType;
+  unit?: Unit;
+  side?: Side;
+  zone?: number;
+  from?: number;
+  to?: number;
+  by?: Side | null;
+  amount?: number;
+  code?: string;
+  start?: boolean;
+  /** true se la carta è stata giocata dalla mano (non creata o messa in gioco da un effetto). */
+  played?: boolean;
+  fromWhere?: 'hand' | 'deck';
+}
+
+// ---------- Effetti compilati ----------
+
+export type GuardAction = 'eliminate' | 'move' | 'control';
+
+export interface ZoneEffect {
+  arrive?(g: G, self: Unit): void;
+  ongoing?(g: G, self: Unit, add: (target: Unit, delta: number) => void): void;
+  endTurn?(g: G, self: Unit): void;
+  startTurn?(g: G, self: Unit): void;
+  activate?(g: G, self: Unit): void;
+  canActivate?(g: G, self: Unit): boolean;
+  activateCost?: number;
+  activateEachTurn?: boolean;
+  react?(g: G, self: Unit, ev: Ev): void;
+  gameStart?(g: G, side: Side, code: string): void;
+  drawn?(g: G, side: Side, hc: HandCard): void;
+  gameEnd?(g: G, self: Unit): void;
+  discarded?(g: G, side: Side, code: string, from: 'hand' | 'deck'): void;
+  objective?: {
+    done(g: G, side: Side, code: string, unit: Unit | null): boolean;
+    reward(g: G, side: Side, code: string, unit: Unit | null): void;
+  };
+  /** Gli effetti «All'arrivo» legati a «solo dopo l'obiettivo». */
+  onObjective?(g: G, self: Unit): void;
+  playSelf?(g: G, side: Side, zone: number, code: string): boolean;
+  handCost?(g: G, side: Side, hc: HandCard): number;
+  guardLoss?(g: G, self: Unit, target: Unit, delta: number, by: Side | null): number;
+  guard?(g: G, self: Unit, action: GuardAction, target: Unit, by: Side | null): boolean;
+  playRule?(g: G, self: Unit, side: Side, zone: number, code: string): { blocked?: boolean; costDelta?: number } | null;
+  zoneBonus?(g: G, self: Unit, add: (zone: number, side: Side, delta: number) => void): void;
+  zoneScale?(g: G, self: Unit, scale: (zone: number, side: Side, factor: number) => void): void;
+  tieBreak?(g: G, self: Unit, zone: number): Side | null;
+  hides?(g: G, self: Unit, unit: Unit): boolean;
+  nullifies?: 'all' | 'foes';
+  capOpponents?: number;
+  doublesOngoing?: boolean;
+  fixed?: boolean;
+}
+
+// ---------- Scelte dentro gli effetti ----------
+
+export interface ChoiceOption {
+  label: string;
+  uid?: number;
+}
+
+export interface Choice {
+  title: string;
+  options: ChoiceOption[];
+  optional: boolean;
+}
+
+export type Decider = (g: G, side: Side, choice: Choice, apply: (g: G, index: number) => void) => number;
+
+export interface Frame {
+  text: string;
+  state: State;
+}
+
+export interface Runtime {
+  reacting: Set<number>;
+  depth: number;
+  gainDepth: number;
+  quiet: boolean;
+  frames: Frame[] | null;
+}
+
+export interface Db {
+  cards: Record<string, CardDef>;
+  fx: Record<string, ZoneEffect>;
+  threats: Threat[];
+}
+
+/** Contesto di una partita: lo stato clonabile + ciò che non si clona. */
+export interface G {
+  s: State;
+  db: Db;
+  decide: [Decider, Decider];
+  rt: Runtime;
+}
+
+export class NeedChoice extends Error {
+  constructor(
+    public side: Side,
+    public choice: Choice,
+  ) {
+    super('Serve una scelta');
+  }
+}

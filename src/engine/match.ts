@@ -1,0 +1,87 @@
+// Una partita contro il bot, tutta nel browser, con lo stesso schema del «server autoritativo con rigioco»:
+// si salvano solo preparazione, seme e giocate; lo stato si ricostruisce rigiocando da capo.
+import { botDeckFor, chooseBotPlays, type BotLevel, type BotPlan } from './bot';
+import { cloneG } from './core';
+import { answersDecider, botDecider } from './deciders';
+import { buildDb } from './effects/compile';
+import { createGame, resolveTurn, startTurn } from './game';
+import { NeedChoice, type CardDef, type Choice, type Frame, type G, type Play, type Threat } from './types';
+
+export const HUMAN = 0 as const;
+export const BOT = 1 as const;
+
+export interface TurnRecord {
+  plays: Play[];
+  acts: number[];
+  answers: number[];
+  bot: BotPlan;
+}
+
+export interface MatchRecord {
+  version: 1;
+  seed: number;
+  level: BotLevel;
+  decks: [string[], string[]];
+  /** Copia del catalogo (con le modifiche dell'EDITOR) presa all'inizio: la partita non cambia se l'admin modifica una carta. */
+  cards: CardDef[];
+  threats: Threat[];
+  turns: TurnRecord[];
+  createdAt: number;
+}
+
+export function newMatch(cards: CardDef[], threats: Threat[], playerDeck: string[], level: BotLevel, seed: number): MatchRecord {
+  const db = buildDb(cards, threats);
+  return {
+    version: 1,
+    seed,
+    level,
+    decks: [playerDeck.slice(), botDeckFor(db, playerDeck, seed)],
+    cards: structuredClone(cards),
+    threats: structuredClone(threats),
+    turns: [],
+    createdAt: Date.now(),
+  };
+}
+
+/** Ricostruisce la partita rigiocando tutti i turni salvati. */
+export function replay(rec: MatchRecord): G {
+  const db = buildDb(rec.cards, rec.threats);
+  const g = createGame(db, { decks: rec.decks, seed: rec.seed }, [botDecider, botDecider]);
+  for (const t of rec.turns) {
+    g.decide = [answersDecider(t.answers), botDecider];
+    resolveTurn(g, [t.plays, t.bot.plays], [t.acts, t.bot.acts]);
+    if (g.s.phase !== 'over') startTurn(g);
+  }
+  g.decide = [botDecider, botDecider];
+  return g;
+}
+
+export function botPlan(g: G, level: BotLevel): BotPlan {
+  return chooseBotPlays(g, BOT, level);
+}
+
+export type TryResult =
+  | { ok: true; g: G; frames: Frame[]; logFrom: number }
+  | { ok: false; choice: Choice }
+  | { ok: false; error: string };
+
+/**
+ * Prova a risolvere il turno su una copia. Se serve una scelta della persona restituisce le opzioni
+ * (senza salvare niente); il chiamante riprova con una risposta in più finché il turno si chiude.
+ */
+export function tryResolve(g: G, plays: Play[], acts: number[], answers: number[], bot: BotPlan): TryResult {
+  const g2 = cloneG(g, { deciders: [answersDecider(answers), botDecider] });
+  g2.rt.frames = [];
+  const logFrom = g2.s.log.length;
+  try {
+    resolveTurn(g2, [plays, bot.plays], [acts, bot.acts]);
+  } catch (e) {
+    if (e instanceof NeedChoice) return { ok: false, choice: e.choice };
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+  const frames = g2.rt.frames;
+  g2.rt.frames = null;
+  if (g2.s.phase !== 'over') startTurn(g2);
+  g2.decide = [botDecider, botDecider];
+  return { ok: true, g: g2, frames, logFrom };
+}

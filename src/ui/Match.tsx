@@ -1,0 +1,503 @@
+// La partita contro il bot: tabellone a tre colonne, mano in basso, svelamento animato, scelte dentro gli effetti.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { BOT_LEVELS, type BotPlan } from '../engine/bot';
+import { affinityOf, findUnit, freshRuntime } from '../engine/core';
+import { activationCost, playCost, validatePlays } from '../engine/game';
+import { HUMAN, botPlan, replay, tryResolve, type MatchRecord } from '../engine/match';
+import { ABILITY_SHORT, W } from '../engine/theme';
+import type { CardDef, Choice, Frame, G, Play } from '../engine/types';
+import { buildView, renderLog, type SideView, type UnitView } from '../engine/view';
+import { BigCard, Die, EffectLines, HandCard, Modal, UnitCard } from './common';
+import { Guide } from './Guide';
+import { saveMatch } from './store';
+
+type Phase = 'plan' | 'thinking' | 'choice' | 'reveal' | 'over';
+type Detail = { kind: 'hand'; hid: number } | { kind: 'unit'; uid: number } | null;
+
+export function Match({
+  record,
+  speed,
+  onExit,
+  onRematch,
+}: {
+  record: MatchRecord;
+  speed: number;
+  onExit: () => void;
+  onRematch: () => void;
+}) {
+  const [rec, setRec] = useState(record);
+  const [g, setG] = useState<G>(() => replay(record));
+  const [pending, setPending] = useState<Play[]>([]);
+  const [acts, setActs] = useState<number[]>([]);
+  const [sel, setSel] = useState<number | null>(null);
+  const [phase, setPhase] = useState<Phase>(() => (g.s.phase === 'over' ? 'over' : 'plan'));
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const [answers, setAnswers] = useState<number[]>([]);
+  const [botCache, setBotCache] = useState<BotPlan | null>(null);
+  const [frames, setFrames] = useState<Frame[]>([]);
+  const [frameIdx, setFrameIdx] = useState(0);
+  const nextG = useRef<G | null>(null);
+  const [detail, setDetail] = useState<Detail>(null);
+  const [panel, setPanel] = useState<'log' | 'seen' | 'guide' | 'menu' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [showResult, setShowResult] = useState(true);
+
+  const cards = g.db.cards;
+  const card = (code: string): CardDef => cards[code];
+
+  // Vista: durante lo svelamento si mostrano i fotogrammi registrati dal motore.
+  const frame = phase === 'reveal' ? frames[frameIdx] : null;
+  const view: SideView = useMemo(() => {
+    if (frame) return buildView({ s: frame.state, db: g.db, decide: g.decide, rt: freshRuntime(true) }, HUMAN);
+    return buildView(g, HUMAN);
+  }, [g, frame]);
+  const prevUids = useMemo(() => {
+    if (phase !== 'reveal' || frameIdx === 0) return null;
+    return new Set(frames[frameIdx - 1].state.units.map((u) => u.uid));
+  }, [phase, frameIdx, frames]);
+
+  // Animazione dello svelamento.
+  useEffect(() => {
+    if (phase !== 'reveal') return;
+    if (frameIdx >= frames.length - 1) {
+      const t = setTimeout(() => finishReveal(), 650 / speed);
+      return () => clearTimeout(t);
+    }
+    const t = setTimeout(() => setFrameIdx((i) => i + 1), 750 / speed);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, frameIdx, frames.length, speed]);
+
+  function finishReveal() {
+    const ng = nextG.current;
+    if (!ng) return;
+    nextG.current = null;
+    setG(ng);
+    setFrames([]);
+    setFrameIdx(0);
+    setPending([]);
+    setActs([]);
+    setSel(null);
+    setShowResult(true);
+    setPhase(ng.s.phase === 'over' ? 'over' : 'plan');
+  }
+
+  // ---------- pianificazione ----------
+
+  const sd = g.s.sides[HUMAN];
+  const handById = new Map(sd.hand.map((h) => [h.hid, h]));
+  const spentPlan =
+    pending.reduce((a, p) => a + playCost(g, HUMAN, handById.get(p.hid)!, p.zone), 0) +
+    acts.reduce((a, uid) => a + activationCost(g, findUnit(g, uid)!), 0);
+  const left = sd.charge - spentPlan;
+
+  const zoneValid = (z: number) => sel !== null && validatePlays(g, HUMAN, [...pending, { hid: sel, zone: z }], acts) === null;
+  const selectedCard = sel !== null ? handById.get(sel) : undefined;
+
+  function clickHand(hid: number) {
+    if (phase !== 'plan') return;
+    setError(null);
+    setSel((s) => (s === hid ? null : hid));
+  }
+
+  function clickZone(z: number) {
+    if (phase !== 'plan' || sel === null) return;
+    const err = validatePlays(g, HUMAN, [...pending, { hid: sel, zone: z }], acts);
+    if (err) {
+      setError(err);
+      return;
+    }
+    setPending((p) => [...p, { hid: sel, zone: z }]);
+    setSel(null);
+  }
+
+  function toggleAct(uid: number) {
+    if (acts.includes(uid)) setActs(acts.filter((a) => a !== uid));
+    else {
+      const err = validatePlays(g, HUMAN, pending, [...acts, uid]);
+      if (err) setError(err);
+      else setActs([...acts, uid]);
+    }
+  }
+
+  function endTurn() {
+    if (phase !== 'plan') return;
+    setSel(null);
+    setError(null);
+    setPhase('thinking');
+    setTimeout(() => {
+      const bot = botPlan(g, rec.level);
+      resolveWith(bot, []);
+    }, 40);
+  }
+
+  function resolveWith(bot: BotPlan, ans: number[]) {
+    const r = tryResolve(g, pending, acts, ans, bot);
+    if (!r.ok) {
+      if ('choice' in r) {
+        setBotCache(bot);
+        setAnswers(ans);
+        setChoice(r.choice);
+        setPhase('choice');
+      } else {
+        setError(r.error);
+        setPhase('plan');
+      }
+      return;
+    }
+    const newRec: MatchRecord = { ...rec, turns: [...rec.turns, { plays: pending, acts, answers: ans, bot }] };
+    setRec(newRec);
+    saveMatch(r.g.s.phase === 'over' ? null : newRec); // a partita finita non c'è nulla da riprendere
+    setChoice(null);
+    nextG.current = r.g;
+    setFrames(r.frames.length ? r.frames : [{ text: '', state: r.g.s }]);
+    setFrameIdx(0);
+    setPhase('reveal');
+  }
+
+  function answer(idx: number) {
+    if (!botCache) return;
+    resolveWith(botCache, [...answers, idx]);
+  }
+
+  // ---------- disegno ----------
+
+  const pendingByZone = (z: number) => pending.filter((p) => p.zone === z);
+  const logLines = useMemo(() => renderLog(g, HUMAN), [g]);
+
+  const renderSlots = (z: number, side: 0 | 1) => {
+    const zv = view.zones[z];
+    const units = zv.units[side];
+    const extra = side === HUMAN && phase !== 'reveal' ? pendingByZone(z) : [];
+    const cells: ReactNode[] = [];
+    for (const u of units) {
+      const c = u.code ? card(u.code) : undefined;
+      const act = side === HUMAN && phase === 'plan' && (u.canActivate || acts.includes(u.uid)) ? (acts.includes(u.uid) ? 'on' : 'can') : null;
+      cells.push(
+        <div className="slot" key={u.uid} style={{ border: 0, background: 'transparent' }}>
+          <UnitCard u={u} card={c} act={act} flash={!!prevUids && !prevUids.has(u.uid)} onClick={() => sel === null && setDetail({ kind: 'unit', uid: u.uid })} />
+        </div>,
+      );
+    }
+    for (const p of extra) {
+      const h = handById.get(p.hid);
+      if (!h) continue;
+      cells.push(
+        <div className="slot" key={`p${p.hid}`} style={{ border: 0, background: 'transparent' }}>
+          <UnitCard card={card(h.code)} pending onClick={() => phase === 'plan' && sel === null && setPending(pending.filter((x) => x.hid !== p.hid))} />
+        </div>,
+      );
+    }
+    while (cells.length < 4) cells.push(<div className="slot" key={`e${cells.length}`} />);
+    // L'avversario riempie dall'alto verso il centro, tu dal centro verso il basso.
+    const ordered = side === HUMAN ? cells : [cells[2], cells[3], cells[0], cells[1]];
+    return <div className="slots">{ordered}</div>;
+  };
+
+  const result = view.result;
+  const won = result?.winner === HUMAN;
+  const lost = result?.winner === 1;
+
+  const detailUnit: UnitView | undefined =
+    detail?.kind === 'unit' ? view.zones.flatMap((z) => [...z.units[0], ...z.units[1]]).find((u) => u.uid === detail.uid) : undefined;
+  const liveUnit = detail?.kind === 'unit' ? findUnit(g, detail.uid) : undefined;
+
+  return (
+    <div className="match">
+      <div className="mhead">
+        <button className="icon-btn" onClick={() => setPanel('menu')} aria-label="Menu">
+          ☰
+        </button>
+        <span className="turn">
+          Turno {view.turn}/{view.lastTurn}
+        </span>
+        <span className="muted small">· bot {BOT_LEVELS.find((l) => l.v === rec.level)?.label.toLowerCase()}</span>
+        <span className="grow" />
+        <button className="btn small" onClick={() => setPanel('seen')}>
+          Visti {view.seen.length ? `(${view.seen.length})` : ''}
+        </button>
+        <button className="btn small" onClick={() => setPanel('log')}>
+          Registro
+        </button>
+        <button className="icon-btn" onClick={() => setPanel('guide')} aria-label="Guida">
+          ?
+        </button>
+      </div>
+
+      <div className="foe-info">
+        <span>Avversario: {view.foeHandCount} in mano</span>
+        <span>· {view.foeDeckCount} nel mazzo</span>
+        <span>· {view.foeEliminatedCount} eliminate</span>
+      </div>
+
+      <div className="board">
+        {view.zones.map((zv) => {
+          const valid = phase === 'plan' && sel !== null ? zoneValid(zv.idx) : null;
+          const lead = zv.leader;
+          return (
+            <div
+              key={zv.idx}
+              className={`zone ${valid === true ? 'valid' : ''} ${valid === false ? 'invalid' : ''} ${zv.destroyed ? 'destroyed' : ''}`}
+              onClick={() => valid && clickZone(zv.idx)}
+            >
+              {renderSlots(zv.idx, 1)}
+              <div className="zcenter">
+                <div className={`total foe ${lead === 1 ? 'lead' : ''}`}>
+                  {zv.totals[1]}
+                  {zv.hiddenFoe ? '+?' : ''}
+                </div>
+                <div>
+                  <div className="zlabel">
+                    {W.Zone} {zv.idx + 1}
+                    {zv.peeked ? ' · sbirciato' : ''}
+                  </div>
+                  {zv.destroyed ? (
+                    <div className="tname">Distrutto</div>
+                  ) : zv.threat ? (
+                    <>
+                      <div className="tname">{zv.threat.name}</div>
+                      <div className="abil">
+                        {zv.threat.abilities.map((a) => (
+                          <span key={a}>{ABILITY_SHORT[a]}</span>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="tname covered">
+                      {W.threat} coperto
+                      <br />
+                      (turno {zv.idx + 1})
+                    </div>
+                  )}
+                </div>
+                <div className={`total me ${lead === 0 ? 'lead' : ''}`}>{zv.totals[0]}</div>
+              </div>
+              {renderSlots(zv.idx, 0)}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="caption">
+        {phase === 'thinking' && 'Il bot sceglie le sue carte…'}
+        {phase === 'reveal' && (frame?.text ?? '')}
+        {phase === 'plan' && error && <span className="error">{error}</span>}
+        {phase === 'plan' && !error && sel !== null && 'Tocca un rione evidenziato per giocare la carta.'}
+        {phase === 'plan' && !error && sel === null && pending.length > 0 && 'Tocca una carta «da svelare» per riprenderla.'}
+        {phase === 'over' && result && (won ? 'Hai vinto!' : lost ? 'Ha vinto il bot.' : 'Parità.')}
+      </div>
+
+      <div className="dock">
+        {phase === 'choice' && choice ? (
+          <div className="choice">
+            <h4>{choice.title}</h4>
+            {choice.options.map((o, i) => (
+              <button key={i} className="btn" onClick={() => answer(i)}>
+                {o.label}
+              </button>
+            ))}
+            {choice.optional && (
+              <button className="btn" onClick={() => answer(-1)}>
+                Non usare
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {selectedCard && phase === 'plan' && (
+              <div className="panel" style={{ padding: 8 }}>
+                <div className="row">
+                  <b className="grow">{card(selectedCard.code).name}</b>
+                  <button className="btn small" onClick={() => setDetail({ kind: 'hand', hid: selectedCard.hid })}>
+                    Dettagli
+                  </button>
+                </div>
+                <div className="small" style={{ marginTop: 4 }}>
+                  <EffectLines card={card(selectedCard.code)} />
+                </div>
+              </div>
+            )}
+            <div className="dock-row">
+              <div className="charge" title={`${W.dice} rimasti in questo turno`}>
+                <Die n={Math.max(0, phase === 'plan' ? left : sd.charge)} size={30} tone={left < 0 ? 'up' : 'gold'} />
+                <span className="num">
+                  {phase === 'plan' ? left : sd.charge}/{sd.charge}
+                </span>
+                <span className="muted small">{W.dice}</span>
+              </div>
+              <span className="muted small grow" style={{ textAlign: 'right' }}>
+                Mazzo {view.deckCount}
+              </span>
+              {phase === 'over' ? (
+                <button className="btn primary" onClick={() => setShowResult(true)}>
+                  Esito
+                </button>
+              ) : phase === 'reveal' ? (
+                <button className="btn" onClick={() => setFrameIdx(frames.length - 1)}>
+                  Salta
+                </button>
+              ) : (
+                <button className="btn primary" disabled={phase !== 'plan'} onClick={endTurn}>
+                  {phase === 'thinking' ? '…' : 'Fine turno'}
+                </button>
+              )}
+            </div>
+            <div className="hand">
+              {view.hand
+                .filter((h) => !pending.some((p) => p.hid === h.hid) || phase === 'reveal')
+                .map((h) => {
+                  const c = card(h.code);
+                  return (
+                    <HandCard
+                      key={h.hid}
+                      card={c}
+                      cost={h.cost}
+                      presence={c.presence + h.presMod}
+                      selected={sel === h.hid}
+                      dim={phase === 'plan' && h.cost > left}
+                      onClick={() => clickHand(h.hid)}
+                    />
+                  );
+                })}
+              {view.hand.length === 0 && <span className="muted small" style={{ margin: 'auto' }}>Mano vuota</span>}
+            </div>
+          </>
+        )}
+      </div>
+
+      {detail?.kind === 'hand' && handById.get(detail.hid) && (
+        <Modal onClose={() => setDetail(null)} title="Carta in mano">
+          <BigCard card={card(handById.get(detail.hid)!.code)} />
+        </Modal>
+      )}
+      {detail?.kind === 'unit' && detailUnit && (
+        <Modal onClose={() => setDetail(null)} title={detailUnit.side === HUMAN ? 'La tua carta' : 'Carta avversaria'}>
+          {detailUnit.hidden ? (
+            <div className="page">
+              <p>Questa carta è coperta: non ne vedi nome, {W.pres} né Costo fino alla fine della partita.</p>
+            </div>
+          ) : detailUnit.token ? (
+            <div className="page">
+              <h3 style={{ margin: 0 }}>{detailUnit.name}</h3>
+              <p>
+                Una {W.token} con {detailUnit.pres} {W.pres}. Non ha effetti; occupa un posto come una carta.
+              </p>
+            </div>
+          ) : (
+            <BigCard
+              card={card(detailUnit.code!)}
+              threat={view.zones[detailUnit.zone].threat}
+              extra={
+                <div className="panel small" style={{ padding: 8 }}>
+                  <div>
+                    {W.pres} ora: <b>{detailUnit.pres}</b> (scritta {detailUnit.base}
+                    {detailUnit.bonus ? `, bonus ${detailUnit.bonus > 0 ? '+' : ''}${detailUnit.bonus}` : ''}
+                    {liveUnit && phase !== 'reveal' && affinityOf(g, liveUnit) ? `, affinità +${affinityOf(g, liveUnit)}` : ''})
+                  </div>
+                  {detailUnit.silenced && <div className="error">Ha perso l'effetto.</div>}
+                  {detailUnit.side === HUMAN && phase === 'plan' && (detailUnit.canActivate || acts.includes(detailUnit.uid)) && (
+                    <button className="btn primary" style={{ marginTop: 6 }} onClick={() => toggleAct(detailUnit.uid)}>
+                      {acts.includes(detailUnit.uid) ? 'Annulla attivazione' : `Attiva (${detailUnit.activateCost} ${W.dice})`}
+                    </button>
+                  )}
+                </div>
+              }
+            />
+          )}
+        </Modal>
+      )}
+
+      {panel === 'log' && (
+        <Modal onClose={() => setPanel(null)} title="Registro">
+          <div className="loglist">
+            {logLines.length === 0 && <p className="muted">Ancora niente.</p>}
+            {logLines.map((l, i) => (
+              <div key={i} className={l.startsWith('—') ? 'tsep' : ''}>
+                {l}
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {panel === 'seen' && (
+        <Modal onClose={() => setPanel(null)} title="Visti">
+          <div className="loglist">
+            {view.seen.length === 0 && <p className="muted">Gli effetti d'informazione ti fanno vedere carte e {W.threats}: li trovi qui.</p>}
+            {view.seen.map((s, i) => (
+              <div key={i}>
+                <span className="muted">Turno {s.turn}:</span> {s.text}
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {panel === 'guide' && (
+        <Modal onClose={() => setPanel(null)} title="Guida">
+          <Guide compact />
+        </Modal>
+      )}
+      {panel === 'menu' && (
+        <Modal onClose={() => setPanel(null)} title="Partita">
+          <div className="page">
+            <p className="muted small">La partita resta salvata nel browser: puoi tornare al menu e riprenderla.</p>
+            <button className="btn" onClick={onExit}>
+              Torna al menu
+            </button>
+            <button
+              className="btn danger"
+              onClick={() => {
+                if (confirm('Abbandonare la partita? Conterà come una sconfitta e non si potrà riprendere.')) {
+                  saveMatch(null);
+                  onExit();
+                }
+              }}
+            >
+              Abbandona la partita
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {phase === 'over' && result && showResult && (
+        <Modal onClose={() => setShowResult(false)} title="Fine della partita">
+          <div className={`result-banner ${won ? 'win' : lost ? 'lose' : ''}`}>
+            <h2>{won ? 'Vittoria!' : lost ? 'Sconfitta' : 'Parità'}</h2>
+            <p className="muted">
+              {result.reason === 'zones'
+                ? `${won ? 'Hai' : lost ? 'Il bot ha' : 'Nessuno ha'} conquistato almeno 2 ${W.zones} su 3.`
+                : result.reason === 'total'
+                  ? `Nessuno ha conquistato 2 ${W.zones}: decide l'${W.pres} totale (${result.sum[0]} contro ${result.sum[1]}).`
+                  : `Stessi ${W.zones} e stessa ${W.pres} totale.`}
+            </p>
+          </div>
+          <div className="page">
+            <div className="kv">
+              {result.zones.map((z, i) => (
+                <div key={i} style={{ display: 'contents' }}>
+                  <b>
+                    {W.Zone} {i + 1}
+                  </b>
+                  <span>
+                    {result.totals[i][0]} – {result.totals[i][1]} ·{' '}
+                    {g.s.zones[i].destroyed ? 'distrutto' : z === HUMAN ? 'tuo' : z === 1 ? 'del bot' : 'di nessuno'}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="row">
+              <button className="btn primary grow" onClick={onRematch}>
+                Nuova partita
+              </button>
+              <button className="btn grow" onClick={onExit}>
+                Menu
+              </button>
+            </div>
+            <button className="btn small" onClick={() => setShowResult(false)}>
+              Guarda il tabellone
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

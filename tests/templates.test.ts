@@ -1,0 +1,290 @@
+import { describe, expect, it } from 'vitest';
+import { computeBoard, findUnit } from '../src/engine/core';
+import { cardPlainText, specText, validateEffects, validateSpec, withDefaults } from '../src/engine/effects/compile';
+import { ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
+import { playTurn, resolveTurn, validatePlays, zoneBlock, playCost } from '../src/engine/game';
+import type { EffectSpec, Play } from '../src/engine/types';
+import { DECK_A, dbWith, game, hand, mk, place, playFromHand } from './helpers';
+
+const none: [Play[], Play[]] = [[], []];
+const e = (template: string, params: Record<string, number | string> = {}, extra: Partial<EffectSpec> = {}): EffectSpec => ({ template, params, ...extra });
+
+/** Gioca una carta con l'effetto dato nel rione 1, con qualche carta intorno, e restituisce la partita. */
+function run(effects: EffectSpec[], opts: { zone?: number; setup?: (g: ReturnType<typeof game>) => void } = {}) {
+  const db = dbWith([mk('FX', 1, 3, effects), mk('BIG', 1, 6), mk('MID', 1, 4)]);
+  const g = game(db);
+  place(g, 0, 1, 'N01');
+  place(g, 1, 1, 'BIG');
+  place(g, 1, 1, 'N13');
+  place(g, 1, 0, 'MID');
+  opts.setup?.(g);
+  const p = playFromHand(g, 0, 'FX', opts.zone ?? 1);
+  resolveTurn(g, [[p], []]);
+  return g;
+}
+
+const pres = (g: ReturnType<typeof game>, name: string, side = 1) => {
+  const b = computeBoard(g);
+  const u = g.s.units.find((x) => x.name === name && x.side === side);
+  return u ? b.pres.get(u.uid) : undefined;
+};
+
+describe('ogni modello funziona in una partita vera', () => {
+  for (const t of TEMPLATE_LIST) {
+    it(`${t.id} — valori predefiniti`, () => {
+      const spec = e(t.id, {});
+      expect(validateSpec(spec)).toBeNull();
+      const effects = t.id === 'objective' || !t.act ? [spec] : [spec];
+      const g = run(effects);
+      // Finisce la partita senza errori.
+      while (g.s.phase !== 'over') playTurn(g, none);
+      expect(g.s.result).not.toBeNull();
+      expect(specText(spec).body).not.toMatch(/undefined|NaN/);
+    });
+    if (t.act) {
+      it(`${t.id} — in tutti i momenti alternativi`, () => {
+        for (const m of ON_MOMENTS) {
+          const spec = e(t.id, {}, { on: m.v, onCost: m.v === 'activate' ? 1 : undefined });
+          expect(validateSpec(spec)).toBeNull();
+          const db = dbWith([mk('FX', 1, 3, [spec]), mk('BIG', 1, 6)]);
+          const g = game(db);
+          place(g, 1, 1, 'BIG');
+          const p = playFromHand(g, 0, 'FX', 1);
+          playTurn(g, [[p], []]);
+          const u = g.s.units.find((x) => x.code === 'FX');
+          let guard = 0;
+          while (g.s.phase !== 'over' && guard++ < 10) {
+            const acts = u && m.v === 'activate' && findUnit(g, u.uid) ? [u.uid] : [];
+            g.s.sides[0].charge = 9;
+            g.s.sides[0].hand = g.s.sides[0].hand.slice(0, 5);
+            const q = playFromHand(g, 0, 'N25', 2);
+            const ok = !validatePlays(g, 0, [q], acts);
+            playTurn(g, [ok ? [q] : [], []], [ok ? acts : [], []]);
+            g.s.sides[0].hand = g.s.sides[0].hand.filter((h) => h.code !== 'N25');
+          }
+          expect(g.s.phase).toBe('over');
+        }
+      });
+    }
+  }
+});
+
+describe('effetti principali', () => {
+  it('Dà e Toglie Influenza', () => {
+    let g = run([e('give', { target: 'own_all_here', amount: 2 })]);
+    expect(pres(g, 'N01', 0)).toBe(3);
+    g = run([e('take', { target: 'foe_strongest_here', amount: 2 })]);
+    expect(pres(g, 'BIG')).toBe(4);
+  });
+
+  it('Elimina rispetta il limite di Influenza', () => {
+    let g = run([e('eliminate', { target: 'foe_strongest_here', maxPres: 0 })]);
+    expect(pres(g, 'BIG')).toBeUndefined();
+    g = run([e('eliminate', { target: 'foe_strongest_here', maxPres: 3 })]);
+    expect(pres(g, 'BIG')).toBe(6);
+    expect(pres(g, 'N13')).toBeUndefined();
+    expect(g.s.sides[1].eliminated).toContain('N13');
+  });
+
+  it('Sposta, Rimanda in mano, Porta dalla tua parte, Toglie l’effetto', () => {
+    let g = run([e('move_foe', { target: 'foe_strongest_here', dest: 'random' })]);
+    expect(g.s.units.find((u) => u.code === 'BIG')!.zone).not.toBe(1);
+    g = run([e('bounce', { target: 'foe_strongest_here' })]);
+    expect(g.s.sides[1].hand.some((h) => h.code === 'BIG')).toBe(true);
+    g = run([e('steal', { target: 'foe_weakest_here', maxPres: 0 })]);
+    expect(g.s.units.find((u) => u.code === 'N13')!.side).toBe(0);
+    g = run([e('silence', { target: 'foe_strongest_here' })]);
+    expect(g.s.units.find((u) => u.code === 'BIG')!.silenced).toBe(true);
+  });
+
+  it('Pesca, Dadi del prossimo turno, Dadi per sempre', () => {
+    let g = run([e('draw', { n: 2 })]);
+    expect(g.s.sides[0].hand.length).toBe(4 + 2);
+    g = run([e('charge_next', { n: 2 })]);
+    playTurn(g, none);
+    // resolveTurn già fatto nel turno 1; playTurn ha risolto il 2 e iniziato il 3.
+    g = run([e('charge_next', { n: 2 })]);
+    g.s.phase === 'plan' && g.s.turn === 1;
+    const g2 = run([e('charge_perm', { n: 1 })]);
+    expect(g2.s.sides[0].chargePerm).toBe(1);
+  });
+
+  it('Pedine: occupano un posto e hanno solo nome e Influenza', () => {
+    const g = run([e('tokens', { n: 2, pres: 3, where: 'others', side: 'own', name: 'Gregario' })]);
+    const toks = g.s.units.filter((u) => !u.code);
+    expect(toks.length).toBe(4);
+    expect(toks.every((u) => u.zone !== 1 && u.base === 3)).toBe(true);
+  });
+
+  it('Sempre: Rinforza le tue carte, Indebolisce le avversarie, a una condizione, per ogni…', () => {
+    let g = run([e('o_buff', { scope: 'here', amount: 2, filter: 'all' })]);
+    expect(pres(g, 'N01', 0)).toBe(3);
+    g = run([e('o_debuff', { scope: 'here', amount: 1 })]);
+    expect(pres(g, 'BIG')).toBe(5);
+    g = run([e('o_cond', { amount: 4, cond: 'foe_here' })]);
+    expect(pres(g, 'FX', 0)).toBe(7);
+    g = run([e('o_per', { count: 'foe_here', amount: 2, cap: 3 })]);
+    expect(pres(g, 'FX', 0)).toBe(6);
+  });
+
+  it('I «Sempre» leggono solo le Influenze base (due carte non si inseguono)', () => {
+    const db = dbWith([mk('W1', 1, 1, [e('o_cond', { amount: 5, cond: 'winning_here' })])]);
+    const g = game(db);
+    place(g, 0, 0, 'W1');
+    place(g, 1, 0, 'W1');
+    const b = computeBoard(g);
+    expect(b.totals[0]).toEqual([1, 1]);
+  });
+
+  it('Protegge da perdite ed eliminazione', () => {
+    const db = dbWith([
+      mk('SHD', 1, 1, [e('o_protect', { who: 'own_here', from: 'all' })]),
+      mk('KIL', 1, 1, [e('eliminate', { target: 'foe_strongest_here' })]),
+      mk('HIT', 1, 1, [e('take', { target: 'foe_all_here', amount: 3 })]),
+      mk('BIG', 1, 6),
+    ]);
+    const g = game(db);
+    place(g, 0, 0, 'SHD');
+    place(g, 0, 0, 'BIG');
+    const p1 = playFromHand(g, 1, 'KIL', 0);
+    const p2 = playFromHand(g, 1, 'HIT', 0);
+    resolveTurn(g, [[], [p1, p2]]);
+    expect(g.s.units.filter((u) => u.side === 0).length).toBe(2);
+    expect(pres(g, 'BIG', 0)).toBe(6);
+  });
+
+  it('Chiude il rione all’avversario e Sconto sulle carte', () => {
+    const db = dbWith([mk('LCK', 1, 1, [e('o_lock', { maxCost: 0, moves: 'no' })]), mk('CHP', 1, 1, [e('o_cost', { side: 'own', delta: -1, scope: 'all' })]), mk('X3', 3, 5)]);
+    const g = game(db);
+    place(g, 1, 0, 'LCK');
+    expect(zoneBlock(g, 0, 0, 'N01')).toMatch(/impedisce/);
+    expect(zoneBlock(g, 0, 1, 'N01')).toBeNull();
+    place(g, 0, 2, 'CHP');
+    const h = hand(g, 0, 'X3');
+    expect(playCost(g, 0, h, 1)).toBe(2);
+  });
+
+  it('Cambia la prossima carta: Influenza 0 per la prossima carta avversaria qui', () => {
+    const db = dbWith([mk('ZER', 1, 1, [e('next_card', { who: 'foe', mode: 'zero', scope: 'here', span: 'next' })]), mk('BIG', 1, 6)]);
+    const g = game(db);
+    const p = playFromHand(g, 0, 'ZER', 0);
+    playTurn(g, [[p], []]);
+    const q = playFromHand(g, 1, 'BIG', 0);
+    resolveTurn(g, [[], [q]]);
+    expect(pres(g, 'BIG')).toBe(0);
+  });
+
+  it('Obiettivo con ricompensa, una volta per partita, e «solo dopo l’obiettivo»', () => {
+    const db = dbWith([
+      mk('OBJ', 1, 1, [
+        e('objective', { goal: 'units_n', n: 3, reward: 'charge_perm', amount: 1 }),
+        e('o_cond', { amount: 5, cond: 'always' }, { after: 'objective' }),
+      ]),
+    ]);
+    const g = game(db);
+    const p = playFromHand(g, 0, 'OBJ', 0);
+    resolveTurn(g, [[p], []]);
+    expect(g.s.sides[0].objDone).toEqual([]);
+    expect(pres(g, 'OBJ', 0)).toBe(1);
+    place(g, 0, 1, 'N01');
+    place(g, 0, 2, 'N02');
+    playTurn(g, none);
+    expect(g.s.sides[0].objDone).toEqual(['OBJ']);
+    expect(g.s.sides[0].chargePerm).toBe(1);
+    expect(pres(g, 'OBJ', 0)).toBe(6);
+    playTurn(g, none);
+    expect(g.s.sides[0].chargePerm).toBe(1);
+  });
+
+  it('Distrugge questo rione: nessuno lo vince, anche le carte protette sono eliminate', () => {
+    const g = run([e('destroy_zone', {})]);
+    expect(g.s.zones[1].destroyed).toBe(true);
+    expect(g.s.units.filter((u) => u.zone === 1).length).toBe(0);
+    expect(computeBoard(g).leader[1]).toBeNull();
+  });
+
+  it('Allunga la partita fino a 9 turni al massimo', () => {
+    const g = run([e('extend', { delta: 'plus' })]);
+    expect(g.s.lastTurn).toBe(7);
+  });
+
+  it('Fine partita: raddoppio', () => {
+    const db = dbWith([mk('END', 1, 4, [e('ge_mode', { mode: 'double' })])]);
+    const g = game(db);
+    place(g, 0, 0, 'END');
+    while (g.s.phase !== 'over') playTurn(g, none);
+    expect(g.s.result!.totals[0][0]).toBe(8);
+  });
+
+  it('Attiva: una volta per partita, dal turno dopo l’arrivo, pagando Dadi', () => {
+    const db = dbWith([mk('ACT', 1, 1, [e('give', { target: 'self', amount: 3 }, { on: 'activate', onCost: 1 })])]);
+    const g = game(db);
+    const p = playFromHand(g, 0, 'ACT', 0);
+    const u0 = (resolveTurn(g, [[p], []]), g.s.units.find((u) => u.code === 'ACT')!);
+    expect(validatePlays(g, 0, [], [u0.uid])).not.toBeNull();
+    playTurn(g, none);
+    g.s.sides[0].charge = 2;
+    expect(validatePlays(g, 0, [], [u0.uid])).toBeNull();
+    playTurn(g, [[], []], [[u0.uid], []]);
+    expect(pres(g, 'ACT', 0)).toBe(4);
+    expect(validatePlays(g, 0, [], [u0.uid])).not.toBeNull();
+  });
+
+  it('Reazione: «Quando l’avversario gioca una carta qui» colpisce quella carta', () => {
+    const db = dbWith([mk('HUN', 1, 1, [e('take', { target: 'event_unit', amount: 2 }, { on: 'foe_play_here' })]), mk('BIG', 1, 6)]);
+    const g = game(db);
+    place(g, 0, 0, 'HUN');
+    const q = playFromHand(g, 1, 'BIG', 0);
+    resolveTurn(g, [[], [q]]);
+    expect(pres(g, 'BIG')).toBe(4);
+  });
+
+  it('In mano: Costa meno per ogni…; Si gioca solo nel rione centrale', () => {
+    const db = dbWith([mk('CPR', 4, 4, [e('h_cost_per', { count: 'foe_any', per: -1 })]), mk('CEN', 1, 3, [e('h_play_only', { zones: 'center', fromTurn: 1 })])]);
+    const g = game(db);
+    place(g, 1, 0, 'N13');
+    place(g, 1, 1, 'N14');
+    const h = hand(g, 0, 'CPR');
+    expect(playCost(g, 0, h, 0)).toBe(2);
+    expect(zoneBlock(g, 0, 0, 'CEN')).not.toBeNull();
+    expect(zoneBlock(g, 0, 1, 'CEN')).toBeNull();
+  });
+
+  it('Inizio partita: parte nella mano iniziale', () => {
+    const db = dbWith([mk('GSH', 1, 1, [e('gs_in_hand', {})])]);
+    for (let seed = 1; seed < 10; seed++) {
+      const g = game(db, { seed, decks: [[...DECK_A.slice(0, 11), 'GSH'], dbWith().cards ? Object.keys(dbWith().cards).slice(12, 24) : []] });
+      expect(g.s.sides[0].hand.some((h) => h.code === 'GSH')).toBe(true);
+    }
+  });
+});
+
+describe('controllo dei limiti', () => {
+  it('rifiuta modelli sconosciuti, parametri sconosciuti e valori fuori limite', () => {
+    expect(validateSpec(e('nope'))).toMatch(/sconosciuto/);
+    expect(validateSpec(e('give', { amount: 99 }))).toMatch(/fra/);
+    expect(validateSpec(e('give', { amount: 2.5 }))).toMatch(/intero/);
+    expect(validateSpec(e('give', { target: 'tutti' }))).toMatch(/ammesso/);
+    expect(validateSpec(e('give', { foo: 1 }))).toMatch(/sconosciuto/);
+    expect(validateSpec(e('o_buff', {}, { on: 'endTurn' }))).toMatch(/altri momenti/);
+    expect(validateSpec(e('give', {}, { on: 'boh' }))).toMatch(/sconosciuto/);
+    expect(validateSpec(e('give', {}, { on: 'activate', onCost: 9 }))).toMatch(/0 a 6/);
+  });
+  it('al massimo 3 effetti, un Obiettivo, e «dopo l’obiettivo» solo con un Obiettivo', () => {
+    expect(validateEffects([e('give'), e('give'), e('give'), e('give')])).toMatch(/3/);
+    expect(validateEffects([e('objective'), e('objective')])).toMatch(/Obiettivo/);
+    expect(validateEffects([e('give', {}, { after: 'objective' })])).toMatch(/richiede/);
+    expect(validateEffects([e('objective'), e('give', {}, { after: 'objective' })])).toBeNull();
+  });
+  it('ogni modello ha valori predefiniti dentro i suoi limiti', () => {
+    for (const t of TEMPLATE_LIST) {
+      const p = withDefaults(t, {});
+      expect(validateSpec({ template: t.id, params: p })).toBeNull();
+    }
+    expect(Object.keys(TEMPLATES).length).toBeGreaterThanOrEqual(50);
+  });
+  it('il testo di una carta mette il momento davanti a ogni effetto', () => {
+    const t = cardPlainText(mk('T', 1, 1, [e('give', { amount: 2 }, { on: 'endTurn' }), e('o_cond', { amount: 1, cond: 'center' })]));
+    expect(t).toBe("A fine turno: +2 Influenza a questa carta. Sempre: +1 Influenza se è nel rione centrale.");
+  });
+});

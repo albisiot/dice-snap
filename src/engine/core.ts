@@ -1,0 +1,614 @@
+// Nucleo del motore: contesto, caso, tabellone (computeBoard), eventi e azioni.
+// Gli effetti non toccano mai lo stato direttamente: usano le azioni di questo file,
+// che fanno i controlli (protezioni, posti) ed emettono gli eventi.
+import { CONFIG } from './config';
+import { nextRandom } from './rng';
+import {
+  FAMILIES,
+  FAMILY_ABILITIES,
+  type CardDef,
+  type Decider,
+  type Ev,
+  type Family,
+  type G,
+  type GuardAction,
+  type HandCard,
+  type Mark,
+  type Runtime,
+  type Side,
+  type Stats,
+  type Unit,
+  type ZoneEffect,
+} from './types';
+
+// ---------- Contesto ----------
+
+export function freshRuntime(quiet = false): Runtime {
+  return { reacting: new Set(), depth: 0, gainDepth: 0, quiet, frames: null };
+}
+
+/** Copia la partita: lo stato si clona, gli effetti compilati e il catalogo no. */
+export function cloneG(g: G, opts: { quiet?: boolean; deciders?: [Decider, Decider] } = {}): G {
+  const quiet = opts.quiet ?? false;
+  let s;
+  if (quiet) {
+    // Le simulazioni del bot non hanno bisogno del registro: non lo copiamo.
+    const log = g.s.log;
+    g.s.log = [];
+    s = structuredClone(g.s);
+    g.s.log = log;
+  } else {
+    s = structuredClone(g.s);
+  }
+  return { s, db: g.db, decide: opts.deciders ?? g.decide, rt: freshRuntime(quiet) };
+}
+
+export const other = (side: Side): Side => (side === 0 ? 1 : 0);
+
+export function card(g: G, code: string): CardDef {
+  const c = g.db.cards[code];
+  if (!c) throw new Error(`Carta sconosciuta: ${code}`);
+  return c;
+}
+
+export function familyOf(stats: Stats): Family {
+  let best: Family = 'body';
+  let bestSum = -Infinity;
+  for (const f of FAMILIES) {
+    const sum = FAMILY_ABILITIES[f].reduce((a, ab) => a + stats[ab], 0);
+    if (sum > bestSum) {
+      bestSum = sum;
+      best = f;
+    }
+  }
+  return best;
+}
+
+export function unitFamily(g: G, u: Unit): Family | null {
+  return u.code ? familyOf(card(g, u.code).stats) : null;
+}
+
+// ---------- Caso ----------
+
+export function rand(g: G): number {
+  const [v, n] = nextRandom(g.s.rng);
+  g.s.rng = n;
+  return v;
+}
+
+export function randInt(g: G, n: number): number {
+  return Math.floor(rand(g) * n);
+}
+
+export function atRandom<T>(g: G, list: readonly T[]): T | undefined {
+  if (list.length === 0) return undefined;
+  return list[randInt(g, list.length)];
+}
+
+export function shuffleInPlace<T>(g: G, arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = randInt(g, i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// ---------- Registro ----------
+
+export function log(g: G, text: string, refs?: Unit[], side?: Side) {
+  if (g.rt.quiet) return;
+  g.s.log.push({
+    turn: g.s.turn,
+    text,
+    refs: refs?.map((u) => ({ uid: u.uid, name: u.name })),
+    side,
+  });
+}
+
+export function frame(g: G, text: string) {
+  if (!g.rt.frames) return;
+  const snap = structuredClone({ ...g.s, log: [] });
+  g.rt.frames.push({ text, state: snap });
+}
+
+// ---------- Unità ----------
+
+export function inPlay(g: G, u: Unit): boolean {
+  return g.s.units.includes(u);
+}
+
+export function findUnit(g: G, uid: number): Unit | undefined {
+  return g.s.units.find((u) => u.uid === uid);
+}
+
+export function unitsIn(g: G, zone: number, side?: Side): Unit[] {
+  return g.s.units.filter((u) => u.zone === zone && (side === undefined || u.side === side));
+}
+
+export function freeSlots(g: G, side: Side, zone: number): number {
+  if (g.s.zones[zone]?.destroyed) return 0;
+  return CONFIG.slots - unitsIn(g, zone, side).length;
+}
+
+export function neighbors(zone: number): number[] {
+  return [zone - 1, zone + 1].filter((z) => z >= 0 && z < CONFIG.zones);
+}
+
+export function objDone(g: G, side: Side, code: string | null): boolean {
+  return !!code && g.s.sides[side].objDone.includes(code);
+}
+
+/** L'effetto attivo di un'unità: null se è una pedina o se è silenziata (lei o il suo rione). */
+export function fxOf(g: G, u: Unit): ZoneEffect | null {
+  if (!u.code || u.silenced) return null;
+  if (g.s.zones[u.zone]?.silenced) return null;
+  return g.db.fx[u.code] ?? null;
+}
+
+/** L'effetto di una carta fuori dal tabellone (mano, mazzo, scarti). */
+export function fxCode(g: G, code: string): ZoneEffect | null {
+  return g.db.fx[code] ?? null;
+}
+
+function flagsOn(g: G, u: Unit, fx: ZoneEffect): boolean {
+  return !(fx as ZoneEffect & { flagsAfter?: boolean }).flagsAfter || objDone(g, u.side, u.code);
+}
+
+// ---------- Tabellone ----------
+
+export function affinityOf(g: G, u: Unit): number {
+  if (!u.code || !g.s.revealed[u.zone]) return 0;
+  const threat = g.s.threats[u.zone];
+  const stats = g.db.cards[u.code]?.stats;
+  if (!threat || !stats) return 0;
+  let n = 0;
+  for (const a of threat.abilities) if (stats[a] >= CONFIG.affinity.min) n += CONFIG.affinity.perAbility;
+  return Math.min(n, CONFIG.affinity.max);
+}
+
+/** Presenza base: scritta + bonus permanenti + affinità (le carte a Presenza fissa usano solo la scritta). */
+export function baseOf(g: G, u: Unit): number {
+  const fx = fxOf(g, u);
+  if (fx?.fixed && flagsOn(g, u, fx)) return u.base;
+  return u.base + u.bonus + affinityOf(g, u);
+}
+
+/** Totali senza gli effetti «Sempre»: servono a «se stai vincendo» e ai conteggi, così niente si insegue. */
+export function baseTotals(g: G): number[][] {
+  const t = Array.from({ length: CONFIG.zones }, () => [0, 0]);
+  for (const u of g.s.units) t[u.zone][u.side] += Math.max(0, baseOf(g, u));
+  return t;
+}
+
+export function baseLeaders(g: G): (Side | null)[] {
+  return baseTotals(g).map((t, z) => {
+    if (g.s.zones[z].destroyed) return null;
+    return t[0] > t[1] ? 0 : t[1] > t[0] ? 1 : null;
+  });
+}
+
+export interface BoardInfo {
+  base: Map<number, number>;
+  pres: Map<number, number>;
+  totals: number[][];
+  leader: (Side | null)[];
+}
+
+export function applyLossGuards(g: G, target: Unit, delta: number, by: Side | null): number {
+  let d = delta;
+  for (const p of g.s.units) {
+    const fx = fxOf(g, p);
+    if (fx?.guardLoss) d = fx.guardLoss(g, p, target, d, by);
+    if (d >= 0) return 0;
+  }
+  return d;
+}
+
+export function isGuarded(g: G, action: GuardAction, target: Unit, by: Side | null): boolean {
+  for (const p of g.s.units) {
+    const fx = fxOf(g, p);
+    if (fx?.guard?.(g, p, action, target, by)) return true;
+  }
+  return false;
+}
+
+export function computeBoard(g: G): BoardInfo {
+  const s = g.s;
+  const base = new Map<number, number>();
+  for (const u of s.units) base.set(u.uid, baseOf(g, u));
+
+  // Contributi «Sempre»: leggono solo le Presenze base.
+  const contrib = new Map<number, number>();
+  for (const src of s.units) {
+    const fx = fxOf(g, src);
+    if (!fx?.ongoing) continue;
+    const doubled = s.units.some((o) => {
+      if (o === src || o.side !== src.side || o.zone !== src.zone) return false;
+      const ofx = fxOf(g, o);
+      return !!ofx?.doublesOngoing && flagsOn(g, o, ofx);
+    });
+    const mult = doubled ? 2 : 1;
+    fx.ongoing(g, src, (t, delta) => {
+      let d = delta * mult;
+      if (d < 0) d = applyLossGuards(g, t, d, src.side);
+      if (d !== 0) contrib.set(t.uid, (contrib.get(t.uid) ?? 0) + d);
+    });
+  }
+
+  const pres = new Map<number, number>();
+  for (const u of s.units) pres.set(u.uid, (base.get(u.uid) ?? 0) + (contrib.get(u.uid) ?? 0));
+
+  // Tetti e azzeramenti.
+  for (const src of s.units) {
+    const fx = fxOf(g, src);
+    if (!fx || !flagsOn(g, src, fx)) continue;
+    if (fx.capOpponents !== undefined) {
+      for (const t of unitsIn(g, src.zone, other(src.side))) {
+        pres.set(t.uid, Math.min(pres.get(t.uid) ?? 0, fx.capOpponents));
+      }
+    }
+    if (fx.nullifies) {
+      for (const t of unitsIn(g, src.zone)) {
+        if (fx.nullifies === 'all' || t.side !== src.side) pres.set(t.uid, 0);
+      }
+    }
+  }
+  for (const u of s.units) pres.set(u.uid, Math.max(0, pres.get(u.uid) ?? 0));
+
+  const totals = Array.from({ length: CONFIG.zones }, () => [0, 0]);
+  for (const u of s.units) totals[u.zone][u.side] += pres.get(u.uid) ?? 0;
+
+  for (const src of s.units) {
+    const fx = fxOf(g, src);
+    fx?.zoneBonus?.(g, src, (z, side, d) => {
+      if (z >= 0 && z < CONFIG.zones) totals[z][side] += d;
+    });
+  }
+  const factors = Array.from({ length: CONFIG.zones }, () => [1, 1]);
+  for (const src of s.units) {
+    const fx = fxOf(g, src);
+    fx?.zoneScale?.(g, src, (z, side, f) => {
+      if (z >= 0 && z < CONFIG.zones) factors[z][side] *= f;
+    });
+  }
+  for (let z = 0; z < CONFIG.zones; z++) {
+    for (const side of [0, 1] as Side[]) {
+      totals[z][side] = Math.floor(Math.max(0, totals[z][side]) * factors[z][side]);
+      if (s.zones[z].destroyed) totals[z][side] = 0;
+    }
+  }
+
+  const leader = totals.map((t, z): Side | null => {
+    if (s.zones[z].destroyed) return null;
+    if (t[0] > t[1]) return 0;
+    if (t[1] > t[0]) return 1;
+    for (const u of s.units) {
+      const fx = fxOf(g, u);
+      const r = fx?.tieBreak?.(g, u, z);
+      if (r !== undefined && r !== null) return r;
+    }
+    return null;
+  });
+
+  return { base, pres, totals, leader };
+}
+
+export function presenceOf(g: G, u: Unit, board?: BoardInfo): number {
+  return (board ?? computeBoard(g)).pres.get(u.uid) ?? 0;
+}
+
+export function leadCount(board: BoardInfo, side: Side): number {
+  return board.leader.filter((l) => l === side).length;
+}
+
+// ---------- Eventi ----------
+
+function deliver(g: G, u: Unit, ev: Ev) {
+  const fx = fxOf(g, u);
+  if (!fx?.react) return;
+  if (g.rt.reacting.has(u.uid)) return; // una carta non reagisce dentro la propria reazione
+  g.rt.reacting.add(u.uid);
+  try {
+    fx.react(g, u, ev);
+  } finally {
+    g.rt.reacting.delete(u.uid);
+  }
+}
+
+export function emit(g: G, ev: Ev) {
+  const rt = g.rt;
+  if (rt.depth >= CONFIG.reactionDepth) return;
+  const isGain = ev.type === 'gained' || ev.type === 'lost';
+  // I guadagni nati dentro una reazione a un guadagno non ne avviano altre.
+  if (isGain && rt.gainDepth > 0) return;
+  rt.depth++;
+  if (isGain) rt.gainDepth++;
+  try {
+    const listeners = g.s.units.slice();
+    for (const u of listeners) {
+      if (g.s.units.includes(u)) deliver(g, u, ev);
+    }
+    const subject = ev.unit;
+    if (
+      subject &&
+      !g.s.units.includes(subject) &&
+      !listeners.includes(subject) &&
+      (ev.type === 'eliminated' || ev.type === 'returned' || ev.type === 'exiled')
+    ) {
+      deliver(g, subject, ev);
+    }
+  } finally {
+    rt.depth--;
+    if (isGain) rt.gainDepth--;
+  }
+}
+
+// ---------- Azioni ----------
+
+export function newId(g: G): number {
+  return g.s.nextId++;
+}
+
+function removeUnit(g: G, u: Unit) {
+  const i = g.s.units.indexOf(u);
+  if (i >= 0) g.s.units.splice(i, 1);
+}
+
+export function changePresence(g: G, u: Unit, delta: number, by: Side | null): number {
+  if (!inPlay(g, u) || delta === 0) return 0;
+  let d = delta;
+  if (d < 0) d = applyLossGuards(g, u, d, by);
+  if (d === 0) return 0;
+  u.bonus += d;
+  emit(g, { type: d > 0 ? 'gained' : 'lost', unit: u, amount: Math.abs(d), by, zone: u.zone, side: u.side });
+  return d;
+}
+
+export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolean {
+  if (!inPlay(g, u)) return false;
+  if (!force && isGuarded(g, 'eliminate', u, by)) {
+    log(g, '{0} è protetta e non viene eliminata.', [u]);
+    return false;
+  }
+  removeUnit(g, u);
+  if (u.code) g.s.sides[u.owner].eliminated.push(u.code);
+  if (by !== null && by !== u.side) g.s.sides[by].foesEliminated++;
+  log(g, '{0} viene eliminata.', [u]);
+  emit(g, { type: 'eliminated', unit: u, zone: u.zone, side: u.side, by });
+  emit(g, { type: 'left', unit: u, zone: u.zone, side: u.side, by });
+  return true;
+}
+
+export function exile(g: G, u: Unit, by: Side | null): boolean {
+  if (!inPlay(g, u)) return false;
+  if (isGuarded(g, 'eliminate', u, by)) {
+    log(g, '{0} è protetta e non viene esiliata.', [u]);
+    return false;
+  }
+  removeUnit(g, u);
+  if (u.code) g.s.sides[u.owner].exiled.push(u.code);
+  log(g, '{0} viene esiliata.', [u]);
+  emit(g, { type: 'exiled', unit: u, zone: u.zone, side: u.side, by });
+  emit(g, { type: 'left', unit: u, zone: u.zone, side: u.side, by });
+  return true;
+}
+
+export function canMoveInto(g: G, u: Unit, to: number, by: Side | null): boolean {
+  if (to === u.zone || to < 0 || to >= CONFIG.zones) return false;
+  if (g.s.zones[to].destroyed) return false;
+  if (freeSlots(g, u.side, to) <= 0) return false;
+  for (const p of g.s.units) {
+    const fx = fxOf(g, p);
+    if (!fx?.playRule) continue;
+    // «Chiude il rione all'avversario» vale anche per gli spostamenti mossi dall'avversario.
+    if (p.zone === to && p.side !== u.side && by === u.side) {
+      const r = fx.playRule(g, p, u.side, to, u.code ?? '');
+      if (r?.blocked && (r as { blocksMoves?: boolean }).blocksMoves) return false;
+    }
+  }
+  return true;
+}
+
+export function moveUnit(g: G, u: Unit, to: number, by: Side | null): boolean {
+  if (!inPlay(g, u) || !canMoveInto(g, u, to, by)) return false;
+  if (by !== u.side && isGuarded(g, 'move', u, by)) {
+    log(g, '{0} è protetta e non si sposta.', [u]);
+    return false;
+  }
+  const from = u.zone;
+  u.zone = to;
+  u.data.moves = (u.data.moves ?? 0) + 1;
+  for (const o of g.s.units) o.data.movedSince = (o.data.movedSince ?? 0) + 1;
+  log(g, `{0} si sposta dal ${zoneName(from)} al ${zoneName(to)}.`, [u]);
+  emit(g, { type: 'moved', unit: u, from, to, side: u.side, by, zone: to });
+  emit(g, { type: 'left', unit: u, from, to, side: u.side, by, zone: from });
+  return true;
+}
+
+export function zoneName(z: number): string {
+  return ['rione 1', 'rione 2', 'rione 3'][z] ?? `rione ${z + 1}`;
+}
+
+export function returnToHand(g: G, u: Unit, by: Side | null, mods: { costMod?: number; presMod?: number } = {}): boolean {
+  if (!inPlay(g, u)) return false;
+  if (!u.code) {
+    removeUnit(g, u);
+    log(g, '{0} torna indietro e sparisce.', [u]);
+    emit(g, { type: 'left', unit: u, zone: u.zone, side: u.side, by });
+    return true;
+  }
+  if (by !== null && by !== u.side && isGuarded(g, 'move', u, by)) {
+    log(g, '{0} è protetta e resta in gioco.', [u]);
+    return false;
+  }
+  const sd = g.s.sides[u.owner];
+  if (sd.hand.length >= CONFIG.handLimit) return false;
+  removeUnit(g, u);
+  const hc: HandCard = {
+    hid: newId(g),
+    code: u.code,
+    costMod: u.costMod + (mods.costMod ?? 0),
+    presMod: mods.presMod ?? 0,
+    drawnTurn: -1,
+  };
+  sd.hand.push(hc);
+  sd.returned++;
+  log(g, '{0} torna in mano.', [u]);
+  emit(g, { type: 'returned', unit: u, zone: u.zone, side: u.side, by });
+  emit(g, { type: 'left', unit: u, zone: u.zone, side: u.side, by });
+  return true;
+}
+
+export function changeSide(g: G, u: Unit, by: Side | null): boolean {
+  if (!inPlay(g, u)) return false;
+  const to = other(u.side);
+  if (freeSlots(g, to, u.zone) <= 0) return false;
+  if (by !== u.side && isGuarded(g, 'control', u, by)) {
+    log(g, '{0} è protetta e non cambia lato.', [u]);
+    return false;
+  }
+  u.side = to;
+  log(g, '{0} passa dall\'altra parte.', [u]);
+  emit(g, { type: 'side_changed', unit: u, zone: u.zone, side: to, by });
+  return true;
+}
+
+export function transform(g: G, u: Unit, code: string, by: Side | null) {
+  if (!inPlay(g, u)) return;
+  const c = card(g, code);
+  u.code = code;
+  u.name = c.name;
+  u.base = c.presence;
+  log(g, '{0} si trasforma.', [u]);
+  emit(g, { type: 'transformed', unit: u, zone: u.zone, side: u.side, by, code });
+}
+
+export function makeUnit(g: G, side: Side, zone: number, code: string | null, name: string, base: number): Unit {
+  return {
+    uid: newId(g),
+    code,
+    name,
+    owner: side,
+    side,
+    zone,
+    base,
+    bonus: 0,
+    order: g.s.nextOrder++,
+    arrivedTurn: g.s.turn,
+    silenced: false,
+    costMod: 0,
+    data: {},
+  };
+}
+
+export function addToken(g: G, side: Side, zone: number, name: string, presence: number): Unit | null {
+  if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0) return null;
+  const u = makeUnit(g, side, zone, null, name, presence);
+  g.s.units.push(u);
+  log(g, `Arriva una pedina: {0} (${presence}) nel ${zoneName(zone)}.`, [u], side);
+  emit(g, { type: 'arrived', unit: u, zone, side, played: false });
+  return u;
+}
+
+export function putIntoPlay(g: G, side: Side, zone: number, code: string, runArrive: boolean): Unit | null {
+  if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0) return null;
+  const c = card(g, code);
+  const u = makeUnit(g, side, zone, code, c.name, c.presence);
+  g.s.units.push(u);
+  log(g, `{0} entra in gioco nel ${zoneName(zone)}.`, [u], side);
+  emit(g, { type: 'arrived', unit: u, zone, side, played: false });
+  if (runArrive) {
+    fxOf(g, u)?.arrive?.(g, u);
+    emit(g, { type: 'arrive_effect', unit: u, zone, side });
+  }
+  return u;
+}
+
+export function silence(g: G, u: Unit, by: Side | null) {
+  if (!inPlay(g, u) || u.silenced || !u.code) return;
+  u.silenced = true;
+  log(g, '{0} perde l\'effetto.', [u]);
+  emit(g, { type: 'silenced', unit: u, zone: u.zone, side: u.side, by });
+}
+
+export function drawCard(g: G, side: Side, start = false): HandCard | null {
+  const sd = g.s.sides[side];
+  if (sd.deck.length === 0 || sd.hand.length >= CONFIG.handLimit) return null;
+  const code = sd.deck.shift()!;
+  const hc: HandCard = { hid: newId(g), code, costMod: 0, presMod: 0, drawnTurn: g.s.turn };
+  sd.hand.push(hc);
+  if (g.s.turn >= 1) sd.drawn++;
+  for (const u of g.s.units) if (u.side === side) u.data.drawnSince = (u.data.drawnSince ?? 0) + 1;
+  fxCode(g, code)?.drawn?.(g, side, hc);
+  emit(g, { type: 'drawn', side, code, start });
+  return hc;
+}
+
+export function addToHand(g: G, side: Side, code: string, mods: { costMod?: number; presMod?: number } = {}): HandCard | null {
+  const sd = g.s.sides[side];
+  if (sd.hand.length >= CONFIG.handLimit) return null;
+  const hc: HandCard = {
+    hid: newId(g),
+    code,
+    costMod: mods.costMod ?? 0,
+    presMod: mods.presMod ?? 0,
+    drawnTurn: g.s.turn,
+  };
+  sd.hand.push(hc);
+  emit(g, { type: 'hand_added', side, code });
+  return hc;
+}
+
+export function discardFromHand(g: G, side: Side, hid: number, by: Side | null): boolean {
+  const sd = g.s.sides[side];
+  const i = sd.hand.findIndex((h) => h.hid === hid);
+  if (i < 0) return false;
+  const [hc] = sd.hand.splice(i, 1);
+  sd.discard.push(hc.code);
+  sd.discarded++;
+  log(g, `${side === 0 ? 'A' : 'B'} scarta ${card(g, hc.code).name}.`, undefined, side);
+  fxCode(g, hc.code)?.discarded?.(g, side, hc.code, 'hand');
+  emit(g, { type: 'discarded', side, code: hc.code, by, fromWhere: 'hand' });
+  return true;
+}
+
+export function discardFromDeck(g: G, side: Side, n: number, by: Side | null) {
+  const sd = g.s.sides[side];
+  for (let i = 0; i < n && sd.deck.length > 0; i++) {
+    const code = sd.deck.shift()!;
+    sd.discard.push(code);
+    sd.discarded++;
+    fxCode(g, code)?.discarded?.(g, side, code, 'deck');
+    emit(g, { type: 'discarded', side, code, by, fromWhere: 'deck' });
+  }
+}
+
+export function addChargeNext(g: G, side: Side, n: number, turns = 1) {
+  const sd = g.s.sides[side];
+  const t = g.s.turn + turns;
+  sd.chargeNext[t] = (sd.chargeNext[t] ?? 0) + n;
+}
+
+export function addChargeNow(g: G, side: Side, n: number) {
+  const sd = g.s.sides[side];
+  sd.charge = Math.max(0, sd.charge + n);
+}
+
+export function addMark(g: G, m: Mark) {
+  g.s.marks.push(m);
+}
+
+export function destroyZone(g: G, z: number) {
+  if (g.s.zones[z].destroyed) return;
+  log(g, `Il ${zoneName(z)} viene distrutto!`);
+  for (const u of unitsIn(g, z)) eliminate(g, u, null, true);
+  g.s.zones[z].destroyed = true;
+}
+
+export function seen(g: G, side: Side, text: string, codes?: string[]) {
+  g.s.sides[side].seen.push({ turn: g.s.turn, text, codes });
+}
+
+export function sideName(side: Side): string {
+  return side === 0 ? 'A' : 'B';
+}

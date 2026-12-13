@@ -1,0 +1,81 @@
+// Chi decide le scelte dentro gli effetti, e il punteggio del tabellone usato dal bot.
+import { CONFIG } from './config';
+import { cloneG, computeBoard, fxOf, other } from './core';
+import { NeedChoice, type Decider, type G, type Side, type Unit } from './types';
+
+/** Una carta è coperta per chi guarda se un effetto attivo la nasconde (fino alla fine della partita). */
+export function isHiddenFor(g: G, u: Unit, viewer: Side): boolean {
+  if (g.s.phase === 'over' || u.side === viewer) return false;
+  for (const p of g.s.units) {
+    const fx = fxOf(g, p);
+    if (fx?.hides?.(g, p, u)) return true;
+  }
+  return false;
+}
+
+/**
+ * Punteggio del tabellone per un lato (sezione 10):
+ * Σ peso × tanh(margine / 4) + 0,01 × Σ margini; peso 1 se l'Imprevisto è scoperto (o sbirciato), 0,8 altrimenti.
+ * Il bot vede solo ciò che vedrebbe una persona: una carta avversaria coperta vale 4.
+ */
+export function scoreFor(g: G, side: Side): number {
+  const s = g.s;
+  const b = computeBoard(g);
+  const foe = other(side);
+  let score = 0;
+  let sum = 0;
+  for (let z = 0; z < CONFIG.zones; z++) {
+    if (s.zones[z].destroyed) continue;
+    const mine = b.totals[z][side];
+    let theirs = b.totals[z][foe];
+    for (const u of s.units) {
+      if (u.zone === z && u.side === foe && isHiddenFor(g, u, side)) {
+        theirs += CONFIG.hiddenGuess - (b.pres.get(u.uid) ?? 0);
+      }
+    }
+    const m = mine - theirs;
+    const w = s.revealed[z] || s.peeked[side][z] ? 1 : 0.8;
+    score += w * Math.tanh(m / 4);
+    sum += m;
+  }
+  score += 0.01 * sum;
+  if (s.phase === 'over' && s.result) {
+    if (s.result.winner === side) score += 5;
+    else if (s.result.winner === foe) score -= 5;
+  }
+  return score;
+}
+
+/** Il bot prova ogni opzione su una copia della partita e tiene quella che migliora di più il suo punteggio. */
+export const botDecider: Decider = (g, side, choice, apply) => {
+  let best = choice.optional ? -1 : 0;
+  let bestScore = choice.optional ? scoreFor(g, side) : -Infinity;
+  for (let i = 0; i < choice.options.length; i++) {
+    const g2 = cloneG(g, { quiet: true, deciders: [botDecider, botDecider] });
+    try {
+      apply(g2, i);
+    } catch {
+      continue;
+    }
+    const sc = scoreFor(g2, side);
+    if (sc > bestScore + 1e-9) {
+      bestScore = sc;
+      best = i;
+    }
+  }
+  return best;
+};
+
+/** Per una persona: usa le risposte già date; se mancano, interrompe il turno chiedendo la scelta. */
+export function answersDecider(answers: readonly number[]): Decider {
+  let i = 0;
+  return (_g, side, choice) => {
+    if (i < answers.length) {
+      const a = answers[i++];
+      if (a === -1 && choice.optional) return -1;
+      if (Number.isInteger(a) && a >= 0 && a < choice.options.length) return a;
+      return choice.optional ? -1 : 0;
+    }
+    throw new NeedChoice(side, choice);
+  };
+}

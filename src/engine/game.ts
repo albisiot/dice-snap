@@ -1,0 +1,470 @@
+// Flusso della partita: preparazione, inizio turno, controllo delle giocate, risoluzione, fine partita.
+import { CONFIG } from './config';
+import {
+  addToken,
+  card,
+  computeBoard,
+  drawCard,
+  emit,
+  fxCode,
+  fxOf,
+  freeSlots,
+  freshRuntime,
+  frame,
+  inPlay,
+  leadCount,
+  log,
+  makeUnit,
+  randInt,
+  returnToHand,
+  eliminate,
+  shuffleInPlace,
+  sideName,
+  zoneName,
+  findUnit,
+} from './core';
+import { botDecider } from './deciders';
+import { W } from './theme';
+import type { Db, Decider, G, HandCard, Play, Result, Side, SideState, State, Threat, Unit } from './types';
+
+export interface Setup {
+  decks: [string[], string[]];
+  seed: number;
+  /** Facoltativo: Imprevisti fissati (3 in gioco + 3 di riserva), per i test. */
+  threatIds?: string[];
+}
+
+function emptySide(deck: string[]): SideState {
+  return {
+    deck: deck.slice(),
+    hand: [],
+    eliminated: [],
+    discard: [],
+    exiled: [],
+    charge: 0,
+    spent: 0,
+    leftover: 0,
+    chargePerm: 0,
+    chargeNext: {},
+    objDone: [],
+    seen: [],
+    drawn: 0,
+    discarded: 0,
+    returned: 0,
+    foesEliminated: 0,
+    playedZones: [],
+    playedCodes: [],
+  };
+}
+
+export function validateDeck(db: Db, deck: string[]): string | null {
+  if (deck.length !== CONFIG.deckSize) return `Il mazzo deve avere ${CONFIG.deckSize} carte (ne ha ${deck.length}).`;
+  if (new Set(deck).size !== deck.length) return 'Le carte del mazzo devono essere tutte diverse.';
+  for (const c of deck) if (!db.cards[c]) return `Carta sconosciuta nel mazzo: ${c}.`;
+  return null;
+}
+
+function pickThreats(g: G, ids?: string[]): { threats: Threat[]; reserve: Threat[] } {
+  const all = g.db.threats;
+  if (ids && ids.length >= CONFIG.zones) {
+    const list = ids.map((id) => {
+      const t = all.find((x) => x.id === id);
+      if (!t) throw new Error(`Imprevisto sconosciuto: ${id}`);
+      return t;
+    });
+    return { threats: list.slice(0, CONFIG.zones), reserve: list.slice(CONFIG.zones) };
+  }
+  const shuffled = shuffleInPlace(g, all.slice());
+  const chosen: Threat[] = [];
+  const places = new Set<string>();
+  for (const t of shuffled) {
+    if (chosen.length >= CONFIG.zones * 2) break;
+    if (places.has(t.place)) continue;
+    places.add(t.place);
+    chosen.push(t);
+  }
+  for (const t of shuffled) {
+    if (chosen.length >= CONFIG.zones * 2) break;
+    if (!chosen.includes(t)) chosen.push(t);
+  }
+  return { threats: chosen.slice(0, CONFIG.zones), reserve: chosen.slice(CONFIG.zones) };
+}
+
+export function createGame(db: Db, setup: Setup, deciders?: [Decider, Decider]): G {
+  for (const d of setup.decks) {
+    const err = validateDeck(db, d);
+    if (err) throw new Error(err);
+  }
+  const s: State = {
+    turn: 0,
+    lastTurn: CONFIG.turns,
+    threats: [],
+    revealed: Array(CONFIG.zones).fill(false),
+    peeked: [Array(CONFIG.zones).fill(false), Array(CONFIG.zones).fill(false)],
+    reserve: [],
+    pool: [],
+    zones: Array.from({ length: CONFIG.zones }, () => ({ destroyed: false, silenced: false })),
+    units: [],
+    sides: [emptySide(setup.decks[0]), emptySide(setup.decks[1])],
+    marks: [],
+    rng: setup.seed >>> 0,
+    nextId: 1,
+    nextOrder: 1,
+    log: [],
+    phase: 'plan',
+    result: null,
+    firstThisTurn: null,
+  };
+  const g: G = { s, db, decide: deciders ?? [botDecider, botDecider], rt: freshRuntime() };
+
+  const { threats, reserve } = pickThreats(g, setup.threatIds);
+  s.threats = threats;
+  s.reserve = reserve;
+
+  const inDecks = new Set([...setup.decks[0], ...setup.decks[1]]);
+  const candidates = Object.keys(db.cards).filter((c) => !inDecks.has(c));
+  s.pool = shuffleInPlace(g, candidates).slice(0, CONFIG.poolSize);
+
+  for (const sd of s.sides) shuffleInPlace(g, sd.deck);
+
+  // Effetti «Inizio partita», nell'ordine del mazzo, prima il lato A e poi il B.
+  for (const side of [0, 1] as Side[]) {
+    for (const code of s.sides[side].deck.slice()) fxCode(g, code)?.gameStart?.(g, side, code);
+  }
+
+  for (const side of [0, 1] as Side[]) {
+    for (let i = 0; i < CONFIG.startingHand; i++) drawCard(g, side);
+  }
+  startTurn(g);
+  return g;
+}
+
+// ---------- Inizio turno ----------
+
+export function startTurn(g: G) {
+  const s = g.s;
+  if (s.phase === 'over') return;
+  s.turn++;
+  s.firstThisTurn = null;
+  log(g, `— Turno ${s.turn} —`);
+  if (s.turn <= CONFIG.zones) {
+    s.revealed[s.turn - 1] = true;
+    const t = s.threats[s.turn - 1];
+    log(g, `${W.threat} nel ${zoneName(s.turn - 1)}: ${t.name}.`);
+  }
+  for (const side of [0, 1] as Side[]) {
+    const sd = s.sides[side];
+    drawCard(g, side, true);
+    sd.charge = Math.max(0, s.turn + sd.chargePerm + (sd.chargeNext[s.turn] ?? 0));
+    sd.spent = 0;
+    sd.leftover = 0;
+    sd.playedZones = [];
+    sd.playedCodes = [];
+  }
+  for (const u of s.units.slice()) {
+    if (u.arrivedTurn < s.turn && inPlay(g, u)) fxOf(g, u)?.startTurn?.(g, u);
+  }
+}
+
+// ---------- Costi e posti ----------
+
+function markActive(g: G, m: { from: number; until: number }) {
+  return m.from <= g.s.turn && g.s.turn <= m.until;
+}
+
+/** Costo effettivo di una carta della mano giocata in un rione. Mai sotto 0. */
+export function playCost(g: G, side: Side, hc: HandCard, zone: number): number {
+  const c = card(g, hc.code);
+  let cost = c.cost + hc.costMod;
+  for (const p of g.s.units) {
+    const r = fxOf(g, p)?.playRule?.(g, p, side, zone, hc.code);
+    if (r?.costDelta) cost += r.costDelta;
+  }
+  const own = fxCode(g, hc.code);
+  if (own?.handCost) cost += own.handCost(g, side, hc);
+  for (const m of g.s.marks) {
+    if (m.kind !== 'cost' || !markActive(g, m)) continue;
+    if (m.side !== null && m.side !== side) continue;
+    if (m.zone !== undefined && m.zone !== zone) continue;
+    cost += m.amount ?? 0;
+  }
+  return Math.max(0, cost);
+}
+
+/** Il costo più basso fra i rioni (per mostrarlo sulla carta in mano). */
+export function handCostAnywhere(g: G, side: Side, hc: HandCard): number {
+  let best = Infinity;
+  for (let z = 0; z < CONFIG.zones; z++) best = Math.min(best, playCost(g, side, hc, z));
+  return best;
+}
+
+/** null se la carta può entrare nel rione (senza contare i posti), altrimenti il motivo. */
+export function zoneBlock(g: G, side: Side, zone: number, code: string): string | null {
+  const s = g.s;
+  if (zone < 0 || zone >= CONFIG.zones) return 'Rione inesistente.';
+  if (s.zones[zone].destroyed) return 'Il rione è distrutto.';
+  const c = card(g, code);
+  for (const p of s.units) {
+    const r = fxOf(g, p)?.playRule?.(g, p, side, zone, code);
+    if (r?.blocked) return `${p.name} impedisce di giocare qui.`;
+  }
+  for (const m of s.marks) {
+    if (m.kind !== 'no_play' || !markActive(g, m)) continue;
+    if (m.side !== null && m.side !== side) continue;
+    if (m.zone !== undefined && m.zone !== zone) continue;
+    if (m.maxCost === undefined || c.cost <= m.maxCost) return 'Un effetto chiude questo rione.';
+  }
+  const own = fxCode(g, code);
+  if (own?.playSelf && !own.playSelf(g, side, zone, code)) return 'Questa carta non si può giocare qui ora.';
+  return null;
+}
+
+export function canActivateNow(g: G, u: Unit): boolean {
+  const fx = fxOf(g, u);
+  if (!fx?.activate) return false;
+  if (u.arrivedTurn >= g.s.turn) return false;
+  if (fx.activateEachTurn) {
+    if (u.data.actTurn === g.s.turn) return false;
+  } else if (u.data.actUsed) return false;
+  return fx.canActivate ? fx.canActivate(g, u) : true;
+}
+
+export function activationCost(g: G, u: Unit): number {
+  return fxOf(g, u)?.activateCost ?? 0;
+}
+
+/** Controlla le giocate di un lato. Restituisce null se sono lecite, altrimenti il motivo. */
+export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = []): string | null {
+  const s = g.s;
+  if (s.phase !== 'plan') return 'La partita è finita.';
+  const sd = s.sides[side];
+  const seenHids = new Set<number>();
+  const perZone = Array(CONFIG.zones).fill(0);
+  let total = 0;
+  for (const p of plays) {
+    if (seenHids.has(p.hid)) return 'Una carta è stata giocata due volte.';
+    seenHids.add(p.hid);
+    const hc = sd.hand.find((h) => h.hid === p.hid);
+    if (!hc) return 'Carta non in mano.';
+    const block = zoneBlock(g, side, p.zone, hc.code);
+    if (block) return block;
+    perZone[p.zone]++;
+    if (perZone[p.zone] > freeSlots(g, side, p.zone)) return 'Non ci sono più posti in quel rione.';
+    total += playCost(g, side, hc, p.zone);
+  }
+  const seenActs = new Set<number>();
+  for (const uid of acts) {
+    if (seenActs.has(uid)) return 'Attivazione ripetuta.';
+    seenActs.add(uid);
+    const u = findUnit(g, uid);
+    if (!u || u.side !== side) return 'Attivazione non valida.';
+    if (!canActivateNow(g, u)) return `${u.name} non si può attivare ora.`;
+    total += activationCost(g, u);
+  }
+  if (total > sd.charge) return `Non hai abbastanza ${W.dice} (${total} su ${sd.charge}).`;
+  return null;
+}
+
+// ---------- Risoluzione del turno ----------
+
+interface Pending {
+  hc: HandCard;
+  zone: number;
+  cost: number;
+}
+
+function revealCard(g: G, side: Side, pend: Pending) {
+  const s = g.s;
+  const sd = s.sides[side];
+  const code = pend.hc.code;
+  const c = card(g, code);
+  const block = zoneBlock(g, side, pend.zone, code) ?? (freeSlots(g, side, pend.zone) <= 0 ? 'nessun posto' : null);
+  if (block) {
+    if (sd.hand.length < CONFIG.handLimit) sd.hand.push(pend.hc);
+    else sd.discard.push(code);
+    log(g, `${sideName(side)}: ${c.name} non può entrare nel ${zoneName(pend.zone)} e torna in mano.`, undefined, side);
+    frame(g, `${c.name} torna in mano`);
+    return;
+  }
+  const u = makeUnit(g, side, pend.zone, code, c.name, c.presence + pend.hc.presMod);
+  u.costMod = pend.hc.costMod;
+  u.data.drawnTurn = pend.hc.drawnTurn;
+  u.data.cost = pend.cost;
+
+  let post: string | null = null;
+  let silenceArrive = false;
+  for (const m of s.marks) {
+    if (m.kind !== 'next_card' || !markActive(g, m)) continue;
+    if (m.side !== null && m.side !== side) continue;
+    if (m.zone !== undefined && m.zone !== pend.zone) continue;
+    if (m.uses !== undefined && m.uses <= 0) continue;
+    switch (m.mode) {
+      case 'zero':
+        u.base = 0;
+        break;
+      case 'boost':
+        u.bonus += m.amount ?? 0;
+        break;
+      case 'silence':
+        u.silenced = true;
+        break;
+      case 'silence_arrive':
+        silenceArrive = true;
+        break;
+      case 'eliminate':
+      case 'bounce':
+        post = m.mode;
+        break;
+    }
+    if (m.uses !== undefined) m.uses--;
+  }
+  s.marks = s.marks.filter((m) => m.uses === undefined || m.uses > 0);
+
+  s.units.push(u);
+  sd.playedCodes.push(code);
+  log(g, `${sideName(side)}: {0} nel ${zoneName(pend.zone)}.`, [u], side);
+  emit(g, { type: 'arrived', unit: u, zone: u.zone, side, played: true });
+  if (!silenceArrive && inPlay(g, u)) fxOf(g, u)?.arrive?.(g, u);
+  emit(g, { type: 'arrive_effect', unit: u, zone: u.zone, side });
+  if (post === 'eliminate') eliminate(g, u, null);
+  else if (post === 'bounce' && inPlay(g, u)) {
+    const z = u.zone;
+    if (returnToHand(g, u, null)) addToken(g, side, z, 'Esca', 0);
+  }
+  frame(g, `${sideName(side)}: ${c.name} nel ${zoneName(pend.zone)}`);
+}
+
+function activateUnit(g: G, side: Side, uid: number) {
+  const u = findUnit(g, uid);
+  if (!u || u.side !== side || !canActivateNow(g, u)) return;
+  const fx = fxOf(g, u)!;
+  if (fx.activateEachTurn) u.data.actTurn = g.s.turn;
+  else u.data.actUsed = 1;
+  log(g, `${sideName(side)} attiva {0}.`, [u], side);
+  fx.activate!(g, u);
+  emit(g, { type: 'activated', unit: u, zone: u.zone, side });
+  frame(g, `${sideName(side)} attiva ${u.name}`);
+}
+
+function checkObjectives(g: G) {
+  const s = g.s;
+  for (const side of [0, 1] as Side[]) {
+    const sd = s.sides[side];
+    const entries: { code: string; unit: Unit | null }[] = [
+      ...sd.hand.map((h) => ({ code: h.code, unit: null })),
+      ...s.units.filter((u) => u.side === side && u.code).map((u) => ({ code: u.code!, unit: u })),
+    ];
+    for (const { code, unit } of entries) {
+      if (sd.objDone.includes(code)) continue;
+      const fx = unit ? fxOf(g, unit) : fxCode(g, code);
+      if (!fx?.objective) continue;
+      if (unit && !inPlay(g, unit)) continue;
+      if (!fx.objective.done(g, side, code, unit)) continue;
+      sd.objDone.push(code);
+      log(g, `${sideName(side)} completa l'obiettivo di ${card(g, code).name}!`, undefined, side);
+      fx.objective.reward(g, side, code, unit);
+      for (const u of s.units.slice()) {
+        if (u.code === code && u.side === side && inPlay(g, u)) fxOf(g, u)?.onObjective?.(g, u);
+      }
+    }
+  }
+}
+
+export function zoneResult(g: G): Result {
+  const b = computeBoard(g);
+  const zones = b.leader;
+  const c0 = zones.filter((z) => z === 0).length;
+  const c1 = zones.filter((z) => z === 1).length;
+  const sum: [number, number] = [0, 0];
+  for (const t of b.totals) {
+    sum[0] += t[0];
+    sum[1] += t[1];
+  }
+  const need = Math.floor(CONFIG.zones / 2) + 1;
+  if (c0 >= need) return { winner: 0, zones, totals: b.totals, sum, reason: 'zones' };
+  if (c1 >= need) return { winner: 1, zones, totals: b.totals, sum, reason: 'zones' };
+  if (sum[0] !== sum[1]) return { winner: sum[0] > sum[1] ? 0 : 1, zones, totals: b.totals, sum, reason: 'total' };
+  return { winner: null, zones, totals: b.totals, sum, reason: 'draw' };
+}
+
+/**
+ * Risolve il turno nell'ordine esatto della sezione 3.5. Lancia un errore se le giocate non sono lecite
+ * e NeedChoice se una persona deve fare una scelta (il chiamante lavora su una copia e riprova con la risposta).
+ */
+export function resolveTurn(g: G, plays: [Play[], Play[]], acts: [number[], number[]] = [[], []]) {
+  const s = g.s;
+  for (const side of [0, 1] as Side[]) {
+    const err = validatePlays(g, side, plays[side], acts[side]);
+    if (err) throw new Error(`Giocate di ${sideName(side)} non valide: ${err}`);
+  }
+
+  // Le carte giocate lasciano la mano e restano coperte fino allo svelamento.
+  const pending: [Pending[], Pending[]] = [[], []];
+  for (const side of [0, 1] as Side[]) {
+    const sd = s.sides[side];
+    let spent = 0;
+    for (const p of plays[side]) {
+      const i = sd.hand.findIndex((h) => h.hid === p.hid);
+      const hc = sd.hand[i];
+      const cost = playCost(g, side, hc, p.zone);
+      spent += cost;
+      pending[side].push({ hc, zone: p.zone, cost });
+    }
+    for (const p of pending[side]) sd.hand.splice(sd.hand.indexOf(p.hc), 1);
+    for (const uid of acts[side]) {
+      const u = findUnit(g, uid);
+      if (u) spent += activationCost(g, u);
+    }
+    sd.spent = spent;
+    sd.leftover = Math.max(0, sd.charge - spent);
+    sd.playedZones = pending[side].map((p) => p.zone);
+  }
+
+  // Chi si svela per primo.
+  let first: Side;
+  const rf = ([0, 1] as Side[]).filter((side) =>
+    s.marks.some((m) => m.kind === 'reveal_first' && m.side === side && markActive(g, m)),
+  );
+  if (rf.length === 1) first = rf[0];
+  else {
+    const b = computeBoard(g);
+    const l0 = leadCount(b, 0);
+    const l1 = leadCount(b, 1);
+    first = l0 > l1 ? 0 : l1 > l0 ? 1 : (randInt(g, 2) as Side);
+  }
+  s.firstThisTurn = first;
+  log(g, `Si svela per primo ${sideName(first)}.`);
+  frame(g, `Si svela per primo ${sideName(first)}`);
+
+  for (const side of [first, first === 0 ? 1 : 0] as Side[]) {
+    for (const uid of acts[side]) activateUnit(g, side, uid);
+    for (const p of pending[side]) revealCard(g, side, p);
+  }
+
+  // A fine turno, dalla più vecchia.
+  for (const u of s.units.slice()) {
+    if (inPlay(g, u)) fxOf(g, u)?.endTurn?.(g, u);
+  }
+
+  checkObjectives(g);
+
+  if (s.turn >= s.lastTurn) {
+    for (const u of s.units.slice()) {
+      if (inPlay(g, u)) fxOf(g, u)?.gameEnd?.(g, u);
+    }
+    s.result = zoneResult(g);
+    s.phase = 'over';
+    const r = s.result;
+    log(g, r.winner === null ? 'La partita finisce in parità.' : `Vince ${sideName(r.winner)}!`);
+  }
+
+  s.marks = s.marks.filter((m) => m.until > s.turn);
+  frame(g, 'Fine del turno');
+}
+
+/** Esegue un turno completo e passa al successivo (se la partita non è finita). */
+export function playTurn(g: G, plays: [Play[], Play[]], acts: [number[], number[]] = [[], []]) {
+  resolveTurn(g, plays, acts);
+  if (g.s.phase !== 'over') startTurn(g);
+}
+

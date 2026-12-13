@@ -1,0 +1,98 @@
+# ALEA — tre rioni, sei turni, un solo lancio
+
+Gioco di carte per due giocatori a rivelazione simultanea, nel browser, contro il computer.
+Ad ALEA, la città che si gioca ai dadi, due bande si contendono **tre rioni** in **sei turni**: ogni turno
+entrambi giocate carte in segreto spendendo **Dadi** (tanti quanti il numero del turno), poi le carte si svelano
+e i loro effetti scattano. Vince chi ha più **Influenza** in 2 rioni su 3.
+
+Tutto gira nel browser: niente server, niente account. Mazzi, modifiche dell'EDITOR e partita in corso
+restano salvati sul dispositivo (localStorage).
+
+## Cosa c'è
+
+- **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
+- **Mazzi**: catalogo libero di 60 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Carte**: tutto il catalogo con filtri e scheda completa.
+- **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
+- **EDITOR**: per ogni carta Costo, Influenza e fino a 3 effetti scelti da una lista di modelli con parametri;
+  il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
+
+## Comandi
+
+```powershell
+npm install
+```
+
+```powershell
+npm run dev
+```
+
+```powershell
+npm test
+```
+
+```powershell
+npm run build
+```
+
+- `npm run dev`: avvia il gioco in locale (Vite).
+- `npm test`: test del motore, di tutti i modelli d'effetto e del catalogo (Vitest).
+- `npm run typecheck`: controllo dei tipi.
+- `npm run build`: crea il sito statico in `dist/`.
+- `npm run sim`: simulatore di bilanciamento (vedi sotto).
+
+## Pubblicazione su GitHub Pages
+
+Il workflow `.github/workflows/deploy.yml` a ogni push su `main` controlla i tipi, fa girare i test,
+crea il sito e lo pubblica. Nel repository su GitHub va attivato una volta:
+**Settings → Pages → Build and deployment → Source: GitHub Actions**.
+Il sito usa percorsi relativi (`base: './'`), quindi funziona con qualunque nome di repository.
+
+## Come sono fatte le cose
+
+```
+src/engine/   motore delle regole, puro e deterministico (nessun Date.now o Math.random)
+  config.ts       numeri del gioco (turni, posti, mano, affinità…)
+  theme.ts        nomi dell'ambientazione (Influenza, Dadi, rioni, Imprevisti…)
+  core.ts         stato, calcolo del tabellone, eventi e azioni di base
+  game.ts         creazione della partita, turno, svelamento, fine partita
+  effects/        modelli d'effetto (templates.ts), condizioni e bersagli (helpers.ts), testo e controlli (compile.ts)
+  bot.ts          bot goloso (prova le giocate su una copia e tiene la migliore)
+  match.ts        registro della partita e "replay": la partita si ricostruisce da seme + scelte
+  view.ts         ciò che un giocatore può vedere (carte coperte escluse)
+src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json)
+src/ui/       schermate React
+tests/        test (Vitest)
+scripts/      simulatore
+```
+
+La partita salvata è solo il seme casuale, i mazzi, una copia del catalogo e le scelte di ogni turno:
+ricaricando la pagina il motore la ricostruisce identica. Una partita già cominciata non cambia se poi
+si modifica una carta nell'EDITOR.
+
+## EDITOR e modifiche ufficiali
+
+Le modifiche dell'EDITOR valgono solo nel browser in cui sono fatte. Per renderle valide per tutti:
+
+1. nell'EDITOR premi **Esporta JSON** (scarica `overrides.json`);
+2. sostituisci `src/data/overrides.json` nel repository con quel file;
+3. fai push: il sito si ripubblica con le carte nuove.
+
+Il motore ricontrolla sempre le modifiche: un valore fuori limite viene scartato e la carta tiene il suo effetto.
+
+## Simulatore di bilanciamento
+
+```powershell
+npm run sim -- --report all --matches 400 --seed 1
+```
+
+Rapporti: `rarity` (scala delle rarità), `mixed` (vittorie per rarità in mazzi misti), `cards` (vittorie per carta,
+segnala con ⚠ quelle fuori dal 40–60%), `repeat` (stessa partita, stesso risultato), `all`.
+Opzioni: `--level easy|normal|hard`, `--bonus legno=1,rame=1` (Influenza in più per rarità), `--cost …`.
+
+## Limiti noti
+
+- Nessun gioco in rete: si gioca solo contro il computer.
+- Il timer del turno non si applica contro il bot (si gioca con calma).
+- Alcuni effetti speciali della specifica non sono ancora modelli disponibili (giocate forzate, carte "veleno"
+  in mano); si possono aggiungere come nuovi modelli in `src/engine/effects/templates.ts`.

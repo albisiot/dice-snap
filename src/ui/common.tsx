@@ -1,0 +1,263 @@
+// Componenti grafici comuni: dado, emblema, carte (mano, tabellone, scheda grande), finestra modale.
+import { useEffect, type ReactNode } from 'react';
+import { familyOf } from '../engine/core';
+import { cardTexts } from '../engine/effects/compile';
+import { ABILITY_NAMES, FACTION_ONE, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
+import { FAMILY_ABILITIES, FAMILIES, type CardDef, type Faction, type Rarity, type Threat } from '../engine/types';
+import type { UnitView } from '../engine/view';
+
+export const RARITY_COLOR: Record<Rarity, string> = {
+  1: 'var(--r-legno)',
+  2: 'var(--r-rame)',
+  3: 'var(--r-argento)',
+  4: 'var(--r-oro)',
+  5: 'var(--r-ossidiana)',
+};
+export const FACTION_COLOR: Record<Faction, string> = { hero: 'var(--f-hero)', villain: 'var(--f-villain)', neutral: 'var(--f-neutral)' };
+export const FAMILY_GLYPH = { body: '◆', mind: '◎', arcane: '✦', craft: '⚙' } as const;
+
+const PIPS: Record<number, [number, number][]> = {
+  1: [[50, 50]],
+  2: [[29, 29], [71, 71]],
+  3: [[27, 27], [50, 50], [73, 73]],
+  4: [[29, 29], [71, 29], [29, 71], [71, 71]],
+  5: [[27, 27], [73, 27], [50, 50], [27, 73], [73, 73]],
+  6: [[29, 25], [71, 25], [29, 50], [71, 50], [29, 75], [71, 75]],
+};
+
+/** Il Costo si mostra come la faccia di un dado. */
+export function Die({ n, size = 22, tone = 'gold', title }: { n: number; size?: number; tone?: 'gold' | 'up' | 'down' | 'plain' | 'dim'; title?: string }) {
+  const fill = { gold: '#f3cf7a', up: '#ffb3a6', down: '#9ff0b0', plain: '#e9edf4', dim: '#4a5568' }[tone];
+  return (
+    <svg className="die" viewBox="0 0 100 100" width={size} height={size} aria-label={title ?? `Costo ${n}`}>
+      <rect x="5" y="5" width="90" height="90" rx="22" fill={fill} stroke="#1a1406" strokeWidth="5" />
+      {n >= 1 && n <= 6 ? (
+        PIPS[n].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="9.5" fill="#1a1406" />)
+      ) : (
+        <text x="50" y="68" textAnchor="middle" fontSize="54" fontWeight="900" fill="#1a1406">
+          {n}
+        </text>
+      )}
+    </svg>
+  );
+}
+
+const SKIP = new Set(['il', 'la', 'lo', "l'", 'i', 'le', 'gli', 'dei', 'della', 'del', 'di', 'delle', 'degli', 'senza', 'e']);
+export function initials(name: string): string {
+  const words = name
+    .replace(/,.*/, '')
+    .split(/[\s']+/)
+    .filter((w) => w && !SKIP.has(w.toLowerCase()));
+  return (words[0]?.[0] ?? '?') + (words[1]?.[0] ?? '');
+}
+
+export function Emblem({ card, size }: { card: CardDef; size?: number }) {
+  const fam = familyOf(card.stats);
+  const style = size ? { width: size, height: size, fontSize: size * 0.36 } : undefined;
+  return (
+    <div
+      className="emblem"
+      style={{
+        ...style,
+        background: `radial-gradient(circle at 35% 30%, #fff8, transparent 55%), ${FACTION_COLOR[card.faction]}`,
+        boxShadow: `0 0 0 2px ${RARITY_COLOR[card.rarity]}`,
+      }}
+      title={`${FACTION_ONE[card.faction]} · ${FAMILY_NAMES[fam]} · ${RARITY_NAMES[card.rarity]}`}
+    >
+      {initials(card.name)}
+      <span style={{ position: 'absolute', fontSize: '0.5em', transform: 'translate(150%, 120%)', color: '#0e1117' }}>{FAMILY_GLYPH[fam]}</span>
+    </div>
+  );
+}
+
+export function MomentBar({ card, silenced }: { card: CardDef; silenced?: boolean }) {
+  const texts = cardTexts(card);
+  if (texts.length === 0) return null;
+  return (
+    <div className={`bar ${silenced ? 'silenced' : ''}`}>
+      {texts.map((t, i) => (
+        <span key={i} style={{ background: t.color }} />
+      ))}
+    </div>
+  );
+}
+
+export function HandCard({
+  card,
+  cost,
+  presence,
+  selected,
+  dim,
+  inDeck,
+  onClick,
+}: {
+  card: CardDef;
+  cost?: number;
+  presence?: number;
+  selected?: boolean;
+  dim?: boolean;
+  inDeck?: boolean;
+  onClick?: () => void;
+}) {
+  const c = cost ?? card.cost;
+  const p = presence ?? card.presence;
+  return (
+    <div
+      className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
+      style={{ borderColor: RARITY_COLOR[card.rarity] }}
+      onClick={onClick}
+      role="button"
+      title={card.name}
+    >
+      <div className="top">
+        <Die n={c} size={20} tone={c < card.cost ? 'down' : c > card.cost ? 'up' : 'gold'} />
+        <span className={`pres ${p > card.presence ? 'up' : p < card.presence ? 'down' : ''}`}>{p}</span>
+      </div>
+      <Emblem card={card} />
+      <div className="name">{card.name}</div>
+      <MomentBar card={card} />
+    </div>
+  );
+}
+
+export function UnitCard({
+  u,
+  card,
+  pending,
+  act,
+  flash,
+  onClick,
+}: {
+  u?: UnitView;
+  card?: CardDef;
+  pending?: boolean;
+  act?: 'can' | 'on' | null;
+  flash?: boolean;
+  onClick?: () => void;
+}) {
+  if (u?.hidden) {
+    return (
+      <div className={`card ucard hidden ${flash ? 'flash' : ''}`} onClick={onClick} title="Carta coperta">
+        <span className="q">?</span>
+      </div>
+    );
+  }
+  if (u?.token) {
+    return (
+      <div className={`card ucard token ${flash ? 'flash' : ''}`} onClick={onClick} title={`${W.token}: ${u.name}`}>
+        <div className="name">{u.name}</div>
+        <span className="pres">{u.pres}</span>
+        <div className="name muted">{W.token}</div>
+      </div>
+    );
+  }
+  if (!card) return null;
+  const pres = u ? (u.pres ?? 0) : card.presence;
+  return (
+    <div
+      className={`card ucard ${pending ? 'pending' : ''} ${flash ? 'flash' : ''}`}
+      style={{ borderColor: pending ? undefined : RARITY_COLOR[card.rarity] }}
+      onClick={onClick}
+      title={card.name}
+    >
+      {act && <span className={`act ${act === 'on' ? 'on' : ''}`}>{act === 'on' ? 'ON' : 'A'}</span>}
+      <Emblem card={card} />
+      <span className={`pres ${u && pres > card.presence ? 'up' : u && pres < card.presence ? 'down' : ''}`}>{pending ? card.presence : pres}</span>
+      <div className="name">{pending ? 'da svelare' : card.name}</div>
+      <MomentBar card={card} silenced={u?.silenced} />
+    </div>
+  );
+}
+
+export function EffectLines({ card }: { card: CardDef }) {
+  const texts = cardTexts(card);
+  if (texts.length === 0) return <div className="effect-line muted">Nessun effetto.</div>;
+  return (
+    <>
+      {texts.map((t, i) => (
+        <div key={i} className="effect-line">
+          {t.after && <span className="tag" style={{ background: '#f4f4f4' }}>Dopo l'obiettivo</span>}
+          <span className="tag" style={{ background: t.color }}>
+            {t.label}
+          </span>
+          {t.body}
+        </div>
+      ))}
+    </>
+  );
+}
+
+export function BigCard({ card, threat, extra }: { card: CardDef; threat?: Threat | null; extra?: ReactNode }) {
+  const fam = familyOf(card.stats);
+  const req = new Set(threat?.abilities ?? []);
+  return (
+    <div className="bigcard">
+      <div className="head">
+        <div className="card" style={{ border: 0, background: 'transparent', overflow: 'visible' }}>
+          <Emblem card={card} size={64} />
+        </div>
+        <div className="grow">
+          <h3>{card.name}</h3>
+          <div className="muted small">{card.epithet}</div>
+          <div className="row wrap" style={{ marginTop: 6, gap: 6 }}>
+            <span className="chip" style={{ borderColor: FACTION_COLOR[card.faction] }}>
+              {FACTION_ONE[card.faction]}
+            </span>
+            <span className="chip" style={{ borderColor: RARITY_COLOR[card.rarity] }}>
+              {RARITY_NAMES[card.rarity]}
+            </span>
+            <span className="chip">
+              {FAMILY_GLYPH[fam]} {FAMILY_NAMES[fam]}
+            </span>
+          </div>
+        </div>
+        <div style={{ textAlign: 'center' }}>
+          <Die n={card.cost} size={34} />
+          <div style={{ fontSize: 28, fontWeight: 900, lineHeight: 1.1 }}>{card.presence}</div>
+          <div className="muted small">{W.pres}</div>
+        </div>
+      </div>
+      {extra}
+      <div>
+        <EffectLines card={card} />
+      </div>
+      <div className="stats">
+        {FAMILIES.map((f) => (
+          <div key={f} className="fam">
+            <b>
+              {FAMILY_GLYPH[f]} {FAMILY_NAMES[f]}
+            </b>
+            {FAMILY_ABILITIES[f].map((a) => (
+              <div key={a} className={`ab ${card.stats[a] >= 8 ? 'hi' : ''} ${req.has(a) ? 'req' : ''}`}>
+                <span>{ABILITY_NAMES[a]}</span>
+                <span>{card.stats[a]}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="lore">{card.lore}</div>
+    </div>
+  );
+}
+
+export function Modal({ onClose, children, title }: { onClose: () => void; children: ReactNode; title?: string }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="row" style={{ padding: '10px 12px 0' }}>
+          <b className="grow">{title}</b>
+          <button className="icon-btn" onClick={onClose} aria-label="Chiudi">
+            ✕
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}

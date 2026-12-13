@@ -1,0 +1,370 @@
+// EDITOR: per ogni carta, Costo, Influenza e fino a 3 effetti scelti da una lista di modelli.
+// Ogni modello ha parametri con limiti e genera da solo il testo. Il motore ricontrolla tutto:
+// un valore fuori limite viene rifiutato e la carta tiene il suo effetto.
+import { useMemo, useRef, useState } from 'react';
+import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type Overrides } from '../data/catalog';
+import { CONFIG } from '../engine/config';
+import { specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
+import type { P } from '../engine/effects/helpers';
+import { MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
+import { RARITY_NAMES, W } from '../engine/theme';
+import type { CardDef, EffectSpec, Rarity } from '../engine/types';
+import { BigCard, Die, Emblem, RARITY_COLOR } from './common';
+
+interface EditEffect {
+  moment: MomentKey;
+  template: string;
+  params: P;
+  trigger: string;
+  onCost: number;
+  onEach: boolean;
+  after: boolean;
+}
+
+const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'gameEnd'];
+const ACTION_MOMENTS: MomentKey[] = ['arrive', 'endTurn', 'startTurn', 'gameEnd', 'activate', 'react'];
+
+const BANDS: Record<Rarity, { cost: string; table: string; note: string }> = {
+  1: { cost: '1–3', table: '1→2, 2→3, 3→5', note: "effetto semplice, ~+1/+2; mai eliminare, copiare, silenziare o creare pedine" },
+  2: { cost: '1–4', table: '1→4, 2→5, 3→7, 4→8', note: 'effetto normale, nessun malus' },
+  3: { cost: '1–4', table: '1→4, 2→6, 3→7, 4→9', note: `effetto forte: fino a −2 ${W.pres}` },
+  4: { cost: '2–5', table: '2→9, 3→11, 4→12, 5→14', note: `effetto forte: da −1 a −3 ${W.pres}` },
+  5: { cost: '3–5', table: '3→11, 4→13, 5→15', note: `effetto forte: da −1 a −3 ${W.pres}` },
+};
+
+function templatesFor(m: MomentKey): TemplateDef[] {
+  if (ACTION_MOMENTS.includes(m)) return TEMPLATE_LIST.filter((t) => t.act || t.moment === m);
+  return TEMPLATE_LIST.filter((t) => t.moment === m);
+}
+
+function fromSpec(spec: EffectSpec): EditEffect {
+  const t = TEMPLATES[spec.template];
+  const moment = specMoment(spec);
+  return {
+    moment,
+    template: spec.template,
+    params: t ? withDefaults(t, spec.params) : {},
+    trigger: moment === 'react' && spec.on ? spec.on : TRIGGERS[0].v,
+    onCost: spec.onCost ?? 0,
+    onEach: !!spec.onEach,
+    after: spec.after === 'objective',
+  };
+}
+
+function toSpec(ed: EditEffect): EffectSpec {
+  const t = TEMPLATES[ed.template];
+  const spec: EffectSpec = { template: ed.template, params: { ...ed.params } };
+  if (t?.act && ed.moment !== 'arrive') {
+    spec.on = ed.moment === 'react' ? ed.trigger : ed.moment;
+    if (ed.moment === 'activate') {
+      spec.onCost = ed.onCost;
+      if (ed.onEach) spec.onEach = true;
+    }
+  }
+  if (ed.after) spec.after = 'objective';
+  return spec;
+}
+
+function newEffect(): EditEffect {
+  const t = TEMPLATES.give;
+  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false };
+}
+
+export function Editor({ overrides, onChange, onBack }: { overrides: Overrides; onChange: (o: Overrides) => void; onBack: () => void }) {
+  const base = useMemo(() => applyOverrides(CARDS, OFFICIAL_OVERRIDES).cards, []);
+  const effective = useMemo(() => applyOverrides(CARDS, OFFICIAL_OVERRIDES, overrides).cards, [overrides]);
+  const [q, setQ] = useState('');
+  const [rar, setRar] = useState<Rarity | 0>(0);
+  const [code, setCode] = useState<string>(effective[0].code);
+  const [msg, setMsg] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const list = effective.filter((c) => (!rar || c.rarity === rar) && (!q.trim() || c.name.toLowerCase().includes(q.trim().toLowerCase()) || c.code.toLowerCase().includes(q.trim().toLowerCase())));
+  const current = effective.find((c) => c.code === code)!;
+
+  function exportJson() {
+    const blob = new Blob([JSON.stringify(overrides, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'overrides.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  function importJson(file: File) {
+    file.text().then((txt) => {
+      try {
+        const data = JSON.parse(txt) as Overrides;
+        const { errors } = applyOverrides(CARDS, data);
+        const clean: Overrides = {};
+        for (const [k, v] of Object.entries(data)) if (CARDS.some((c) => c.code === k)) clean[k] = v;
+        onChange({ ...overrides, ...clean });
+        setMsg(errors.length ? `Importato, ma con valori scartati: ${errors.join('; ')}` : `Importate ${Object.keys(clean).length} carte.`);
+      } catch {
+        setMsg('File non valido.');
+      }
+    });
+  }
+
+  return (
+    <div className="app wide">
+      <div className="topbar">
+        <button className="icon-btn" onClick={onBack} aria-label="Indietro">
+          ←
+        </button>
+        <h2>EDITOR delle carte</h2>
+        <button className="btn small" onClick={exportJson}>
+          Esporta JSON
+        </button>
+        <button className="btn small" onClick={() => fileRef.current?.click()}>
+          Importa
+        </button>
+        <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
+      </div>
+      <div className="page">
+        <p className="muted small" style={{ margin: 0 }}>
+          Le modifiche si salvano in questo browser e valgono per le partite nuove (una partita già cominciata non cambia). Per renderle ufficiali per tutti,
+          esporta il JSON e mettilo nel repository in <code>src/data/overrides.json</code>.
+        </p>
+        {msg && <div className="panel small">{msg}</div>}
+        <div className="editor-layout">
+          <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <input placeholder="Cerca…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <div className="filters">
+              {([1, 2, 3, 4, 5] as Rarity[]).map((r) => (
+                <button key={r} className={`chip ${rar === r ? 'on' : ''}`} style={{ borderColor: RARITY_COLOR[r] }} onClick={() => setRar(rar === r ? 0 : r)}>
+                  {RARITY_NAMES[r]}
+                </button>
+              ))}
+            </div>
+            <div className="ed-list">
+              {list.map((c) => (
+                <button key={c.code} className={`ed-item ${c.code === code ? 'on' : ''}`} onClick={() => setCode(c.code)}>
+                  <div className="card" style={{ border: 0, background: 'transparent', overflow: 'visible' }}>
+                    <Emblem card={c} size={28} />
+                  </div>
+                  <div className="grow">
+                    <div>
+                      {c.name} {overrides[c.code] && <span className="mod">● modificata</span>}
+                    </div>
+                    <div className="muted small">
+                      {c.code} · {RARITY_NAMES[c.rarity]} · Costo {c.cost} · {W.pres} {c.presence}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+          <CardForm
+            key={code + JSON.stringify(overrides[code] ?? null)}
+            card={current}
+            original={base.find((c) => c.code === code)!}
+            modified={!!overrides[code]}
+            onSave={(o) => {
+              onChange({ ...overrides, [code]: o });
+              setMsg(`Salvata: ${current.name}.`);
+            }}
+            onReset={() => {
+              const next = { ...overrides };
+              delete next[code];
+              onChange(next);
+              setMsg(`Ripristinata: ${current.name}.`);
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CardForm({
+  card,
+  original,
+  modified,
+  onSave,
+  onReset,
+}: {
+  card: CardDef;
+  original: CardDef;
+  modified: boolean;
+  onSave: (o: { cost: number; presence: number; effects: EffectSpec[] }) => void;
+  onReset: () => void;
+}) {
+  const [cost, setCost] = useState(card.cost);
+  const [presence, setPresence] = useState(card.presence);
+  const [effects, setEffects] = useState<EditEffect[]>(card.effects.filter((e) => e.template !== 'none').map(fromSpec));
+  const specs = effects.map(toSpec);
+  const error = validateCardNumbers(cost, presence) ?? validateEffects(specs);
+  const preview: CardDef = { ...card, cost, presence, effects: specs };
+  const band = BANDS[card.rarity];
+  const hasObjective = effects.some((e) => e.moment === 'objective');
+
+  const update = (i: number, patch: Partial<EditEffect>) => {
+    setEffects(effects.map((e, k) => (k === i ? { ...e, ...patch } : e)));
+  };
+  const setMoment = (i: number, m: MomentKey) => {
+    const avail = templatesFor(m);
+    const cur = effects[i];
+    const keep = avail.some((t) => t.id === cur.template);
+    const tid = keep ? cur.template : avail[0].id;
+    update(i, { moment: m, template: tid, params: keep ? cur.params : withDefaults(TEMPLATES[tid], {}) });
+  };
+  const setTemplate = (i: number, tid: string) => update(i, { template: tid, params: withDefaults(TEMPLATES[tid], {}) });
+
+  return (
+    <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="row wrap">
+        <h3 style={{ margin: 0 }} className="grow">
+          {card.name} <span className="muted small">{card.code}</span>
+        </h3>
+        {modified && (
+          <button className="btn small" onClick={onReset}>
+            Ripristina originale
+          </button>
+        )}
+        <button className="btn primary small" disabled={!!error} onClick={() => onSave({ cost, presence, effects: specs })}>
+          Salva
+        </button>
+      </div>
+      <div className="row wrap" style={{ gap: 14 }}>
+        <label className="field">
+          <span>Costo (0–9)</span>
+          <div className="row">
+            <Die n={cost} size={26} />
+            <input type="number" min={0} max={9} value={cost} onChange={(e) => setCost(Number(e.target.value))} style={{ width: 70 }} />
+          </div>
+        </label>
+        <label className="field">
+          <span>{W.pres} (0–30)</span>
+          <input type="number" min={0} max={30} value={presence} onChange={(e) => setPresence(Number(e.target.value))} style={{ width: 80 }} />
+        </label>
+        <div className="small muted grow" style={{ minWidth: 200 }}>
+          <b style={{ color: RARITY_COLOR[card.rarity] }}>{RARITY_NAMES[card.rarity]}</b>: Costo {band.cost}; {W.pres} per Costo {band.table}; {band.note}.
+          <br />
+          Originale: Costo {original.cost}, {W.pres} {original.presence}.
+        </div>
+      </div>
+
+      {effects.map((ed, i) => {
+        const t = TEMPLATES[ed.template];
+        const color = MOMENTS[ed.moment].color;
+        const sp = toSpec(ed);
+        const txt = specText(sp);
+        return (
+          <div key={i} className="effect-box" style={{ borderLeftColor: color }}>
+            <div className="row wrap">
+              <b className="grow">Effetto {i + 1}</b>
+              <button className="btn small" disabled={i === 0} onClick={() => setEffects(effects.map((e, k) => (k === i - 1 ? effects[i] : k === i ? effects[i - 1] : e)))}>
+                ↑
+              </button>
+              <button className="btn small danger" onClick={() => setEffects(effects.filter((_, k) => k !== i))}>
+                Togli
+              </button>
+            </div>
+            <div className="params">
+              <label className="field">
+                <span>Momento</span>
+                <select value={ed.moment} onChange={(e) => setMoment(i, e.target.value as MomentKey)}>
+                  {MOMENT_ORDER.map((m) => (
+                    <option key={m} value={m}>
+                      {MOMENTS[m].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {ed.moment === 'react' && TEMPLATES[ed.template]?.act && (
+                <label className="field">
+                  <span>Quando scatta</span>
+                  <select value={ed.trigger} onChange={(e) => update(i, { trigger: e.target.value })}>
+                    {TRIGGERS.map((tr) => (
+                      <option key={tr.v} value={tr.v}>
+                        {tr.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="field">
+                <span>Modello</span>
+                <select value={ed.template} onChange={(e) => setTemplate(i, e.target.value)}>
+                  {templatesFor(ed.moment).map((tt) => (
+                    <option key={tt.id} value={tt.id}>
+                      {tt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {ed.moment === 'activate' && (
+                <>
+                  <label className="field">
+                    <span>Costo di attivazione (0–6)</span>
+                    <input type="number" min={0} max={6} value={ed.onCost} onChange={(e) => update(i, { onCost: Number(e.target.value) })} />
+                  </label>
+                  <label className="field">
+                    <span>Quante volte</span>
+                    <select value={ed.onEach ? 'each' : 'once'} onChange={(e) => update(i, { onEach: e.target.value === 'each' })}>
+                      <option value="once">Una volta per partita</option>
+                      <option value="each">Una volta per turno</option>
+                    </select>
+                  </label>
+                </>
+              )}
+              {t?.params.map((d) => (
+                <label key={d.key} className="field">
+                  <span>
+                    {d.label}
+                    {d.type === 'int' ? ` (${d.min}–${d.max})` : ''}
+                  </span>
+                  {d.type === 'int' ? (
+                    <input
+                      type="number"
+                      min={d.min}
+                      max={d.max}
+                      value={Number(ed.params[d.key])}
+                      onChange={(e) => update(i, { params: { ...ed.params, [d.key]: Number(e.target.value) } })}
+                    />
+                  ) : (
+                    <select value={String(ed.params[d.key])} onChange={(e) => update(i, { params: { ...ed.params, [d.key]: e.target.value } })}>
+                      {d.options!.map((o) => (
+                        <option key={o.v} value={o.v}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </label>
+              ))}
+            </div>
+            {ed.moment !== 'objective' && (
+              <label className="row small" style={{ opacity: hasObjective ? 1 : 0.5 }}>
+                <input type="checkbox" checked={ed.after} disabled={!hasObjective && !ed.after} onChange={(e) => update(i, { after: e.target.checked })} />
+                Solo dopo l'obiettivo {hasObjective ? '' : '(serve un Obiettivo fra gli effetti)'}
+              </label>
+            )}
+            <div className="preview">
+              {txt.after && <span className="tag" style={{ background: '#f4f4f4' }}>Dopo l'obiettivo</span>}
+              <span className="tag" style={{ background: txt.color }}>
+                {txt.label}
+              </span>
+              {txt.body}
+            </div>
+          </div>
+        );
+      })}
+      {effects.length < CONFIG.maxEffects && (
+        <button className="btn" onClick={() => setEffects([...effects, newEffect()])}>
+          + Aggiungi un effetto
+        </button>
+      )}
+      {error && <div className="error">{error}</div>}
+      <div>
+        <div className="muted small" style={{ marginBottom: 4 }}>
+          Anteprima per i giocatori
+        </div>
+        <div className="panel" style={{ background: 'var(--bg2)', padding: 0 }}>
+          <BigCard card={preview} />
+        </div>
+      </div>
+    </div>
+  );
+}

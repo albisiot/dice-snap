@@ -1,0 +1,119 @@
+// Guida per i giocatori: regole, momenti degli effetti con i loro colori, parole chiave.
+// Va aggiornata a ogni regola nuova.
+import { CONFIG } from '../engine/config';
+import { MOMENTS, type MomentKey } from '../engine/effects/templates';
+import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, GAME_TITLE, RARITY_NAMES, W } from '../engine/theme';
+import { FAMILIES, FAMILY_ABILITIES, type Rarity } from '../engine/types';
+import { Die, RARITY_COLOR } from './common';
+
+const ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'discard', 'hand', 'draw', 'gameEnd'];
+
+export function Guide({ compact }: { compact?: boolean }) {
+  return (
+    <div className="page guide" style={compact ? { paddingTop: 0 } : undefined}>
+      <section>
+        <h3>Il gioco in breve</h3>
+        <p>
+          Ad {GAME_TITLE}, la città che si gioca ai dadi, due bande si contendono <b>tre {W.zones}</b> in <b>{CONFIG.turns} turni</b>. In ogni
+          turno entrambi giocate carte <b>in segreto e insieme</b>, spendendo <b>{W.dice}</b>: ne hai tanti quanti il numero del turno. Alla
+          fine vince chi ha più <b>{W.pres}</b> in <b>2 {W.zones} su 3</b>.
+        </p>
+      </section>
+      <section>
+        <h3>Il turno</h3>
+        <ul>
+          <li>All'inizio peschi una carta (se la mano non è piena: massimo {CONFIG.handLimit}) e ricevi i tuoi {W.dice}.</li>
+          <li>
+            Tocchi una carta, poi un {W.zone} evidenziato. Ogni carta costa i {W.dice} mostrati sul dado <Die n={2} size={16} />. I {W.dice} non
+            spesi si perdono.
+          </li>
+          <li>
+            Ogni {W.zone} ha <b>{CONFIG.slots} posti</b> per parte. Se allo svelamento una carta non trova più posto, torna in mano.
+          </li>
+          <li>Premi «Fine turno»: le carte si svelano. Si svela per primo chi conduce più {W.zones}; a parità, si tira a sorte.</li>
+          <li>Le carte di ciascuno si svelano una alla volta, nell'ordine in cui le ha giocate, e fanno subito il loro «All'arrivo».</li>
+        </ul>
+      </section>
+      <section>
+        <h3>{W.threats} e affinità</h3>
+        <p>
+          Ogni {W.zone} ha un <b>{W.threat}</b> che si scopre al turno con il suo numero (1, 2, 3). Chiede alcune abilità: una carta prende{' '}
+          <b>+1 {W.pres} per ogni abilità richiesta in cui ha 8 o più</b>, al massimo +{CONFIG.affinity.max}. È il personaggio giusto nel posto
+          giusto.
+        </p>
+        <div className="kv small">
+          {FAMILIES.map((f) => (
+            <div key={f} style={{ display: 'contents' }}>
+              <b>{FAMILY_NAMES[f]}</b>
+              <span className="muted">{FAMILY_ABILITIES[f].map((a) => ABILITY_NAMES[a]).join(', ')}</span>
+            </div>
+          ))}
+        </div>
+        <p className="small muted">La famiglia di una carta è quella con la somma più alta delle sue tre abilità.</p>
+      </section>
+      <section>
+        <h3>Fine della partita</h3>
+        <ul>
+          <li>Un {W.zone} è di chi ha più {W.pres} lì; a parità non è di nessuno. Un {W.zone} distrutto non è di nessuno.</li>
+          <li>Vince chi conduce almeno 2 {W.zones}. Altrimenti vince chi ha più {W.pres} sommando tutti i {W.zones}; se anche quella è pari, è parità.</li>
+          <li>Alcuni effetti allungano la partita, fino a {CONFIG.maxTurns} turni.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>I momenti degli effetti</h3>
+        <p className="small muted">La barretta colorata in fondo a ogni carta dice quando agiscono i suoi effetti (grigia se la carta è silenziata).</p>
+        <div className="kv small">
+          {ORDER.map((m) => (
+            <div key={m} style={{ display: 'contents' }}>
+              <span className="tag" style={{ background: MOMENTS[m].color }}>
+                {MOMENTS[m].label}
+              </span>
+              <span>{MOMENTS[m].help}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+      <section>
+        <h3>Parole chiave</h3>
+        <div className="kv small">
+          <b>Eliminare</b>
+          <span>La carta lascia il tabellone e va tra le eliminate. Le protezioni possono impedirlo.</span>
+          <b>Esiliare</b>
+          <span>La carta lascia la partita per sempre e non conta come eliminata.</span>
+          <b>Spostare</b>
+          <span>In un altro {W.zone} dove quella parte ha un posto libero; se non c'è, non succede niente.</span>
+          <b>Rimandare in mano</b>
+          <span>La carta torna nella mano del proprietario. Una {W.token} sparisce.</span>
+          <b>Cambiare lato</b>
+          <span>La carta passa all'altra parte nello stesso {W.zone}, se lì c'è posto.</span>
+          <b>Togliere l'effetto</b>
+          <span>La carta resta in gioco ma senza effetto.</span>
+          <b>Più forte / debole</b>
+          <span>Con più / meno {W.pres} in quel momento; a parità, la prima rivelata.</span>
+          <b>Se stai vincendo</b>
+          <span>Si guarda l'{W.pres} senza gli effetti «Sempre», così due effetti non si inseguono.</span>
+          <b>{W.tokens[0].toUpperCase() + W.tokens.slice(1)}</b>
+          <span>Create dagli effetti: hanno solo nome e {W.pres}, occupano un posto e non hanno effetti.</span>
+          <b>Carte coperte</b>
+          <span>Restano a faccia in giù per l'avversario fino alla fine: il totale mostra «10+?».</span>
+          <b>A caso / a tua scelta</b>
+          <span>«A caso» lo decide il generatore della partita; «a tua scelta» lo scegli tu.</span>
+        </div>
+      </section>
+      <section>
+        <h3>Rarità e fazioni</h3>
+        <p className="small">
+          {([1, 2, 3, 4, 5] as Rarity[]).map((r) => (
+            <span key={r} className="chip" style={{ borderColor: RARITY_COLOR[r], marginRight: 4 }}>
+              {RARITY_NAMES[r]}
+            </span>
+          ))}
+        </p>
+        <p className="small muted">
+          Più rara è una carta, più è forte, ma di poco. Le fazioni ({FACTION_NAMES.hero}, {FACTION_NAMES.villain}, {FACTION_NAMES.neutral}) contano
+          per alcuni effetti e obiettivi.
+        </p>
+      </section>
+    </div>
+  );
+}
