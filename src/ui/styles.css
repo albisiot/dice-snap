@@ -370,6 +370,49 @@ select {
   transition: transform 0.12s, box-shadow 0.12s;
 }
 
+.hmarks {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.hmark {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 8px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.hmark.poison {
+  background: #173b22;
+  color: #8ef0a4;
+  border-color: #3f9d5a;
+}
+
+.hmark.doom {
+  background: #3d1717;
+  color: #ffb0a0;
+  border-color: #b5503f;
+}
+
+.forced-note {
+  border-color: var(--warn);
+  font-size: 13px;
+}
+
+.foe-info .forced {
+  color: var(--warn);
+}
+
 .hcard .top {
   width: 100%;
   display: flex;

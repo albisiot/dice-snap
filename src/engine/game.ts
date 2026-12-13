@@ -4,6 +4,7 @@ import {
   addToken,
   card,
   computeBoard,
+  discardFromHand,
   drawCard,
   emit,
   fxCode,
@@ -22,10 +23,11 @@ import {
   sideName,
   zoneName,
   findUnit,
+  other,
 } from './core';
 import { botDecider } from './deciders';
 import { W } from './theme';
-import type { Db, Decider, G, HandCard, Play, Result, Side, SideState, State, Threat, Unit } from './types';
+import type { Db, Decider, ForceMode, G, HandCard, Play, Result, Side, SideState, State, Threat, Unit } from './types';
 
 export interface Setup {
   decks: [string[], string[]];
@@ -265,6 +267,129 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
   return null;
 }
 
+// ---------- Giocate obbligate (sezione 3.5, punto 2) ----------
+
+/** Le giocate obbligate che valgono per un lato in questo turno. */
+export function forcedModes(g: G, side: Side): ForceMode[] {
+  const out: ForceMode[] = [];
+  for (const m of g.s.marks) {
+    if (m.kind !== 'force' || !markActive(g, m)) continue;
+    if (m.side !== null && m.side !== side) continue;
+    const mode = m.mode as ForceMode;
+    if (!out.includes(mode)) out.push(mode);
+  }
+  return out;
+}
+
+/** I rioni in cui una carta può andare, dati i posti già presi dalle altre giocate e i Dadi rimasti. */
+function zonesFor(g: G, side: Side, hc: HandCard, used: number[], budget: number): number[] {
+  const out: number[] = [];
+  for (let z = 0; z < CONFIG.zones; z++) {
+    if (zoneBlock(g, side, z, hc.code)) continue;
+    if (used[z] >= freeSlots(g, side, z)) continue;
+    if (playCost(g, side, hc, z) > budget) continue;
+    out.push(z);
+  }
+  return out;
+}
+
+function actsCost(g: G, acts: number[]): number {
+  let t = 0;
+  for (const uid of acts) {
+    const u = findUnit(g, uid);
+    if (u) t += activationCost(g, u);
+  }
+  return t;
+}
+
+/** Giocate a caso: la mano mescolata, ogni carta in un rione a caso finché i Dadi bastano. */
+function randomPlays(g: G, side: Side, budget: number): Play[] {
+  const used = Array(CONFIG.zones).fill(0);
+  const plays: Play[] = [];
+  for (const hc of shuffleInPlace(g, g.s.sides[side].hand.slice())) {
+    const zs = zonesFor(g, side, hc, used, budget);
+    if (zs.length === 0) continue;
+    const z = zs[randInt(g, zs.length)];
+    used[z]++;
+    budget -= playCost(g, side, hc, z);
+    plays.push({ hid: hc.hid, zone: z });
+  }
+  return plays;
+}
+
+/** Applica le giocate obbligate di un lato e restituisce le giocate e le attivazioni che valgono davvero. */
+function applyForced(g: G, side: Side, plays: Play[], acts: number[]): { plays: Play[]; acts: number[] } {
+  const modes = forcedModes(g, side);
+  if (modes.length === 0) return { plays, acts };
+  const sd = g.s.sides[side];
+  const who = sideName(side);
+  if (modes.includes('random')) {
+    const out = randomPlays(g, side, sd.charge);
+    const n = out.length === 0 ? 'nessuna carta' : out.length === 1 ? 'una carta' : `${out.length} carte`;
+    log(g, `Le carte di ${who} le gioca il caso: ${n}.`, undefined, side);
+    return { plays: out, acts: [] };
+  }
+  let out = plays;
+  if (modes.includes('must') && out.length === 0) {
+    const budget = sd.charge - actsCost(g, acts);
+    for (const hc of shuffleInPlace(g, sd.hand.slice())) {
+      const zs = zonesFor(g, side, hc, Array(CONFIG.zones).fill(0), budget);
+      if (zs.length > 0) {
+        out = [{ hid: hc.hid, zone: zs[randInt(g, zs.length)] }];
+        break;
+      }
+    }
+    log(
+      g,
+      out.length > 0 ? `${who} doveva giocare almeno una carta: ne gioca una il caso.` : `${who} doveva giocare almeno una carta, ma non può giocarne nessuna.`,
+      undefined,
+      side,
+    );
+  }
+  if (modes.includes('elsewhere') && out.length > 0) {
+    const [first, ...rest] = out;
+    const hc = sd.hand.find((h) => h.hid === first.hid)!;
+    const used = Array(CONFIG.zones).fill(0);
+    let budget = sd.charge - actsCost(g, acts);
+    for (const p of rest) {
+      used[p.zone]++;
+      budget -= playCost(g, side, sd.hand.find((h) => h.hid === p.hid)!, p.zone);
+    }
+    const zs = zonesFor(g, side, hc, used, budget).filter((z) => z !== first.zone);
+    if (zs.length > 0) {
+      const z = zs[randInt(g, zs.length)];
+      out = [{ hid: first.hid, zone: z }, ...rest];
+      log(g, `La prima carta di ${who} va nel ${zoneName(z)} invece che nel ${zoneName(first.zone)}.`, undefined, side);
+    } else {
+      log(g, `La prima carta di ${who} non trova un altro ${W.zone} libero: resta dov'è.`, undefined, side);
+    }
+  }
+  return { plays: out, acts };
+}
+
+// ---------- Segni sulle carte in mano (sezione 3.5, punto 6) ----------
+
+/** Il veleno toglie Influenza (mai sotto 0), la condanna scarta la carta non giocata in tempo. */
+function handMarks(g: G) {
+  for (const side of [0, 1] as Side[]) {
+    const sd = g.s.sides[side];
+    for (const hc of sd.hand.slice()) {
+      if (hc.poison) {
+        const now = card(g, hc.code).presence + hc.presMod;
+        const lost = Math.min(hc.poison, Math.max(0, now));
+        if (lost > 0) {
+          hc.presMod -= lost;
+          log(g, `Il veleno toglie ${lost} ${W.pres} a una carta nella mano di ${sideName(side)}.`, undefined, side);
+        }
+      }
+      if (hc.doomTurn !== undefined && g.s.turn >= hc.doomTurn) {
+        log(g, `Una carta condannata di ${sideName(side)} non è stata giocata in tempo.`, undefined, side);
+        discardFromHand(g, side, hc.hid, other(side));
+      }
+    }
+  }
+}
+
 // ---------- Risoluzione del turno ----------
 
 interface Pending {
@@ -398,6 +523,11 @@ export function resolveTurn(g: G, plays: [Play[], Play[]], acts: [number[], numb
     if (err) throw new Error(`Giocate di ${sideName(side)} non valide: ${err}`);
   }
 
+  // Giocate obbligate lasciate da certi effetti.
+  const forced = ([0, 1] as Side[]).map((side) => applyForced(g, side, plays[side], acts[side]));
+  plays = [forced[0].plays, forced[1].plays];
+  acts = [forced[0].acts, forced[1].acts];
+
   // Le carte giocate lasciano la mano e restano coperte fino allo svelamento.
   const pending: [Pending[], Pending[]] = [[], []];
   for (const side of [0, 1] as Side[]) {
@@ -446,6 +576,7 @@ export function resolveTurn(g: G, plays: [Play[], Play[]], acts: [number[], numb
     if (inPlay(g, u)) fxOf(g, u)?.endTurn?.(g, u);
   }
 
+  handMarks(g);
   checkObjectives(g);
 
   if (s.turn >= s.lastTurn) {

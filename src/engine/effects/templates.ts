@@ -159,9 +159,34 @@ function pickHand(g: G, side: Side, which: string): HandCard[] {
       return [hand.reduce((a, b) => (costOf(b) > costOf(a) ? b : a))];
     case 'cheap':
       return [hand.reduce((a, b) => (costOf(b) < costOf(a) ? b : a))];
+    case 'strong': {
+      const presOf = (h: HandCard) => card(g, h.code).presence + h.presMod;
+      return [hand.reduce((a, b) => (presOf(b) > presOf(a) ? b : a))];
+    }
   }
   return [];
 }
+
+// Segni sulle carte della mano avversaria (sezione 6.4): veleno e condanna.
+const MARK_WHICH: [string, string][] = [
+  ['random', 'una carta a caso'],
+  ['costly', 'la più costosa'],
+  ['cheap', 'la più economica'],
+  ['strong', `quella con più ${W.pres}`],
+];
+const FOE_HAND_TEXT: Record<string, string> = {
+  random: 'una carta a caso della mano avversaria',
+  costly: 'la carta più costosa della mano avversaria',
+  cheap: 'la carta più economica della mano avversaria',
+  strong: `la carta con più ${W.pres} della mano avversaria`,
+  all: 'tutte le carte della mano avversaria',
+};
+
+const FORCE_TEXT: Record<string, string> = {
+  random: "Nel prossimo turno le carte dell'avversario le gioca il caso: carte e rioni a sorte.",
+  must: "Nel prossimo turno l'avversario deve giocare almeno una carta: se non lo fa, ne gioca una il caso.",
+  elsewhere: `Nel prossimo turno la prima carta dell'avversario va in un altro ${W.zone}, a sorte.`,
+};
 
 const HAND_WHICH = o([
   ['all', 'tutte le carte'],
@@ -635,6 +660,49 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           maxCost: num(p, 'maxCost') > 0 ? num(p, 'maxCost') : undefined,
         });
       }
+    },
+  },
+  {
+    id: 'force_play',
+    moment: 'arrive',
+    label: 'Obbliga le giocate avversarie del prossimo turno',
+    params: [
+      en(
+        'mode',
+        'Come',
+        o([
+          ['random', 'le gioca il caso'],
+          ['must', 'deve giocare almeno una carta'],
+          ['elsewhere', `la prima carta va in un altro ${W.zone}`],
+        ]),
+      ),
+    ],
+    text: (p) => FORCE_TEXT[str(p, 'mode')],
+    act: (p) => (g, self) =>
+      addMark(g, { kind: 'force', side: other(self.side), from: g.s.turn + 1, until: g.s.turn + 1, mode: str(p, 'mode'), source: self.uid }),
+  },
+  {
+    id: 'poison',
+    moment: 'arrive',
+    label: 'Avvelena carte nella mano avversaria',
+    params: [en('which', 'Quali', o([...MARK_WHICH, ['all', 'tutte']])), int('amount', `${W.pres} persa a ogni fine turno`, 1, 3, 1)],
+    text: (p) => {
+      const all = str(p, 'which') === 'all';
+      return `Avvelena ${FOE_HAND_TEXT[str(p, 'which')]}: finché ${all ? 'restano' : 'resta'} in mano ${all ? 'perdono' : 'perde'} ${num(p, 'amount')} ${W.pres} a ogni fine turno.`;
+    },
+    act: (p) => (g, self) => {
+      for (const hc of pickHand(g, other(self.side), str(p, 'which'))) hc.poison = (hc.poison ?? 0) + num(p, 'amount');
+    },
+  },
+  {
+    id: 'doom',
+    moment: 'arrive',
+    label: 'Condanna una carta nella mano avversaria',
+    params: [en('which', 'Quale', o(MARK_WHICH))],
+    text: (p) => `Condanna ${FOE_HAND_TEXT[str(p, 'which')]}: se non la gioca entro il prossimo turno, la scarta.`,
+    act: (p) => (g, self) => {
+      const t = g.s.turn + 1;
+      for (const hc of pickHand(g, other(self.side), str(p, 'which'))) hc.doomTurn = hc.doomTurn === undefined ? t : Math.min(hc.doomTurn, t);
     },
   },
   {

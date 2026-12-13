@@ -1,4 +1,5 @@
-// Il catalogo di Alea: 60 personaggi, 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi).
+// Il catalogo di Alea: 66 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
+// le ultime 6 (C21–C22, B21–B22, V21–V22) portano giocate obbligate, veleno e condanna.
 // Costo, Influenza ed effetti sono il punto di partenza: si ritoccano dall’EDITOR.
 // Taratura iniziale col simulatore (800 partite, seme 2): Rame +1, Oro +2, Ossidiana +2 di Influenza rispetto alla tabella.
 // Abilità nell'ordine: Forza Velocità Resistenza | Intelletto Volontà Percezione | Fortuna Magia Psiche | Combattimento Tecnologia Furtività
@@ -119,6 +120,17 @@ export const CARDS: CardDef[] = [
     [e('next_card', { who: 'own', mode: 'boost', amount: 2, scope: 'anywhere', span: 'next' })],
     'Lancia due dadi e ti dice chi incontrerai. Sbaglia di rado.'),
 
+  // Giocate obbligate e segni sulla mano avversaria (aggiunte dopo il primo catalogo).
+  c('C22', 'Banditore della Piazza', 'Fatevi avanti!', 'hero', 2, [5, 5, 6, 5, 7, 6, 6, 2, 5, 4, 4, 3], 1, 4,
+    [e('force_play', { mode: 'must' })],
+    'Quando grida lui, anche i più timidi devono mostrare le carte.'),
+  c('V21', 'Raccoglitrice di Funghi', 'Questo è buono, forse', 'neutral', 2, [4, 6, 6, 6, 5, 8, 7, 5, 4, 3, 4, 7], 1, 4,
+    [e('poison', { which: 'random', amount: 1 })],
+    'Conosce ogni fungo del bosco. Quasi tutti.'),
+  c('V22', 'Guida Sviante', 'Di qua, anzi di là', 'neutral', 2, [5, 8, 6, 6, 5, 8, 6, 3, 5, 4, 4, 7], 2, 5,
+    [e('force_play', { mode: 'elsewhere' })],
+    'Ti porta sempre a destinazione. Non alla tua.'),
+
   // ───────────── Argento ─────────────
   c('C09', 'Capitano della Ronda', 'La voce della notte', 'hero', 3, [7, 5, 7, 6, 9, 6, 4, 2, 4, 9, 4, 3], 4, 7,
     [e('o_buff', { scope: 'all', amount: 1, filter: 'all' })],
@@ -159,6 +171,13 @@ export const CARDS: CardDef[] = [
     [e('copy_self', { costMod: 0, presMod: -1 })],
     'Nessuno ha mai capito quale dei due sia quello vero.'),
 
+  c('C21', 'Notaia dei Pegni', 'Firma o perdi tutto', 'hero', 3, [3, 4, 5, 9, 8, 8, 5, 3, 6, 3, 6, 3], 3, 6,
+    [e('doom', { which: 'costly' })],
+    'Ogni promessa ha una scadenza, e lei se le ricorda tutte.'),
+  c('B21', 'Speziala del Vicolo', 'Un pizzico basta', 'villain', 3, [3, 6, 4, 8, 5, 7, 6, 6, 5, 2, 7, 8], 2, 4,
+    [e('poison', { which: 'costly', amount: 2 })],
+    'Le sue spezie danno sapore. Alcune danno anche la febbre.'),
+
   // ───────────── Oro ─────────────
   c('C13', 'Comandante Ilvia', 'Spalla a spalla', 'hero', 4, [7, 5, 8, 7, 10, 7, 4, 3, 5, 9, 4, 3], 5, 11,
     [e('o_buff', { scope: 'here', amount: 2, filter: 'all' }), e('o_tiebreak', { scope: 'here' })],
@@ -198,6 +217,10 @@ export const CARDS: CardDef[] = [
   c('V16', 'Esploratrice delle Catacombe', 'Ama il silenzio', 'neutral', 4, [6, 8, 7, 5, 6, 9, 6, 3, 3, 6, 5, 8], 2, 8,
     [e('o_cond', { amount: 2, cond: 'no_foe_here' })],
     'Sotto la città c’è un’altra città. Lei la conosce meglio di quella sopra.'),
+
+  c('B22', 'La Mano Invisibile', 'Tira i fili dei dadi', 'villain', 4, [4, 5, 5, 8, 8, 7, 8, 6, 9, 3, 7, 7], 4, 8,
+    [e('force_play', { mode: 'random' })],
+    'Nessuno l’ha mai visto giocare: fa giocare gli altri.'),
 
   // ───────────── Ossidiana ─────────────
   c('C17', 'Orsola, la Prima Guardia', 'Il muro che cammina', 'hero', 5, [9, 6, 10, 7, 10, 8, 5, 4, 5, 10, 5, 3], 5, 12,

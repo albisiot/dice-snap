@@ -5,13 +5,24 @@ import { affinityOf, findUnit, freshRuntime } from '../engine/core';
 import { activationCost, playCost, validatePlays } from '../engine/game';
 import { HUMAN, botPlan, replay, tryResolve, type MatchRecord } from '../engine/match';
 import { ABILITY_SHORT, W } from '../engine/theme';
-import type { CardDef, Choice, Frame, G, Play } from '../engine/types';
+import type { CardDef, Choice, ForceMode, Frame, G, Play } from '../engine/types';
 import { buildView, renderLog, type SideView, type UnitView } from '../engine/view';
-import { BigCard, Die, EffectLines, HandCard, Modal, UnitCard } from './common';
+import { BigCard, Die, EffectLines, HandCard, Modal, UnitCard, handMarkLines } from './common';
 import { Guide } from './Guide';
 import { saveMatch } from './store';
 
 type Phase = 'plan' | 'thinking' | 'choice' | 'reveal' | 'over';
+const FORCED_ME: Record<ForceMode, string> = {
+  random: 'Questo turno le tue carte le gioca il caso: carte e rioni a sorte. Premi «Fine turno».',
+  must: 'Questo turno devi giocare almeno una carta: se non lo fai, ne gioca una il caso.',
+  elsewhere: `Questo turno la tua prima carta va in un altro ${W.zone}, a sorte.`,
+};
+const FORCED_FOE: Record<ForceMode, string> = {
+  random: 'gioca a caso',
+  must: 'deve giocare almeno una carta',
+  elsewhere: `prima carta in un altro ${W.zone}`,
+};
+
 type Detail = { kind: 'hand'; hid: number } | { kind: 'unit'; uid: number } | null;
 
 export function Match({
@@ -94,8 +105,16 @@ export function Match({
   const zoneValid = (z: number) => sel !== null && validatePlays(g, HUMAN, [...pending, { hid: sel, zone: z }], acts) === null;
   const selectedCard = sel !== null ? handById.get(sel) : undefined;
 
+  // Giocate obbligate «a caso»: le carte le sceglie il gioco, la mano resta ferma.
+  const autoplay = phase === 'plan' && view.forced.includes('random');
+
   function clickHand(hid: number) {
     if (phase !== 'plan') return;
+    if (autoplay) {
+      // Non si gioca, ma la scheda (con veleno e condanna) si può sempre leggere.
+      setDetail({ kind: 'hand', hid });
+      return;
+    }
     setError(null);
     setSel((s) => (s === hid ? null : hid));
   }
@@ -112,6 +131,10 @@ export function Match({
   }
 
   function toggleAct(uid: number) {
+    if (autoplay) {
+      setError('Questo turno le tue carte le gioca il caso.');
+      return;
+    }
     if (acts.includes(uid)) setActs(acts.filter((a) => a !== uid));
     else {
       const err = validatePlays(g, HUMAN, pending, [...acts, uid]);
@@ -228,6 +251,11 @@ export function Match({
         <span>Avversario: {view.foeHandCount} in mano</span>
         <span>· {view.foeDeckCount} nel mazzo</span>
         <span>· {view.foeEliminatedCount} eliminate</span>
+        {view.foeForced.map((m) => (
+          <span key={m} className="forced">
+            · {FORCED_FOE[m]}
+          </span>
+        ))}
       </div>
 
       <div className="board">
@@ -315,8 +343,19 @@ export function Match({
                 <div className="small" style={{ marginTop: 4 }}>
                   <EffectLines card={card(selectedCard.code)} />
                 </div>
+                {handMarkLines(selectedCard.poison ?? 0, selectedCard.doomTurn ?? null).map((t) => (
+                  <div key={t} className="small" style={{ marginTop: 4, color: 'var(--warn)' }}>
+                    {t}
+                  </div>
+                ))}
               </div>
             )}
+            {phase === 'plan' &&
+              view.forced.map((m) => (
+                <div key={m} className="panel forced-note">
+                  {FORCED_ME[m]}
+                </div>
+              ))}
             <div className="dock-row">
               <div className="charge" title={`${W.dice} rimasti in questo turno`}>
                 <Die n={Math.max(0, phase === 'plan' ? left : sd.charge)} size={30} tone={left < 0 ? 'up' : 'gold'} />
@@ -353,8 +392,10 @@ export function Match({
                       card={c}
                       cost={h.cost}
                       presence={c.presence + h.presMod}
+                      poison={h.poison}
+                      doomTurn={h.doomTurn}
                       selected={sel === h.hid}
-                      dim={phase === 'plan' && h.cost > left}
+                      dim={phase === 'plan' && (h.cost > left || autoplay)}
                       onClick={() => clickHand(h.hid)}
                     />
                   );
@@ -367,7 +408,29 @@ export function Match({
 
       {detail?.kind === 'hand' && handById.get(detail.hid) && (
         <Modal onClose={() => setDetail(null)} title="Carta in mano">
-          <BigCard card={card(handById.get(detail.hid)!.code)} />
+          {(() => {
+            const hc = handById.get(detail.hid)!;
+            const c = card(hc.code);
+            return (
+              <BigCard
+                card={c}
+                extra={
+                  <>
+                    {hc.presMod !== 0 && (
+                      <div className="small">
+                        {W.pres} ora: <b>{Math.max(0, c.presence + hc.presMod)}</b> (scritta {c.presence})
+                      </div>
+                    )}
+                    {handMarkLines(hc.poison ?? 0, hc.doomTurn ?? null).map((t) => (
+                      <div key={t} className="small" style={{ color: 'var(--warn)' }}>
+                        {t}
+                      </div>
+                    ))}
+                  </>
+                }
+              />
+            );
+          })()}
         </Modal>
       )}
       {detail?.kind === 'unit' && detailUnit && (

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { computeBoard, findUnit } from '../src/engine/core';
+import { cloneG, computeBoard, findUnit } from '../src/engine/core';
 import { cardPlainText, specText, validateEffects, validateSpec, withDefaults } from '../src/engine/effects/compile';
 import { ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
-import { playTurn, resolveTurn, validatePlays, zoneBlock, playCost } from '../src/engine/game';
+import { forcedModes, playTurn, resolveTurn, startTurn, validatePlays, zoneBlock, playCost } from '../src/engine/game';
+import { buildView } from '../src/engine/view';
 import type { EffectSpec, Play } from '../src/engine/types';
 import { DECK_A, dbWith, game, hand, mk, place, playFromHand } from './helpers';
 
@@ -256,6 +257,103 @@ describe('effetti principali', () => {
       const g = game(db, { seed, decks: [[...DECK_A.slice(0, 11), 'GSH'], dbWith().cards ? Object.keys(dbWith().cards).slice(12, 24) : []] });
       expect(g.s.sides[0].hand.some((h) => h.code === 'GSH')).toBe(true);
     }
+  });
+});
+
+describe('giocate obbligate e segni sulla mano avversaria', () => {
+  /** Il lato A gioca FX nel turno 1; il lato B riceve il segno per il turno 2. */
+  function forced(mode: string) {
+    const db = dbWith([mk('FX', 1, 3, [e('force_play', { mode })])]);
+    const g = game(db);
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    startTurn(g);
+    return g;
+  }
+  const foeUnits = (g: ReturnType<typeof game>) => g.s.units.filter((u) => u.side === 1);
+
+  it('Veleno: la carta in mano perde Influenza a ogni fine turno, mai sotto 0', () => {
+    const db = dbWith([mk('FX', 1, 3, [e('poison', { which: 'costly', amount: 2 })]), mk('PRICY', 3, 5)]);
+    const g = game(db);
+    const target = hand(g, 1, 'PRICY');
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    const hc = () => g.s.sides[1].hand.find((h) => h.hid === target.hid)!;
+    expect(hc().poison).toBe(2);
+    expect(hc().presMod).toBe(-2);
+    startTurn(g);
+    playTurn(g, none);
+    expect(hc().presMod).toBe(-4);
+    playTurn(g, none);
+    expect(hc().presMod).toBe(-5);
+    expect(buildView(g, 1).hand.find((h) => h.hid === target.hid)!.poison).toBe(2);
+    g.s.sides[1].charge = 9;
+    resolveTurn(g, [[], [{ hid: target.hid, zone: 2 }]]);
+    const u = g.s.units.find((x) => x.code === 'PRICY')!;
+    expect(computeBoard(g).pres.get(u.uid)).toBe(0);
+  });
+
+  it('Condanna: la carta non giocata entro il turno dopo viene scartata', () => {
+    const db = dbWith([mk('FX', 1, 3, [e('doom', { which: 'costly' })]), mk('PRICY', 3, 5)]);
+    const g = game(db);
+    const target = hand(g, 1, 'PRICY');
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    expect(g.s.sides[1].hand.find((h) => h.hid === target.hid)!.doomTurn).toBe(2);
+    startTurn(g);
+    resolveTurn(g, none);
+    expect(g.s.sides[1].hand.some((h) => h.hid === target.hid)).toBe(false);
+    expect(g.s.sides[1].discard).toContain('PRICY');
+  });
+
+  it('Condanna: se la giochi in tempo resta in gioco', () => {
+    const db = dbWith([mk('FX', 1, 3, [e('doom', { which: 'costly' })]), mk('PRICY', 2, 5)]);
+    const g = game(db);
+    const target = hand(g, 1, 'PRICY');
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    startTurn(g);
+    resolveTurn(g, [[], [{ hid: target.hid, zone: 0 }]]);
+    expect(g.s.units.some((u) => u.code === 'PRICY')).toBe(true);
+    expect(g.s.sides[1].discard).not.toContain('PRICY');
+  });
+
+  it('Giocate obbligate «a caso»: le carte le sceglie il gioco, sempre uguali con lo stesso seme', () => {
+    const g = forced('random');
+    expect(forcedModes(g, 1)).toEqual(['random']);
+    expect(forcedModes(g, 0)).toEqual([]);
+    expect(buildView(g, 0).foeForced).toEqual(['random']);
+    const before = foeUnits(g).length;
+    const a = cloneG(g, { quiet: true });
+    const b = cloneG(g, { quiet: true });
+    resolveTurn(a, none);
+    resolveTurn(b, none);
+    expect(foeUnits(a).length).toBe(before + 2); // 2 Dadi, carte da 1
+    expect(foeUnits(a).map((u) => [u.code, u.zone])).toEqual(foeUnits(b).map((u) => [u.code, u.zone]));
+  });
+
+  it('Giocate obbligate «almeno una carta»: se non giochi niente, ne gioca una il caso', () => {
+    const g = forced('must');
+    const before = foeUnits(g).length;
+    const a = cloneG(g, { quiet: true });
+    resolveTurn(a, none);
+    expect(foeUnits(a).length).toBe(before + 1);
+    const b = cloneG(g, { quiet: true });
+    const h = b.s.sides[1].hand[0];
+    resolveTurn(b, [[], [{ hid: h.hid, zone: 2 }]]);
+    expect(foeUnits(b).length).toBe(before + 1);
+    expect(foeUnits(b).find((u) => u.code === h.code)!.zone).toBe(2);
+  });
+
+  it('Giocate obbligate «prima carta altrove»: la prima carta va in un altro rione, la seconda resta', () => {
+    const g = forced('elsewhere');
+    const [h1, h2] = g.s.sides[1].hand;
+    resolveTurn(g, [[], [{ hid: h1.hid, zone: 0 }, { hid: h2.hid, zone: 0 }]]);
+    const zoneOf = (code: string) => g.s.units.find((u) => u.side === 1 && u.code === code)!.zone;
+    expect(zoneOf(h1.code)).not.toBe(0);
+    expect(zoneOf(h2.code)).toBe(0);
+  });
+
+  it('i segni valgono solo per il turno indicato', () => {
+    const g = forced('random');
+    playTurn(g, none);
+    expect(forcedModes(g, 1)).toEqual([]);
   });
 });
 

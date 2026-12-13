@@ -3,8 +3,8 @@
 import { CONFIG } from './config';
 import { computeBoard, findUnit, fxOf, other } from './core';
 import { isHiddenFor } from './deciders';
-import { canActivateNow, activationCost, handCostAnywhere } from './game';
-import type { G, LogLine, Result, Seen, Side, Threat } from './types';
+import { canActivateNow, activationCost, forcedModes, handCostAnywhere } from './game';
+import type { ForceMode, G, LogLine, Result, Seen, Side, Threat } from './types';
 
 export interface UnitView {
   uid: number;
@@ -42,6 +42,10 @@ export interface HandView {
   cost: number;
   costMod: number;
   presMod: number;
+  /** Veleno: Influenza persa a ogni fine turno. */
+  poison: number;
+  /** Condanna: turno entro cui va giocata. */
+  doomTurn: number | null;
 }
 
 export interface SideView {
@@ -62,6 +66,9 @@ export interface SideView {
   objDone: string[];
   result: Result | null;
   first: Side | null;
+  /** Giocate obbligate di questo turno, per chi guarda e per l'avversario. */
+  forced: ForceMode[];
+  foeForced: ForceMode[];
 }
 
 export function buildView(g: G, viewer: Side): SideView {
@@ -118,7 +125,15 @@ export function buildView(g: G, viewer: Side): SideView {
     lastTurn: s.lastTurn,
     phase: s.phase,
     zones,
-    hand: sd.hand.map((h) => ({ hid: h.hid, code: h.code, cost: handCostAnywhere(g, viewer, h), costMod: h.costMod, presMod: h.presMod })),
+    hand: sd.hand.map((h) => ({
+      hid: h.hid,
+      code: h.code,
+      cost: handCostAnywhere(g, viewer, h),
+      costMod: h.costMod,
+      presMod: h.presMod,
+      poison: h.poison ?? 0,
+      doomTurn: h.doomTurn ?? null,
+    })),
     charge: sd.charge,
     deckCount: sd.deck.length,
     foeHandCount: s.sides[foe].hand.length,
@@ -130,6 +145,8 @@ export function buildView(g: G, viewer: Side): SideView {
     objDone: sd.objDone.slice(),
     result: s.result,
     first: s.firstThisTurn,
+    forced: s.phase === 'plan' ? forcedModes(g, viewer) : [],
+    foeForced: s.phase === 'plan' ? forcedModes(g, foe) : [],
   };
 }
 

@@ -98,6 +98,15 @@ export function Guide({ compact }: { compact?: boolean }) {
           <span>Restano a faccia in giù per l'avversario fino alla fine: il totale mostra «10+?».</span>
           <b>A caso / a tua scelta</b>
           <span>«A caso» lo decide il generatore della partita; «a tua scelta» lo scegli tu.</span>
+          <b>Giocate obbligate</b>
+          <span>
+            Alcuni effetti decidono il turno dopo al posto tuo: le carte le gioca il caso (carte e {W.zones} a sorte), oppure devi giocare almeno
+            una carta (se non lo fai, ne gioca una il caso), oppure la tua prima carta va in un altro {W.zone}. Un avviso sopra la mano te lo dice.
+          </span>
+          <b>☠ Veleno</b>
+          <span>Su una carta in mano: perde {W.pres} a ogni fine turno finché non la giochi (mai sotto 0).</span>
+          <b>⌛ Condanna</b>
+          <span>Su una carta in mano: se non la giochi entro il turno indicato, a fine turno la scarti.</span>
         </div>
       </section>
       <section>

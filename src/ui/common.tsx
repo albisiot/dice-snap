@@ -89,6 +89,8 @@ export function HandCard({
   selected,
   dim,
   inDeck,
+  poison,
+  doomTurn,
   onClick,
 }: {
   card: CardDef;
@@ -97,10 +99,13 @@ export function HandCard({
   selected?: boolean;
   dim?: boolean;
   inDeck?: boolean;
+  poison?: number;
+  doomTurn?: number | null;
   onClick?: () => void;
 }) {
   const c = cost ?? card.cost;
   const p = presence ?? card.presence;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null);
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
@@ -116,8 +121,30 @@ export function HandCard({
       <Emblem card={card} />
       <div className="name">{card.name}</div>
       <MomentBar card={card} />
+      {marked && (
+        <div className="hmarks">
+          {!!poison && (
+            <span className="hmark poison" title={`Veleno: −${poison} ${W.pres} a ogni fine turno`}>
+              ☠ −{poison}
+            </span>
+          )}
+          {doomTurn !== undefined && doomTurn !== null && (
+            <span className="hmark doom" title={`Condanna: giocala entro il turno ${doomTurn}`}>
+              ⌛ T{doomTurn}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+/** Le spiegazioni dei segni su una carta in mano (veleno, condanna). */
+export function handMarkLines(poison: number, doomTurn: number | null): string[] {
+  const out: string[] = [];
+  if (poison) out.push(`Avvelenata: perde ${poison} ${W.pres} a ogni fine turno finché resta in mano.`);
+  if (doomTurn !== null) out.push(`Condannata: giocala entro il turno ${doomTurn}, altrimenti la scarti.`);
+  return out;
 }
 
 export function UnitCard({

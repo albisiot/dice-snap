@@ -84,9 +84,16 @@ export interface HandCard {
   costMod: number;
   presMod: number;
   drawnTurn: number;
+  /** Veleno: Influenza persa a ogni fine turno finché resta in mano. */
+  poison?: number;
+  /** Condanna: se a fine di questo turno è ancora in mano, viene scartata. */
+  doomTurn?: number;
 }
 
-export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first';
+/** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
+export type ForceMode = 'random' | 'must' | 'elsewhere';
+
+export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first' | 'force';
 
 export interface Mark {
   kind: MarkKind;

@@ -11,9 +11,12 @@ restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 60 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 66 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
+- **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
+  a giocare almeno una carta o spostano la sua prima carta in un altro rione; altri avvelenano (☠, perde Influenza a ogni
+  fine turno) o condannano (⌛, va giocata entro il turno dopo o si scarta) carte della sua mano.
 - **EDITOR**: per ogni carta Costo, Influenza e fino a 3 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 
@@ -94,5 +97,5 @@ Opzioni: `--level easy|normal|hard`, `--bonus legno=1,rame=1` (Influenza in più
 
 - Nessun gioco in rete: si gioca solo contro il computer.
 - Il timer del turno non si applica contro il bot (si gioca con calma).
-- Alcuni effetti speciali della specifica non sono ancora modelli disponibili (giocate forzate, carte "veleno"
-  in mano); si possono aggiungere come nuovi modelli in `src/engine/effects/templates.ts`.
+- Dei segni sulle carte in mano ci sono veleno e condanna; «marchio» e «doppio» della specifica non sono ancora modelli.
+  Si aggiungono come nuovi modelli in `src/engine/effects/templates.ts`.

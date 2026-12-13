@@ -51,8 +51,15 @@ function simulate(g: G, side: Side, plays: Play[], acts: number[], foePlays: Pla
   } catch {
     return -Infinity;
   }
+  // Carte in mano con un segno: conviene giocarle (la condanna le scarta, il veleno le indebolisce).
+  let marked = 0;
+  for (const hc of g.s.sides[side].hand) {
+    if (plays.some((p) => p.hid === hc.hid)) continue;
+    if (hc.doomTurn !== undefined && hc.doomTurn <= g.s.turn) marked -= 0.15;
+    if (hc.poison) marked -= 0.01 * hc.poison;
+  }
   // Un piccolo premio per i Dadi spesi: quelli non spesi si perdono.
-  return scoreFor(g2, side) + 0.02 * g2.s.sides[side].spent;
+  return scoreFor(g2, side) + 0.02 * g2.s.sides[side].spent + marked;
 }
 
 function greedy(g: G, side: Side, foePlays: Play[]): BotPlan {
