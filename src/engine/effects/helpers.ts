@@ -392,6 +392,8 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
     fx.guard ||
     fx.guardLoss ||
     fx.playRule ||
+    fx.blocksEnter ||
+    fx.pins ||
     fx.hides ||
     fx.tieBreak ||
     fx.nullifies ||

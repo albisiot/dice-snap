@@ -232,14 +232,14 @@ function gate(part: ZoneEffect): ZoneEffect {
   const ok = (g: G, u: Unit) => objDone(g, u.side, u.code);
   const okSide = (g: G, side: Side, code: string) => objDone(g, side, code);
   const out: ZoneEffect & { flagsAfter?: boolean } = { ...part };
-  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule'] as const;
+  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'blocksEnter', 'pins'] as const;
   for (const k of unitHooks) {
     const f = part[k] as UnitHook | undefined;
     if (!f) continue;
     const fallback = k === 'guardLoss' ? (_g: G, _u: Unit, _t: Unit, d: number) => d : undefined;
     (out as Record<string, unknown>)[k] = (g: G, u: Unit, ...rest: unknown[]) => {
       if (ok(g, u)) return (f as (...a: unknown[]) => unknown)(g, u, ...rest);
-      return fallback ? (fallback as (...a: unknown[]) => unknown)(g, u, ...rest) : k === 'tieBreak' ? null : k === 'guard' || k === 'hides' ? false : undefined;
+      return fallback ? (fallback as (...a: unknown[]) => unknown)(g, u, ...rest) : k === 'tieBreak' ? null : k === 'guard' || k === 'hides' || k === 'blocksEnter' || k === 'pins' ? false : undefined;
     };
   }
   if (part.canActivate) {
@@ -320,6 +320,8 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
       let blocked = false;
       let blocksMoves = false;
       let costDelta = 0;
+      let costFloor = false;
+      let costCeil = false;
       let any = false;
       for (const f of playRule) {
         const r = f(g, self, side, zone, code);
@@ -328,9 +330,15 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
         if (r.blocked) blocked = true;
         if ((r as { blocksMoves?: boolean }).blocksMoves) blocksMoves = true;
         costDelta += r.costDelta ?? 0;
+        if (r.costFloor) costFloor = true;
+        if (r.costCeil) costCeil = true;
       }
-      return any ? ({ blocked, costDelta, blocksMoves } as { blocked: boolean; costDelta: number }) : null;
+      return any ? ({ blocked, costDelta, blocksMoves, costFloor, costCeil } as { blocked: boolean; costDelta: number }) : null;
     };
+  const blocksEnter = all('blocksEnter');
+  if (blocksEnter.length) fx.blocksEnter = (g, self, side, zone) => blocksEnter.some((f) => f(g, self, side, zone));
+  const pins = all('pins');
+  if (pins.length) fx.pins = (g, self, u) => pins.some((f) => f(g, self, u));
   const tieBreak = all('tieBreak');
   if (tieBreak.length)
     fx.tieBreak = (g, self, z) => {

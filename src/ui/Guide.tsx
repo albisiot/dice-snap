@@ -187,6 +187,16 @@ export function Guide({ compact }: { compact?: boolean }) {
             carta giocata, la fine del turno o della partita) e può entrare in gioco, crescere o costare meno. Entra senza il suo
             «All'arrivo», se non dice il contrario.
           </span>
+          <b>Bloccata</b>
+          <span>Una carta in mano con ⛔ non si può giocare in quel turno; dal turno dopo torna libera.</span>
+          <b>Coperta fino alla fine</b>
+          <span>La carta resta coperta per l'altro giocatore fino alla fine della partita: vede che c'è, non che carta è né quanta {W.pres} ha.</span>
+          <b>Regole finché è in gioco</b>
+          <span>
+            Valgono finché la carta resta in gioco e per tutti e due i giocatori, se non dicono il contrario: nessuno gioca più in un{' '}
+            {W.zone}, le carte entrano in gioco solo dalla mano (niente pedine né evocazioni), i Costi non salgono o non scendono oltre quello
+            scritto, le carte non si spostano.
+          </span>
         </div>
       </section>
       <section>

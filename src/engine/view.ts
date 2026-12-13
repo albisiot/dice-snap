@@ -62,6 +62,8 @@ export interface HandView {
   doubled: boolean;
   /** Carta creata durante la partita. */
   created: boolean;
+  /** Bloccata: turno in cui non si può giocare (solo se non è passato). */
+  lockedTurn: number | null;
 }
 
 export interface SideView {
@@ -169,6 +171,7 @@ export function buildView(g: G, viewer: Side): SideView {
       brandedBy: brandNames(g, viewer, h.brandBy),
       doubled: !!h.doubled,
       created: !!h.created,
+      lockedTurn: h.lockedTurn !== undefined && h.lockedTurn >= s.turn ? h.lockedTurn : null,
     })),
     charge: sd.charge,
     deckCount: sd.deck.length,

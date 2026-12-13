@@ -105,6 +105,8 @@ export interface HandCard {
   doubled?: boolean;
   /** Carta creata durante la partita (non era in nessuno dei due mazzi iniziali). */
   created?: boolean;
+  /** Bloccata: non si può giocare in questo turno. */
+  lockedTurn?: number;
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
@@ -299,7 +301,11 @@ export interface ZoneEffect {
   handCost?(g: G, side: Side, hc: HandCard): number;
   guardLoss?(g: G, self: Unit, target: Unit, delta: number, by: Side | null): number;
   guard?(g: G, self: Unit, action: GuardAction, target: Unit, by: Side | null): boolean;
-  playRule?(g: G, self: Unit, side: Side, zone: number, code: string): { blocked?: boolean; costDelta?: number } | null;
+  playRule?(g: G, self: Unit, side: Side, zone: number, code: string): { blocked?: boolean; costDelta?: number; costFloor?: boolean; costCeil?: boolean } | null;
+  /** Le carte di quel lato non possono entrare in gioco in quel rione se non giocate dalla mano (niente pedine né evocazioni). */
+  blocksEnter?(g: G, self: Unit, side: Side, zone: number): boolean;
+  /** Quella carta non può essere spostata, da nessuno. */
+  pins?(g: G, self: Unit, unit: Unit): boolean;
   zoneBonus?(g: G, self: Unit, add: (zone: number, side: Side, delta: number) => void): void;
   zoneScale?(g: G, self: Unit, scale: (zone: number, side: Side, factor: number) => void): void;
   tieBreak?(g: G, self: Unit, zone: number): Side | null;

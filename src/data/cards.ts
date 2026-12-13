@@ -1,9 +1,10 @@
-// Il catalogo di Alea: 124 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
+// Il catalogo di Alea: 134 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
 // 8 (C21–C23, B21–B23, V21–V22) portano giocate obbligate e segni sulle carte in mano;
 // 29 (C24–C32, B24–B32, V23–V33) mostrano le meccaniche aggiunte dopo (copie, fusione, Orda, linee…);
 // 9 (C33–C35, B33–B35, V34–V36) usano filtri sui bersagli, condizioni, bersagli e destinazioni nuovi;
 // 9 (C36–C38, B36–B38, V37–V39) usano «per ogni», i mazzi, una carta precisa ed effetti legati;
-// le ultime 9 (C39–C41, B39–B41, V40–V42) usano la prossima carta, gli effetti dalla mano o dal mazzo e «la stessa carta».
+// 9 (C39–C41, B39–B41, V40–V42) usano la prossima carta, gli effetti dalla mano o dal mazzo e «la stessa carta»;
+// le ultime 10 (C42–C44, B42–B45, V43–V45) usano le regole finché sono in gioco e le azioni sulle carte in mano.
 // Costo, Influenza ed effetti sono il punto di partenza: si ritoccano dall’EDITOR.
 // Taratura iniziale col simulatore (800 partite, seme 2): Rame +1, Oro +2, Ossidiana +2 di Influenza rispetto alla tabella.
 // Abilità nell'ordine: Forza Velocità Resistenza | Intelletto Volontà Percezione | Fortuna Magia Psiche | Combattimento Tecnologia Furtività
@@ -451,4 +452,37 @@ export const CARDS: CardDef[] = [
   c('V42', 'Portalettere del Rione', 'Ogni passo una notizia', 'neutral', 2, [3, 7, 5, 5, 6, 7, 6, 3, 5, 3, 4, 4], 3, 3,
     [e('next_card', { who: 'own', mode: 'give_source', amount: 1, scope: 'here', span: 'turn' })],
     'Conosce ogni porta e ogni nome. Chi arriva nel rione passa prima da lei.'),
+  // Regole finché è in gioco, carte in mano.
+  c('C42', 'Muro del Chiostro', 'Qui nessuno cade', 'hero', 2, [6, 3, 8, 5, 7, 5, 4, 3, 4, 5, 3, 2], 3, 4,
+    [e('o_protect', { who: 'all_here', from: 'eliminate', by: 'any' })],
+    'Le mura del chiostro hanno visto passare eserciti. Dentro, nessuno si è mai fatto male.'),
+  c('C43', 'Notaio Inflessibile', 'Le regole sono regole', 'hero', 3, [3, 3, 5, 8, 8, 6, 4, 3, 5, 2, 5, 2], 3, 6,
+    [e('o_rule', { mode: 'cost_lock' })],
+    'Timbra, firma e archivia. Nessuno sconto per gli altri, nessun rincaro per i suoi.'),
+  c('C44', 'Maestro d’Armi', 'Prepara i suoi', 'hero', 2, [7, 6, 6, 5, 7, 6, 4, 2, 4, 8, 3, 3], 3, 4,
+    [e('hand_boost', { which: 'costly', k: 2, amount: 2, dir: 'up', side: 'own' })],
+    'Insegna a tenere la spada prima ancora di impugnarla. Quando i suoi scendono in piazza, sono pronti.'),
+
+  c('B42', 'Picchetto del Molo', 'Fermi tutti', 'villain', 2, [7, 4, 7, 3, 6, 5, 4, 2, 3, 6, 3, 4], 2, 3,
+    [e('o_rule', { mode: 'pin_foe_here' })],
+    'Si mettono di traverso sulla banchina. Chi c’è resta, chi voleva andarsene aspetta.'),
+  c('B43', 'Sbarramento di Mezzogiorno', 'Chiuso per lavori', 'villain', 3, [7, 3, 8, 4, 6, 4, 4, 3, 4, 6, 5, 3], 4, 6,
+    [e('o_rule', { mode: 'no_play_here' })],
+    'Carri di traverso, botti e assi. Fino a sera in quella piazza non entra più nessuno.'),
+  c('B44', 'Ricattatore Gentile', 'Tiene tutti in pugno', 'villain', 3, [3, 5, 4, 7, 6, 7, 5, 3, 6, 3, 4, 7], 3, 5,
+    [e('hand_lock', { which: 'strong', k: 2, side: 'foe' })],
+    'Non alza mai la voce. Gli basta una lettera, e i tuoi migliori restano a casa.'),
+  c('B45', 'Mercenario Avido', 'Paga lui, paghi tu', 'villain', 2, [7, 5, 6, 3, 5, 4, 5, 2, 3, 7, 3, 4], 2, 6,
+    [e('hand_boost', { which: 'all', amount: 1, dir: 'down', side: 'own' })],
+    'Combatte bene, e lo sa. Il suo prezzo lo paga tutta la compagnia.'),
+
+  c('V43', 'Custode delle Soglie', 'Si entra solo dalla porta', 'neutral', 2, [4, 4, 6, 6, 7, 7, 5, 5, 6, 3, 3, 3], 2, 3,
+    [e('o_rule', { mode: 'no_enter', who: 'foe' })],
+    'Conta chi passa sotto l’arco. Chi prova a sgusciare da una finestra se la vede con lei.'),
+  c('V44', 'Tessitrice di Nebbie', 'Nasconde ciò che arriva', 'neutral', 2, [3, 5, 4, 6, 6, 7, 6, 6, 6, 2, 3, 6], 2, 3,
+    [e('next_card', { who: 'own', mode: 'cover', scope: 'anywhere', span: 'turn' })],
+    'Al tramonto stende la nebbia sul canale. Al mattino nessuno sa più chi è arrivato in città.'),
+  c('V45', 'Fattucchiera del Mercato', 'Tutto ha il suo prezzo', 'neutral', 3, [3, 4, 4, 6, 6, 7, 7, 7, 6, 2, 3, 4], 3, 3,
+    [e('set_cost', { which: 'all', hf: 'pres_le', hn: 3, side: 'own', mode: 'pres', n: 4 })],
+    'Un filo rosso, un sasso, una parola sottovoce. Le cose piccole della tua borsa crescono.'),
 ];

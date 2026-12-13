@@ -434,6 +434,7 @@ export function canMoveInto(g: G, u: Unit, to: number, by: Side | null): boolean
   if (freeSlots(g, u.side, to) <= 0) return false;
   for (const p of g.s.units) {
     const fx = fxOf(g, p);
+    if (fx?.pins?.(g, p, u)) return false;
     if (!fx?.playRule) continue;
     // «Chiude il rione all'avversario» vale anche per gli spostamenti mossi dall'avversario.
     if (p.zone === to && p.side !== u.side && by === u.side) {
@@ -538,8 +539,14 @@ export function makeUnit(g: G, side: Side, zone: number, code: string | null, na
   };
 }
 
+/** Una regola in gioco impedisce che carte di quel lato entrino in quel rione se non giocate dalla mano? */
+export function enterBlocked(g: G, side: Side, zone: number): boolean {
+  for (const p of g.s.units) if (fxOf(g, p)?.blocksEnter?.(g, p, side, zone)) return true;
+  return false;
+}
+
 export function addToken(g: G, side: Side, zone: number, name: string, presence: number): Unit | null {
-  if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0) return null;
+  if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0 || enterBlocked(g, side, zone)) return null;
   const u = makeUnit(g, side, zone, null, name, presence);
   g.s.units.push(u);
   log(g, `Arriva una pedina: {0} (${presence}) nel ${zoneName(zone)}.`, [u], side);
@@ -555,7 +562,7 @@ export function putIntoPlay(
   runArrive: boolean,
   opts: { created?: boolean; presMod?: number } = {},
 ): Unit | null {
-  if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0) return null;
+  if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0 || enterBlocked(g, side, zone)) return null;
   const c = card(g, code);
   const u = makeUnit(g, side, zone, code, c.name, c.presence + (opts.presMod ?? 0));
   if (opts.created) u.data.created = 1;

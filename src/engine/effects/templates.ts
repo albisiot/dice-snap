@@ -39,6 +39,7 @@ import {
   moveUnit,
   other,
   presenceOf,
+  isFrontLine,
   putIntoPlay,
   rand,
   returnToDeck,
@@ -330,22 +331,80 @@ const HAND_WHICH = o([
   ['random', 'una carta a caso'],
   ['costly', 'la carta più costosa'],
   ['cheap', 'la carta più economica'],
+  ['strong', `la carta con più ${W.pres}`],
   ['last', "l'ultima carta arrivata in mano"],
   ['created', 'le carte create'],
 ]);
-const handWhichText = (w: string, side: 'own' | 'foe') => {
+/** Le scelte con cui ha senso dire «quante» (le altre prendono già tutte le carte). */
+const HAND_K = ['random', 'costly', 'cheap', 'strong', 'last'];
+/** Quali carte della mano, quante e con quale filtro. */
+const HAND_PARAMS = (def = 'random'): ParamDef[] => [
+  en('which', 'Quali', HAND_WHICH, def),
+  { ...int('k', 'Quante', 1, 3, 1), showIf: (p) => HAND_K.includes(str(p, 'which')) },
+  en('hf', 'Solo carte…', NEXT_FILTERS, 'none'),
+  { ...int('hn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'hf')) },
+];
+/** La carta della mano passa il filtro? Costo e Influenza contano le modifiche. */
+function handPasses(g: G, h: HandCard, kind: string, n: number): boolean {
+  if (!kind || kind === 'none') return true;
+  if (kind === 'created') return !!h.created;
+  const c = card(g, h.code);
+  if (kind.startsWith('cost_') || kind.startsWith('pres_')) {
+    const fake = { ...c, cost: c.cost + h.costMod, presence: c.presence + h.presMod };
+    return codePasses({ ...g, db: { ...g.db, cards: { ...g.db.cards, [h.code]: fake } } }, h.code, kind, n);
+  }
+  return codePasses(g, h.code, kind, n);
+}
+/** Le carte della mano scelte da «quali», «quante» e dal filtro. */
+function pickHandP(g: G, side: Side, p: P): HandCard[] {
+  const w = str(p, 'which');
+  const k = Math.max(1, num(p, 'k') || 1);
+  const hf = str(p, 'hf');
+  const keep = (h: HandCard) => handPasses(g, h, hf, num(p, 'hn'));
+  if (k === 1 || !HAND_K.includes(w)) return pickHand(g, side, w, hf && hf !== 'none' ? keep : undefined);
+  const hand = g.s.sides[side].hand.filter(keep);
+  const cost = (h: HandCard) => card(g, h.code).cost + h.costMod;
+  const pres = (h: HandCard) => card(g, h.code).presence + h.presMod;
+  switch (w) {
+    case 'random': {
+      const pool = hand.slice();
+      const out: HandCard[] = [];
+      while (out.length < k && pool.length) out.push(pool.splice(Math.floor(rand(g) * pool.length), 1)[0]);
+      return out;
+    }
+    case 'costly':
+      return hand.slice().sort((a, b) => cost(b) - cost(a)).slice(0, k);
+    case 'cheap':
+      return hand.slice().sort((a, b) => cost(a) - cost(b)).slice(0, k);
+    case 'strong':
+      return hand.slice().sort((a, b) => pres(b) - pres(a)).slice(0, k);
+    case 'last':
+      return hand.slice(-k).reverse();
+  }
+  return [];
+}
+/** «le carte con Costo 4 o più nella tua mano», «2 carte a caso nella mano dell'avversario»… e se è plurale. */
+function handText(p: P, side: 'own' | 'foe'): { t: string; pl: boolean } {
+  const w = str(p, 'which');
+  const k = HAND_K.includes(w) ? Math.max(1, num(p, 'k') || 1) : 1;
   const owner = side === 'own' ? 'nella tua mano' : "nella mano dell'avversario";
-  if (w === 'created') return `le carte create ${owner}`;
-  if (w === 'last') return `l'ultima carta arrivata ${owner}`;
-  return w === 'all'
-    ? `le carte ${owner}`
-    : w === 'random'
-      ? `una carta a caso ${owner}`
-      : w === 'costly'
-        ? `la carta più costosa ${owner}`
-        : `la carta più economica ${owner}`;
-};
-
+  const pl = w === 'all' || w === 'created' || k > 1;
+  const hf = str(p, 'hf');
+  const f = hf && hf !== 'none' ? ` ${filterPhrase(hf, num(p, 'hn'), pl)}` : '';
+  const core =
+    k > 1
+      ? { random: `${k} carte a caso`, costly: `le ${k} carte più costose`, cheap: `le ${k} carte più economiche`, strong: `le ${k} carte con più ${W.pres}`, last: `le ultime ${k} carte arrivate` }[w]
+      : {
+          all: 'le carte',
+          created: 'le carte create',
+          random: 'una carta a caso',
+          costly: 'la carta più costosa',
+          cheap: 'la carta più economica',
+          strong: `la carta con più ${W.pres}`,
+          last: "l'ultima carta arrivata",
+        }[w];
+  return { t: `${core ?? 'le carte'}${f} ${owner}`, pl };
+}
 const limitFilter = (max: number) => (u: Unit, b: { pres: Map<number, number> }) => max <= 0 || (b.pres.get(u.uid) ?? 0) <= max;
 const costFilter = (g: G, max: number) => (u: Unit) => max <= 0 || !u.code || card(g, u.code).cost <= max;
 
@@ -617,26 +676,35 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'hand_cost',
     moment: 'arrive',
     label: 'Cambia il Costo di carte in mano',
-    params: [en('which', 'Quali', HAND_WHICH, 'random'), int('delta', 'Di quanto', -3, 3, -1), en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]]))],
+    params: [...HAND_PARAMS(), int('delta', 'Di quanto', -3, 3, -1), en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]]))],
     text: (p) => {
       const d = num(p, 'delta');
-      const plural = str(p, 'which') === 'all' || str(p, 'which') === 'created';
-      const verb = plural ? 'costano' : 'costa';
-      return `${cap1(handWhichText(str(p, 'which'), str(p, 'side') === 'foe' ? 'foe' : 'own'))} ${verb} ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}.`;
+      const h = handText(p, str(p, 'side') === 'foe' ? 'foe' : 'own');
+      return `${cap1(h.t)} ${h.pl ? 'costano' : 'costa'} ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}.`;
     },
     act: (p) => (g, self) => {
       const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
-      for (const hc of pickHand(g, side, str(p, 'which'))) hc.costMod += num(p, 'delta');
+      for (const hc of pickHandP(g, side, p)) hc.costMod += num(p, 'delta');
     },
   },
   {
     id: 'hand_boost',
     moment: 'arrive',
-    label: `${W.pres} alle carte in mano`,
-    params: [en('which', 'Quali', HAND_WHICH, 'random'), int('amount', 'Quanto', 1, 4, 2)],
-    text: (p) => `+${num(p, 'amount')} ${W.pres} ${a_(handWhichText(str(p, 'which'), 'own'))}.`,
+    label: `${W.pres} alle carte in mano (in più o in meno)`,
+    params: [
+      ...HAND_PARAMS(),
+      int('amount', 'Quanto', 1, 4, 2),
+      en('dir', 'In più o in meno', o([['up', 'in più (+N)'], ['down', 'in meno (−N)']])),
+      en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]])),
+    ],
+    text: (p) => {
+      const h = handText(p, str(p, 'side') === 'foe' ? 'foe' : 'own');
+      return `${str(p, 'dir') === 'down' ? '−' : '+'}${num(p, 'amount')} ${W.pres} ${a_(h.t)}.`;
+    },
     act: (p) => (g, self) => {
-      for (const hc of pickHand(g, self.side, str(p, 'which'))) hc.presMod += num(p, 'amount');
+      const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
+      const d = str(p, 'dir') === 'down' ? -num(p, 'amount') : num(p, 'amount');
+      for (const hc of pickHandP(g, side, p)) hc.presMod += d;
     },
   },
   {
@@ -733,6 +801,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['double', `con l'${W.pres} raddoppiata`],
           ['devour', `eliminata: questa carta prende la sua ${W.pres}`],
           ['give_source', `dà +N ${W.pres} a questa carta`],
+          ['cover', 'resta coperta fino alla fine'],
         ]),
       ),
       int('amount', 'N (per +N)', 1, 6, 2),
@@ -761,6 +830,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         double: `${pl ? 'raddoppiano la loro' : 'raddoppia la sua'} ${W.pres} dopo l'arrivo`,
         devour: `${pl ? "vengono eliminate dopo l'arrivo e questa carta prende la loro" : "viene eliminata dopo l'arrivo e questa carta prende la sua"} ${W.pres}`,
         give_source: `${pl ? 'danno' : 'dà'} +${num(p, 'amount')} ${W.pres} a questa carta`,
+        cover: `${pl ? 'restano coperte' : 'resta coperta'} per l'altro giocatore fino alla fine della partita`,
       }[str(p, 'mode')];
       return `${subj} ${what}.`;
     },
@@ -1182,7 +1252,17 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
     moment: 'ongoing',
     label: 'Protegge',
     params: [
-      en('who', 'Chi', o([['self', 'questa carta'], ['own_here', 'le tue carte qui'], ['own_all', 'tutte le tue carte']])),
+      en(
+        'who',
+        'Chi',
+        o([
+          ['self', 'questa carta'],
+          ['own_here', 'le tue carte qui'],
+          ['own_all', 'tutte le tue carte'],
+          ['own_front', 'le tue carte in prima linea'],
+          ['all_here', 'tutte le carte qui (di chiunque)'],
+        ]),
+      ),
       en(
         'from',
         'Da cosa',
@@ -1193,29 +1273,57 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
           ['all', 'tutto questo'],
         ]),
       ),
+      en('by', 'Da quali effetti', o([['foe', "solo quelli dell'avversario"], ['any', 'tutti, anche i tuoi']])),
+      { ...en('pf', 'Solo carte…', TARGET_FILTERS, 'none'), showIf: (p) => str(p, 'who') !== 'self' },
+      { ...int('pn', 'N del filtro', 0, 12, 3), showIf: (p) => str(p, 'who') !== 'self' && FILTER_N.includes(str(p, 'pf')) },
     ],
     text: (p) => {
-      const who = { self: 'Questa carta non può', own_here: 'Le tue carte qui non possono', own_all: 'Le tue carte non possono' }[str(p, 'who')];
+      const w = str(p, 'who');
+      const pf = str(p, 'pf');
+      const f = w !== 'self' && pf && pf !== 'none' ? ` ${filterPhrase(pf, num(p, 'pn'), true)}` : '';
+      const subj = {
+        self: 'Questa carta',
+        own_here: 'Le tue carte qui',
+        own_all: 'Le tue carte',
+        own_front: 'Le tue carte in prima linea',
+        all_here: 'Le carte qui',
+      }[w];
       const what = {
         loss: `perdere ${W.pres}`,
         eliminate: 'essere eliminate né esiliate',
         move: 'essere spostate né cambiare lato',
         all: `perdere ${W.pres}, essere eliminate, esiliate o spostate`,
       }[str(p, 'from')];
-      const fixed = str(p, 'who') === 'self' ? what!.replace('eliminate', 'eliminata').replace('esiliate', 'esiliata').replace('spostate', 'spostata') : what;
-      return `${who} ${fixed} per effetti dell'avversario.`;
+      const fixed = w === 'self' ? what!.replace('eliminate', 'eliminata').replace('esiliate', 'esiliata').replace('spostate', 'spostata') : what;
+      const by = str(p, 'by') === 'any' ? '' : w === 'all_here' ? " per effetti dell'altro giocatore" : " per effetti dell'avversario";
+      return `${subj}${f} non ${w === 'self' ? 'può' : 'possono'} ${fixed}${by}.`;
     },
     build: (p) => {
-      const covered = (self: Unit, t: Unit) =>
-        str(p, 'who') === 'self' ? t.uid === self.uid : str(p, 'who') === 'own_here' ? t.side === self.side && t.zone === self.zone : t.side === self.side;
+      const w = str(p, 'who');
+      const pf = str(p, 'pf');
+      const any = str(p, 'by') === 'any';
+      const covered = (g: G, self: Unit, t: Unit) => {
+        const base =
+          w === 'self'
+            ? t.uid === self.uid
+            : w === 'own_here'
+              ? t.side === self.side && t.zone === self.zone
+              : w === 'own_front'
+                ? t.side === self.side && isFrontLine(g, t)
+                : w === 'all_here'
+                  ? t.zone === self.zone
+                  : t.side === self.side;
+        if (!base || w === 'self' || !pf || pf === 'none') return base;
+        return unitPasses(g, t, pf, num(p, 'pn'), (x) => presenceOf(g, x));
+      };
       const from = str(p, 'from');
       const fx: ZoneEffect = {};
       if (from === 'loss' || from === 'all') {
-        fx.guardLoss = (_g, self, t, d, by) => (covered(self, t) && by !== t.side ? 0 : d);
+        fx.guardLoss = (g, self, t, d, by) => (covered(g, self, t) && (any || by !== t.side) ? 0 : d);
       }
       if (from !== 'loss') {
-        fx.guard = (_g, self, action, t, by) => {
-          if (!covered(self, t) || by === t.side) return false;
+        fx.guard = (g, self, action, t, by) => {
+          if (!covered(g, self, t) || (!any && by === t.side)) return false;
           if (from === 'all') return true;
           if (from === 'eliminate') return action === 'eliminate';
           return action === 'move' || action === 'control';
@@ -1982,31 +2090,33 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
   {
     id: 'set_cost',
     moment: 'arrive',
-    label: 'Imposta il Costo di carte in mano',
+    label: `Imposta Costo o ${W.pres} di carte in mano`,
     params: [
-      en('which', 'Quali', HAND_WHICH, 'costly'),
+      ...HAND_PARAMS('costly'),
       en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]])),
-      en('mode', 'Come', o([['set', 'Costo N'], ['swap', `scambia Costo e ${W.pres}`]])),
-      int('n', 'N (solo per «Costo N»)', 0, 6, 1),
+      en('mode', 'Come', o([['set', 'Costo N'], ['pres', `${W.pres} N`], ['swap', `scambia Costo e ${W.pres}`]])),
+      { ...int('n', 'N', 0, 9, 1), showIf: (p) => str(p, 'mode') !== 'swap' },
     ],
     text: (p) => {
-      const w = str(p, 'which');
-      const pl = w === 'all' || w === 'created';
-      const who = cap1(handWhichText(w, str(p, 'side') === 'foe' ? 'foe' : 'own'));
-      return str(p, 'mode') === 'swap'
-        ? `${who} ${pl ? 'scambiano' : 'scambia'} Costo e ${W.pres}.`
-        : `${who} ${pl ? 'costano' : 'costa'} ${num(p, 'n')}.`;
+      const h = handText(p, str(p, 'side') === 'foe' ? 'foe' : 'own');
+      const who = cap1(h.t);
+      const mode = str(p, 'mode');
+      if (mode === 'swap') return `${who} ${h.pl ? 'scambiano' : 'scambia'} Costo e ${W.pres}.`;
+      if (mode === 'pres') return `${who} ${h.pl ? 'hanno' : 'ha'} ${W.pres} ${num(p, 'n')}.`;
+      return `${who} ${h.pl ? 'costano' : 'costa'} ${num(p, 'n')}.`;
     },
     act: (p) => (g, self) => {
       const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
-      for (const hc of pickHand(g, side, str(p, 'which'))) {
+      for (const hc of pickHandP(g, side, p)) {
         const c = card(g, hc.code);
-        if (str(p, 'mode') === 'swap') {
+        const mode = str(p, 'mode');
+        if (mode === 'swap') {
           const cost = c.cost + hc.costMod;
           const pres = c.presence + hc.presMod;
           hc.costMod = pres - c.cost;
           hc.presMod = cost - c.presence;
-        } else hc.costMod = num(p, 'n') - c.cost;
+        } else if (mode === 'pres') hc.presMod = num(p, 'n') - c.presence;
+        else hc.costMod = num(p, 'n') - c.cost;
       }
     },
   },
@@ -2901,7 +3011,72 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
   },
 ];
 
-export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION_TEMPLATES, ...DECK_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES, ...MORE_OTHER_TEMPLATES, ...HIDDEN_TEMPLATES];
+// ---------- Carte in mano bloccate e regole finché è in gioco ----------
+
+const RULE_TEMPLATES: TemplateDef[] = [
+  {
+    id: 'hand_lock',
+    moment: 'arrive',
+    label: 'Blocca carte in mano per il prossimo turno',
+    params: [...HAND_PARAMS(), en('side', 'Di chi', o([['foe', "dell'avversario"], ['own', 'tua']]))],
+    text: (p) => {
+      const h = handText(p, str(p, 'side') === 'own' ? 'own' : 'foe');
+      return `${cap1(h.t)} non ${h.pl ? 'si possono' : 'si può'} giocare nel prossimo turno.`;
+    },
+    act: (p) => (g, self) => {
+      const side = str(p, 'side') === 'own' ? self.side : other(self.side);
+      for (const hc of pickHandP(g, side, p)) hc.lockedTurn = g.s.turn + 1;
+    },
+  },
+  {
+    id: 'o_rule',
+    moment: 'ongoing',
+    label: 'Regola finché è in gioco',
+    params: [
+      en(
+        'mode',
+        'Quale regola',
+        o([
+          ['no_play_here', 'qui nessuno può più giocare carte'],
+          ['no_enter', 'le carte entrano in gioco solo giocandole'],
+          ['cost_lock', 'i tuoi Costi non salgono, quelli avversari non scendono'],
+          ['pin_foe_here', 'le carte avversarie qui non si spostano'],
+        ]),
+      ),
+      { ...en('who', 'Per chi', o([['all', 'per tutti'], ['foe', "solo per l'avversario"]])), showIf: (p) => str(p, 'mode') === 'no_enter' },
+    ],
+    text: (p) => {
+      switch (str(p, 'mode')) {
+        case 'no_play_here':
+          return 'Nessuno può più giocare carte qui.';
+        case 'no_enter':
+          return str(p, 'who') === 'foe'
+            ? "Le carte dell'avversario entrano in gioco solo se giocate dalla mano (niente pedine né carte messe in gioco dagli effetti)."
+            : 'Le carte entrano in gioco solo se giocate dalla mano (niente pedine né carte messe in gioco dagli effetti).';
+        case 'cost_lock':
+          return 'Il Costo delle tue carte non può salire e quello delle carte avversarie non può scendere.';
+        case 'pin_foe_here':
+          return "Le carte avversarie qui non possono essere spostate, neanche dall'avversario.";
+      }
+      return '';
+    },
+    build: (p) => {
+      switch (str(p, 'mode')) {
+        case 'no_play_here':
+          return { playRule: (_g, self, _side, zone) => (zone === self.zone ? { blocked: true } : null) };
+        case 'no_enter':
+          return { blocksEnter: (_g, self, side) => str(p, 'who') !== 'foe' || side !== self.side };
+        case 'cost_lock':
+          return { playRule: (_g, self, side) => (side === self.side ? { costCeil: true } : { costFloor: true }) };
+        case 'pin_foe_here':
+          return { pins: (_g, self, u) => u.side !== self.side && u.zone === self.zone };
+      }
+      return {};
+    },
+  },
+];
+
+export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION_TEMPLATES, ...DECK_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES, ...MORE_OTHER_TEMPLATES, ...HIDDEN_TEMPLATES, ...RULE_TEMPLATES];
 
 // ---------- Filtri e condizione per tutti i modelli ----------
 

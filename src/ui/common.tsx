@@ -94,6 +94,7 @@ export function HandCard({
   brandedBy,
   doubled,
   created,
+  lockedTurn,
   onClick,
 }: {
   card: CardDef;
@@ -107,12 +108,14 @@ export function HandCard({
   brandedBy?: string[];
   doubled?: boolean;
   created?: boolean;
+  lockedTurn?: number | null;
   onClick?: () => void;
 }) {
   const c = cost ?? card.cost;
   const p = presence ?? card.presence;
   const branded = !!brandedBy?.length;
-  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created;
+  const locked = lockedTurn !== undefined && lockedTurn !== null;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created || locked;
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
@@ -155,6 +158,11 @@ export function HandCard({
               ✦ creata
             </span>
           )}
+          {locked && (
+            <span className="hmark doom" title={`Bloccata: non si può giocare nel turno ${lockedTurn}`}>
+              ⛔ T{lockedTurn}
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -162,8 +170,9 @@ export function HandCard({
 }
 
 /** Le spiegazioni dei segni su una carta in mano (veleno, condanna, marchio, doppio). */
-export function handMarkLines(h: { poison: number; doomTurn: number | null; brandedBy: string[]; doubled: boolean; created?: boolean }): string[] {
+export function handMarkLines(h: { poison: number; doomTurn: number | null; brandedBy: string[]; doubled: boolean; created?: boolean; lockedTurn?: number | null }): string[] {
   const out: string[] = [];
+  if (h.lockedTurn !== undefined && h.lockedTurn !== null) out.push(`Bloccata: non si può giocare nel turno ${h.lockedTurn}.`);
   if (h.created) out.push('Carta creata durante la partita (non era nel tuo mazzo iniziale).');
   if (h.poison) out.push(`Avvelenata: perde ${h.poison} ${W.pres} a ogni fine turno finché resta in mano.`);
   if (h.doomTurn !== null) out.push(`Condannata: giocala entro il turno ${h.doomTurn}, altrimenti la scarti.`);

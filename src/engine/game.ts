@@ -188,9 +188,13 @@ function markActive(g: G, m: { from: number; until: number }) {
 export function playCost(g: G, side: Side, hc: HandCard, zone: number): number {
   const c = card(g, hc.code);
   let cost = c.cost + hc.costMod;
+  let floor = false;
+  let ceil = false;
   for (const p of g.s.units) {
     const r = fxOf(g, p)?.playRule?.(g, p, side, zone, hc.code);
     if (r?.costDelta) cost += r.costDelta;
+    if (r?.costFloor) floor = true;
+    if (r?.costCeil) ceil = true;
   }
   const own = fxCode(g, hc.code);
   if (own?.handCost) cost += own.handCost(g, side, hc);
@@ -200,6 +204,9 @@ export function playCost(g: G, side: Side, hc: HandCard, zone: number): number {
     if (m.zone !== undefined && m.zone !== zone) continue;
     cost += m.amount ?? 0;
   }
+  // «Il Costo non può scendere / salire»: mai sotto (o sopra) quello scritto.
+  if (floor) cost = Math.max(cost, c.cost);
+  if (ceil) cost = Math.min(cost, c.cost);
   return Math.max(0, cost);
 }
 
@@ -279,6 +286,7 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
     seenHids.add(p.hid);
     const hc = sd.hand.find((h) => h.hid === p.hid);
     if (!hc) return 'Carta non in mano.';
+    if (hc.lockedTurn === g.s.turn) return `${card(g, hc.code).name} è bloccata: non si può giocare in questo turno.`;
     const block = zoneBlock(g, side, p.zone, hc.code);
     if (block) return block;
     perZone[p.zone]++;
@@ -315,6 +323,7 @@ export function forcedModes(g: G, side: Side): ForceMode[] {
 /** I rioni in cui una carta può andare, dati i posti già presi dalle altre giocate e i Dadi rimasti. */
 function zonesFor(g: G, side: Side, hc: HandCard, used: number[], budget: number): number[] {
   const out: number[] = [];
+  if (hc.lockedTurn === g.s.turn) return out;
   for (let z = 0; z < CONFIG.zones; z++) {
     if (zoneBlock(g, side, z, hc.code)) continue;
     if (used[z] >= freeSlots(g, side, z)) continue;
@@ -482,6 +491,9 @@ function revealCard(g: G, side: Side, pend: Pending) {
         break;
       case 'silence_arrive':
         silenceArrive = true;
+        break;
+      case 'cover':
+        u.data.covered = 1;
         break;
       case 'copy_pres': {
         // La stessa Influenza della carta che ha messo il segno (se è ancora in gioco).

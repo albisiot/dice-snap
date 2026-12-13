@@ -6,6 +6,7 @@ import { NeedChoice, type Decider, type G, type Side, type Unit } from './types'
 /** Una carta è coperta per chi guarda se un effetto attivo la nasconde (fino alla fine della partita). */
 export function isHiddenFor(g: G, u: Unit, viewer: Side): boolean {
   if (g.s.phase === 'over' || u.side === viewer) return false;
+  if (u.data.covered) return true;
   for (const p of g.s.units) {
     const fx = fxOf(g, p);
     if (fx?.hides?.(g, p, u)) return true;
