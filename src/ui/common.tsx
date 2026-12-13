@@ -91,6 +91,8 @@ export function HandCard({
   inDeck,
   poison,
   doomTurn,
+  brandedBy,
+  doubled,
   onClick,
 }: {
   card: CardDef;
@@ -101,11 +103,14 @@ export function HandCard({
   inDeck?: boolean;
   poison?: number;
   doomTurn?: number | null;
+  brandedBy?: string[];
+  doubled?: boolean;
   onClick?: () => void;
 }) {
   const c = cost ?? card.cost;
   const p = presence ?? card.presence;
-  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null);
+  const branded = !!brandedBy?.length;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled;
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
@@ -133,17 +138,29 @@ export function HandCard({
               ⌛ T{doomTurn}
             </span>
           )}
+          {branded && (
+            <span className="hmark brand" title={`Marchio: se la giochi, ${brandedBy!.join(', ')} raddoppia la sua ${W.pres}`}>
+              ✶ marchio
+            </span>
+          )}
+          {doubled && (
+            <span className="hmark dbl" title="Doppio: giocata, i suoi «Sempre» contano doppio">
+              ×2 Sempre
+            </span>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-/** Le spiegazioni dei segni su una carta in mano (veleno, condanna). */
-export function handMarkLines(poison: number, doomTurn: number | null): string[] {
+/** Le spiegazioni dei segni su una carta in mano (veleno, condanna, marchio, doppio). */
+export function handMarkLines(h: { poison: number; doomTurn: number | null; brandedBy: string[]; doubled: boolean }): string[] {
   const out: string[] = [];
-  if (poison) out.push(`Avvelenata: perde ${poison} ${W.pres} a ogni fine turno finché resta in mano.`);
-  if (doomTurn !== null) out.push(`Condannata: giocala entro il turno ${doomTurn}, altrimenti la scarti.`);
+  if (h.poison) out.push(`Avvelenata: perde ${h.poison} ${W.pres} a ogni fine turno finché resta in mano.`);
+  if (h.doomTurn !== null) out.push(`Condannata: giocala entro il turno ${h.doomTurn}, altrimenti la scarti.`);
+  if (h.brandedBy.length) out.push(`Marchiata: se la giochi, ${h.brandedBy.join(', ')} dell'avversario ${h.brandedBy.length > 1 ? 'raddoppiano' : 'raddoppia'} la sua ${W.pres}.`);
+  if (h.doubled) out.push('Doppio: quando la giochi, i suoi «Sempre» contano doppio.');
   return out;
 }
 
@@ -188,6 +205,11 @@ export function UnitCard({
       title={card.name}
     >
       {act && <span className={`act ${act === 'on' ? 'on' : ''}`}>{act === 'on' ? 'ON' : 'A'}</span>}
+      {u?.doubled && (
+        <span className="dbl" title="Doppio: i suoi «Sempre» contano doppio">
+          ×2
+        </span>
+      )}
       <Emblem card={card} />
       <span className={`pres ${u && pres > card.presence ? 'up' : u && pres < card.presence ? 'down' : ''}`}>{pending ? card.presence : pres}</span>
       <div className="name">{pending ? 'da svelare' : card.name}</div>

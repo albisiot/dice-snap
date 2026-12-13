@@ -107,6 +107,13 @@ export function Guide({ compact }: { compact?: boolean }) {
           <span>Su una carta in mano: perde {W.pres} a ogni fine turno finché non la giochi (mai sotto 0).</span>
           <b>⌛ Condanna</b>
           <span>Su una carta in mano: se non la giochi entro il turno indicato, a fine turno la scarti.</span>
+          <b>✶ Marchio</b>
+          <span>
+            Su una carta in mano: se la giochi, la carta avversaria che l'ha marchiata raddoppia la sua {W.pres} (se è ancora in gioco e ha
+            l'effetto).
+          </span>
+          <b>×2 Doppio</b>
+          <span>Su una tua carta con «Sempre»: quando la giochi, i suoi «Sempre» che danno o tolgono {W.pres} contano doppio.</span>
         </div>
       </section>
       <section>

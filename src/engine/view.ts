@@ -20,6 +20,8 @@ export interface UnitView {
   token: boolean;
   canActivate: boolean;
   activateCost: number;
+  /** Segno «doppio»: i suoi «Sempre» contano doppio. */
+  doubled: boolean;
 }
 
 export interface ZoneView {
@@ -46,6 +48,10 @@ export interface HandView {
   poison: number;
   /** Condanna: turno entro cui va giocata. */
   doomTurn: number | null;
+  /** Marchio: nomi delle carte avversarie in gioco che raddoppiano se la giochi. */
+  brandedBy: string[];
+  /** Doppio: giocata, i suoi «Sempre» contano doppio. */
+  doubled: boolean;
 }
 
 export interface SideView {
@@ -69,6 +75,17 @@ export interface SideView {
   /** Giocate obbligate di questo turno, per chi guarda e per l'avversario. */
   forced: ForceMode[];
   foeForced: ForceMode[];
+}
+
+/** Le carte avversarie ancora in gioco che hanno marchiato una carta della mano (coperte se l'avversario le copre). */
+function brandNames(g: G, viewer: Side, uids: number[] | undefined): string[] {
+  const out: string[] = [];
+  for (const uid of new Set(uids ?? [])) {
+    const u = findUnit(g, uid);
+    if (!u || u.side === viewer || !g.s.units.includes(u)) continue;
+    out.push(isHiddenFor(g, u, viewer) ? 'una carta coperta' : u.name);
+  }
+  return out;
 }
 
 export function buildView(g: G, viewer: Side): SideView {
@@ -102,6 +119,7 @@ export function buildView(g: G, viewer: Side): SideView {
         token: !hidden && !u.code,
         canActivate: u.side === viewer && s.phase === 'plan' && canActivateNow(g, u),
         activateCost: u.side === viewer && fxOf(g, u)?.activate ? activationCost(g, u) : 0,
+        doubled: !hidden && !!u.data.doubled,
       });
     }
     const showThreat = s.revealed[z] || s.peeked[viewer][z] || s.phase === 'over';
@@ -133,6 +151,8 @@ export function buildView(g: G, viewer: Side): SideView {
       presMod: h.presMod,
       poison: h.poison ?? 0,
       doomTurn: h.doomTurn ?? null,
+      brandedBy: brandNames(g, viewer, h.brandBy),
+      doubled: !!h.doubled,
     })),
     charge: sd.charge,
     deckCount: sd.deck.length,

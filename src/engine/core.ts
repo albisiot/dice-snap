@@ -227,7 +227,8 @@ export function computeBoard(g: G): BoardInfo {
       const ofx = fxOf(g, o);
       return !!ofx?.doublesOngoing && flagsOn(g, o, ofx);
     });
-    const mult = doubled ? 2 : 1;
+    // Raddoppiati da una carta vicina con «raddoppia i Sempre», oppure dal segno «doppio» (mai ×4).
+    const mult = doubled || src.data.doubled ? 2 : 1;
     fx.ongoing(g, src, (t, delta) => {
       let d = delta * mult;
       if (d < 0) d = applyLossGuards(g, t, d, src.side);

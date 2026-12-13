@@ -1,5 +1,5 @@
-// Il catalogo di Alea: 66 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
-// le ultime 6 (C21–C22, B21–B22, V21–V22) portano giocate obbligate, veleno e condanna.
+// Il catalogo di Alea: 68 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
+// le ultime 8 (C21–C23, B21–B23, V21–V22) portano giocate obbligate e segni sulle carte in mano.
 // Costo, Influenza ed effetti sono il punto di partenza: si ritoccano dall’EDITOR.
 // Taratura iniziale col simulatore (800 partite, seme 2): Rame +1, Oro +2, Ossidiana +2 di Influenza rispetto alla tabella.
 // Abilità nell'ordine: Forza Velocità Resistenza | Intelletto Volontà Percezione | Fortuna Magia Psiche | Combattimento Tecnologia Furtività
@@ -130,6 +130,9 @@ export const CARDS: CardDef[] = [
   c('V22', 'Guida Sviante', 'Di qua, anzi di là', 'neutral', 2, [5, 8, 6, 6, 5, 8, 6, 3, 5, 4, 4, 7], 2, 5,
     [e('force_play', { mode: 'elsewhere' })],
     'Ti porta sempre a destinazione. Non alla tua.'),
+  c('C23', 'Maestra del Coro', 'Ogni strofa due volte', 'hero', 2, [3, 4, 5, 7, 8, 6, 6, 6, 7, 2, 4, 3], 2, 5,
+    [e('double_mark', { which: 'strong' })],
+    'Quando attacca il ritornello, tutta la piazza canta con lei. Due volte.'),
 
   // ───────────── Argento ─────────────
   c('C09', 'Capitano della Ronda', 'La voce della notte', 'hero', 3, [7, 5, 7, 6, 9, 6, 4, 2, 4, 9, 4, 3], 4, 7,
@@ -177,6 +180,9 @@ export const CARDS: CardDef[] = [
   c('B21', 'Speziala del Vicolo', 'Un pizzico basta', 'villain', 3, [3, 6, 4, 8, 5, 7, 6, 6, 5, 2, 7, 8], 2, 4,
     [e('poison', { which: 'costly', amount: 2 })],
     'Le sue spezie danno sapore. Alcune danno anche la febbre.'),
+  c('B23', 'Marcatrice di Carte', 'Un graffio sul dorso', 'villain', 3, [3, 7, 4, 8, 6, 9, 8, 3, 6, 3, 5, 8], 3, 5,
+    [e('brand', { which: 'strong' })],
+    'Un segno d’unghia, invisibile a tutti tranne che a lei.'),
 
   // ───────────── Oro ─────────────
   c('C13', 'Comandante Ilvia', 'Spalla a spalla', 'hero', 4, [7, 5, 8, 7, 10, 7, 4, 3, 5, 9, 4, 3], 5, 11,

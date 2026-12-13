@@ -22,6 +22,7 @@ import {
   familyOf,
   findUnit,
   freeSlots,
+  fxCode,
   leadCount,
   log,
   moveUnit,
@@ -146,8 +147,8 @@ function chooseZone(g: G, self: Unit, zones: number[], title: string, apply: (g:
   if (idx >= 0) apply(g, self, zones[idx]);
 }
 
-function pickHand(g: G, side: Side, which: string): HandCard[] {
-  const hand = g.s.sides[side].hand;
+function pickHand(g: G, side: Side, which: string, filter?: (h: HandCard) => boolean): HandCard[] {
+  const hand = filter ? g.s.sides[side].hand.filter(filter) : g.s.sides[side].hand;
   if (hand.length === 0) return [];
   const costOf = (h: HandCard) => card(g, h.code).cost + h.costMod;
   switch (which) {
@@ -180,6 +181,20 @@ const FOE_HAND_TEXT: Record<string, string> = {
   cheap: 'la carta più economica della mano avversaria',
   strong: `la carta con più ${W.pres} della mano avversaria`,
   all: 'tutte le carte della mano avversaria',
+};
+
+// «Doppio» ha senso solo sulle carte con un «Sempre» che dà o toglie Influenza.
+const OWN_ONGOING_WHICH: [string, string][] = [
+  ['random', 'una a caso'],
+  ['costly', 'la più costosa'],
+  ['strong', `quella con più ${W.pres}`],
+  ['all', 'tutte'],
+];
+const OWN_ONGOING_TEXT: Record<string, string> = {
+  random: 'una tua carta in mano con «Sempre», a caso',
+  costly: 'la tua carta in mano con «Sempre» più costosa',
+  strong: `la tua carta in mano con «Sempre» e più ${W.pres}`,
+  all: 'tutte le tue carte in mano con «Sempre»',
 };
 
 const FORCE_TEXT: Record<string, string> = {
@@ -703,6 +718,30 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     act: (p) => (g, self) => {
       const t = g.s.turn + 1;
       for (const hc of pickHand(g, other(self.side), str(p, 'which'))) hc.doomTurn = hc.doomTurn === undefined ? t : Math.min(hc.doomTurn, t);
+    },
+  },
+  {
+    id: 'brand',
+    moment: 'arrive',
+    label: 'Marchia una carta nella mano avversaria',
+    params: [en('which', 'Quale', o(MARK_WHICH))],
+    text: (p) => `Marchia ${FOE_HAND_TEXT[str(p, 'which')]}: quando l'avversario la gioca, questa carta raddoppia la sua ${W.pres}.`,
+    act: (p) => (g, self) => {
+      for (const hc of pickHand(g, other(self.side), str(p, 'which'))) (hc.brandBy ??= []).push(self.uid);
+    },
+  },
+  {
+    id: 'double_mark',
+    moment: 'arrive',
+    label: 'Segna «doppio» una tua carta in mano',
+    params: [en('which', 'Quale', o(OWN_ONGOING_WHICH))],
+    text: (p) => {
+      const all = str(p, 'which') === 'all';
+      return `Segna «doppio» ${OWN_ONGOING_TEXT[str(p, 'which')]}: quando ${all ? 'le giochi, i loro' : 'la giochi, il suo'} «Sempre» ${all ? 'contano' : 'conta'} doppio.`;
+    },
+    act: (p) => (g, self) => {
+      const withOngoing = (h: HandCard) => !!fxCode(g, h.code)?.ongoing;
+      for (const hc of pickHand(g, self.side, str(p, 'which'), withOngoing)) hc.doubled = true;
     },
   },
   {

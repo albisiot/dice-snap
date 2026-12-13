@@ -88,6 +88,10 @@ export interface HandCard {
   poison?: number;
   /** Condanna: se a fine di questo turno è ancora in mano, viene scartata. */
   doomTurn?: number;
+  /** Marchio: carte avversarie (uid) che raddoppiano la loro Influenza quando questa carta viene giocata. */
+  brandBy?: number[];
+  /** Doppio: giocata, i suoi «Sempre» contano doppio. */
+  doubled?: boolean;
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */

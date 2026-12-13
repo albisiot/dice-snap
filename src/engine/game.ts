@@ -3,6 +3,7 @@ import { CONFIG } from './config';
 import {
   addToken,
   card,
+  changePresence,
   computeBoard,
   discardFromHand,
   drawCard,
@@ -24,6 +25,7 @@ import {
   zoneName,
   findUnit,
   other,
+  presenceOf,
 } from './core';
 import { botDecider } from './deciders';
 import { W } from './theme';
@@ -415,6 +417,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   u.costMod = pend.hc.costMod;
   u.data.drawnTurn = pend.hc.drawnTurn;
   u.data.cost = pend.cost;
+  if (pend.hc.doubled) u.data.doubled = 1;
 
   let post: string | null = null;
   let silenceArrive = false;
@@ -449,6 +452,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   sd.playedCodes.push(code);
   log(g, `${sideName(side)}: {0} nel ${zoneName(pend.zone)}.`, [u], side);
   emit(g, { type: 'arrived', unit: u, zone: u.zone, side, played: true });
+  if (pend.hc.brandBy?.length) brandTriggered(g, u, pend.hc.brandBy);
   if (!silenceArrive && inPlay(g, u)) fxOf(g, u)?.arrive?.(g, u);
   emit(g, { type: 'arrive_effect', unit: u, zone: u.zone, side });
   if (post === 'eliminate') eliminate(g, u, null);
@@ -457,6 +461,18 @@ function revealCard(g: G, side: Side, pend: Pending) {
     if (returnToHand(g, u, null)) addToken(g, side, z, 'Esca', 0);
   }
   frame(g, `${sideName(side)}: ${c.name} nel ${zoneName(pend.zone)}`);
+}
+
+/** Marchio: chi aveva marchiato la carta appena giocata raddoppia la sua Influenza (se è ancora in gioco e ha l'effetto). */
+function brandTriggered(g: G, played: Unit, markers: number[]) {
+  for (const uid of new Set(markers)) {
+    const m = findUnit(g, uid);
+    if (!m || !inPlay(g, m) || m.side === played.side || !fxOf(g, m)) continue;
+    const now = presenceOf(g, m);
+    if (now <= 0) continue;
+    log(g, `${sideName(m.side)}: {0} aveva marchiato quella carta e raddoppia la sua ${W.pres}.`, [m], m.side);
+    changePresence(g, m, now, m.side);
+  }
 }
 
 function activateUnit(g: G, side: Side, uid: number) {

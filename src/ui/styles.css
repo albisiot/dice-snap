@@ -372,7 +372,7 @@ select {
 
 .hmarks {
   position: absolute;
-  top: 4px;
+  top: 28px; /* sopra lo stemma: Costo e Influenza restano visibili */
   left: 0;
   right: 0;
   display: flex;
@@ -402,6 +402,30 @@ select {
   background: #3d1717;
   color: #ffb0a0;
   border-color: #b5503f;
+}
+
+.hmark.brand {
+  background: #3a1838;
+  color: #ffb3f0;
+  border-color: #b04aa0;
+}
+
+.hmark.dbl {
+  background: #10343a;
+  color: #9ff1fb;
+  border-color: #36cfe0;
+}
+
+.ucard .dbl {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  font-size: 9px;
+  font-weight: 900;
+  border-radius: 4px;
+  padding: 0 3px;
+  background: #10343a;
+  color: #9ff1fb;
 }
 
 .forced-note {

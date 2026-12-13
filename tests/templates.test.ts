@@ -350,6 +350,49 @@ describe('giocate obbligate e segni sulla mano avversaria', () => {
     expect(zoneOf(h2.code)).toBe(0);
   });
 
+  it('Marchio: quando l’avversario gioca la carta marchiata, chi l’ha marchiata raddoppia la sua Influenza', () => {
+    const db = dbWith([mk('FX', 1, 3, [e('brand', { which: 'strong' })]), mk('BIGH', 1, 6)]);
+    const g = game(db);
+    const target = hand(g, 1, 'BIGH');
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    startTurn(g);
+    const fx = g.s.units.find((u) => u.code === 'FX')!;
+    expect(computeBoard(g).pres.get(fx.uid)).toBe(3);
+    expect(buildView(g, 1).hand.find((h) => h.hid === target.hid)!.brandedBy).toEqual(['FX']);
+    const quiet = cloneG(g, { quiet: true });
+    resolveTurn(quiet, none); // senza giocarla non succede niente
+    expect(computeBoard(quiet).pres.get(fx.uid)).toBe(3);
+    resolveTurn(g, [[], [{ hid: target.hid, zone: 0 }]]);
+    expect(computeBoard(g).pres.get(fx.uid)).toBe(6);
+  });
+
+  it('Marchio: se chi ha marchiato non è più in gioco, non succede niente', () => {
+    const db = dbWith([mk('FX', 1, 3, [e('brand', { which: 'strong' })]), mk('BIGH', 1, 6)]);
+    const g = game(db);
+    const target = hand(g, 1, 'BIGH');
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    startTurn(g);
+    g.s.units = g.s.units.filter((u) => u.code !== 'FX');
+    expect(() => resolveTurn(g, [[], [{ hid: target.hid, zone: 0 }]])).not.toThrow();
+    expect(buildView(g, 1).zones[0].units[1].some((u) => u.code === 'BIGH')).toBe(true);
+  });
+
+  it('Doppio: segna solo carte con «Sempre» e, giocata, il suo «Sempre» conta doppio', () => {
+    const db = dbWith([mk('FX', 1, 3, [e('double_mark', { which: 'strong' })]), mk('OG', 1, 2, [e('o_cond', { amount: 2, cond: 'always' })]), mk('BIGH', 1, 6)]);
+    const g = game(db);
+    const og = hand(g, 0, 'OG');
+    const big = hand(g, 0, 'BIGH');
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    expect(g.s.sides[0].hand.find((h) => h.hid === og.hid)!.doubled).toBe(true);
+    expect(g.s.sides[0].hand.find((h) => h.hid === big.hid)!.doubled).toBeUndefined();
+    startTurn(g);
+    g.s.sides[0].charge = 9;
+    resolveTurn(g, [[{ hid: og.hid, zone: 2 }], []]);
+    const u = g.s.units.find((x) => x.code === 'OG')!;
+    expect(computeBoard(g).pres.get(u.uid)).toBe(2 + 4);
+    expect(buildView(g, 0).zones[2].units[0].find((x) => x.uid === u.uid)!.doubled).toBe(true);
+  });
+
   it('i segni valgono solo per il turno indicato', () => {
     const g = forced('random');
     playTurn(g, none);

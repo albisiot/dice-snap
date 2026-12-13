@@ -343,7 +343,7 @@ export function Match({
                 <div className="small" style={{ marginTop: 4 }}>
                   <EffectLines card={card(selectedCard.code)} />
                 </div>
-                {handMarkLines(selectedCard.poison ?? 0, selectedCard.doomTurn ?? null).map((t) => (
+                {handMarkLines(view.hand.find((v) => v.hid === selectedCard.hid) ?? { poison: 0, doomTurn: null, brandedBy: [], doubled: false }).map((t) => (
                   <div key={t} className="small" style={{ marginTop: 4, color: 'var(--warn)' }}>
                     {t}
                   </div>
@@ -394,6 +394,8 @@ export function Match({
                       presence={c.presence + h.presMod}
                       poison={h.poison}
                       doomTurn={h.doomTurn}
+                      brandedBy={h.brandedBy}
+                      doubled={h.doubled}
                       selected={sel === h.hid}
                       dim={phase === 'plan' && (h.cost > left || autoplay)}
                       onClick={() => clickHand(h.hid)}
@@ -421,7 +423,7 @@ export function Match({
                         {W.pres} ora: <b>{Math.max(0, c.presence + hc.presMod)}</b> (scritta {c.presence})
                       </div>
                     )}
-                    {handMarkLines(hc.poison ?? 0, hc.doomTurn ?? null).map((t) => (
+                    {handMarkLines(view.hand.find((v) => v.hid === hc.hid) ?? { poison: 0, doomTurn: null, brandedBy: [], doubled: false }).map((t) => (
                       <div key={t} className="small" style={{ color: 'var(--warn)' }}>
                         {t}
                       </div>
@@ -458,6 +460,7 @@ export function Match({
                     {liveUnit && phase !== 'reveal' && affinityOf(g, liveUnit) ? `, affinità +${affinityOf(g, liveUnit)}` : ''})
                   </div>
                   {detailUnit.silenced && <div className="error">Ha perso l'effetto.</div>}
+                  {detailUnit.doubled && <div style={{ color: '#9ff1fb' }}>Segno «doppio»: i suoi «Sempre» contano doppio.</div>}
                   {detailUnit.side === HUMAN && phase === 'plan' && (detailUnit.canActivate || acts.includes(detailUnit.uid)) && (
                     <button className="btn primary" style={{ marginTop: 6 }} onClick={() => toggleAct(detailUnit.uid)}>
                       {acts.includes(detailUnit.uid) ? 'Annulla attivazione' : `Attiva (${detailUnit.activateCost} ${W.dice})`}
