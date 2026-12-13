@@ -26,10 +26,14 @@ import {
   findUnit,
   other,
   presenceOf,
+  flagsOn,
+  canMoveInto,
+  moveUnit,
+  triggerArrive,
 } from './core';
 import { botDecider } from './deciders';
 import { W } from './theme';
-import type { Db, Decider, ForceMode, G, HandCard, Play, Result, Side, SideState, State, Threat, Unit } from './types';
+import type { Db, Decider, ForceMode, G, HandCard, Move, Play, Result, Side, SideState, State, Threat, Unit } from './types';
 
 export interface Setup {
   decks: [string[], string[]];
@@ -58,6 +62,8 @@ function emptySide(deck: string[]): SideState {
     foesEliminated: 0,
     playedZones: [],
     playedCodes: [],
+    createdDeck: [],
+    createdPlayed: 0,
   };
 }
 
@@ -237,14 +243,35 @@ export function activationCost(g: G, u: Unit): number {
   return fxOf(g, u)?.activateCost ?? 0;
 }
 
+/** Una carta «Spostabile» che il suo giocatore può spostare in questo turno (dal turno dopo l'arrivo). */
+export function canMoveNow(g: G, u: Unit): boolean {
+  const fx = fxOf(g, u);
+  if (!fx?.movable || !flagsOn(g, u, fx)) return false;
+  if (u.arrivedTurn >= g.s.turn) return false;
+  return fx.movable === 'each' ? u.data.pMoveTurn !== g.s.turn : !u.data.pMoved;
+}
+
 /** Controlla le giocate di un lato. Restituisce null se sono lecite, altrimenti il motivo. */
-export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = []): string | null {
+export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = [], moves: Move[] = []): string | null {
   const s = g.s;
   if (s.phase !== 'plan') return 'La partita è finita.';
   const sd = s.sides[side];
   const seenHids = new Set<number>();
   const perZone = Array(CONFIG.zones).fill(0);
   let total = 0;
+  // Gli spostamenti si fanno prima di svelare le carte: liberano un posto e ne occupano un altro.
+  const seenMoves = new Set<number>();
+  for (const m of moves) {
+    if (seenMoves.has(m.uid)) return 'Una carta è stata spostata due volte.';
+    seenMoves.add(m.uid);
+    const u = findUnit(g, m.uid);
+    if (!u || u.side !== side) return 'Spostamento non valido.';
+    if (!canMoveNow(g, u)) return `${u.name} non si può spostare ora.`;
+    if (!canMoveInto(g, u, m.zone, side)) return `${u.name} non può andare nel ${zoneName(m.zone)}.`;
+    perZone[m.zone]++;
+    perZone[u.zone]--;
+    if (perZone[m.zone] > freeSlots(g, side, m.zone)) return 'Non ci sono più posti in quel rione.';
+  }
   for (const p of plays) {
     if (seenHids.has(p.hid)) return 'Una carta è stata giocata due volte.';
     seenHids.add(p.hid);
@@ -317,6 +344,16 @@ function randomPlays(g: G, side: Side, budget: number): Play[] {
     plays.push({ hid: hc.hid, zone: z });
   }
   return plays;
+}
+
+/** Gli spostamenti del giocatore, prima delle sue attivazioni e delle sue carte. */
+function moveByPlayer(g: G, side: Side, m: Move) {
+  const u = findUnit(g, m.uid);
+  if (!u || u.side !== side || !canMoveNow(g, u)) return;
+  const fx = fxOf(g, u)!;
+  if (fx.movable === 'each') u.data.pMoveTurn = g.s.turn;
+  else u.data.pMoved = 1;
+  if (moveUnit(g, u, m.zone, side)) frame(g, `${sideName(side)} sposta ${u.name}`);
 }
 
 /** Applica le giocate obbligate di un lato e restituisce le giocate e le attivazioni che valgono davvero. */
@@ -418,6 +455,10 @@ function revealCard(g: G, side: Side, pend: Pending) {
   u.data.drawnTurn = pend.hc.drawnTurn;
   u.data.cost = pend.cost;
   if (pend.hc.doubled) u.data.doubled = 1;
+  if (pend.hc.created) {
+    u.data.created = 1;
+    sd.createdPlayed++;
+  }
 
   let post: string | null = null;
   let silenceArrive = false;
@@ -453,7 +494,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   log(g, `${sideName(side)}: {0} nel ${zoneName(pend.zone)}.`, [u], side);
   emit(g, { type: 'arrived', unit: u, zone: u.zone, side, played: true });
   if (pend.hc.brandBy?.length) brandTriggered(g, u, pend.hc.brandBy);
-  if (!silenceArrive && inPlay(g, u)) fxOf(g, u)?.arrive?.(g, u);
+  if (!silenceArrive && inPlay(g, u)) triggerArrive(g, u);
   emit(g, { type: 'arrive_effect', unit: u, zone: u.zone, side });
   if (post === 'eliminate') eliminate(g, u, null);
   else if (post === 'bounce' && inPlay(g, u)) {
@@ -532,17 +573,23 @@ export function zoneResult(g: G): Result {
  * Risolve il turno nell'ordine esatto della sezione 3.5. Lancia un errore se le giocate non sono lecite
  * e NeedChoice se una persona deve fare una scelta (il chiamante lavora su una copia e riprova con la risposta).
  */
-export function resolveTurn(g: G, plays: [Play[], Play[]], acts: [number[], number[]] = [[], []]) {
+export function resolveTurn(
+  g: G,
+  plays: [Play[], Play[]],
+  acts: [number[], number[]] = [[], []],
+  moves: [Move[], Move[]] = [[], []],
+) {
   const s = g.s;
   for (const side of [0, 1] as Side[]) {
-    const err = validatePlays(g, side, plays[side], acts[side]);
+    const err = validatePlays(g, side, plays[side], acts[side], moves[side]);
     if (err) throw new Error(`Giocate di ${sideName(side)} non valide: ${err}`);
   }
 
-  // Giocate obbligate lasciate da certi effetti.
+  // Giocate obbligate lasciate da certi effetti. «Le gioca il caso» annulla anche gli spostamenti.
   const forced = ([0, 1] as Side[]).map((side) => applyForced(g, side, plays[side], acts[side]));
   plays = [forced[0].plays, forced[1].plays];
   acts = [forced[0].acts, forced[1].acts];
+  moves = ([0, 1] as Side[]).map((side) => (forcedModes(g, side).includes('random') ? [] : moves[side])) as [Move[], Move[]];
 
   // Le carte giocate lasciano la mano e restano coperte fino allo svelamento.
   const pending: [Pending[], Pending[]] = [[], []];
@@ -583,6 +630,7 @@ export function resolveTurn(g: G, plays: [Play[], Play[]], acts: [number[], numb
   frame(g, `Si svela per primo ${sideName(first)}`);
 
   for (const side of [first, first === 0 ? 1 : 0] as Side[]) {
+    for (const m of moves[side]) moveByPlayer(g, side, m);
     for (const uid of acts[side]) activateUnit(g, side, uid);
     for (const p of pending[side]) revealCard(g, side, p);
   }
@@ -610,8 +658,8 @@ export function resolveTurn(g: G, plays: [Play[], Play[]], acts: [number[], numb
 }
 
 /** Esegue un turno completo e passa al successivo (se la partita non è finita). */
-export function playTurn(g: G, plays: [Play[], Play[]], acts: [number[], number[]] = [[], []]) {
-  resolveTurn(g, plays, acts);
+export function playTurn(g: G, plays: [Play[], Play[]], acts: [number[], number[]] = [[], []], moves: [Move[], Move[]] = [[], []]) {
+  resolveTurn(g, plays, acts, moves);
   if (g.s.phase !== 'over') startTurn(g);
 }
 

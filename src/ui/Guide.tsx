@@ -114,6 +114,36 @@ export function Guide({ compact }: { compact?: boolean }) {
           </span>
           <b>×2 Doppio</b>
           <span>Su una tua carta con «Sempre»: quando la giochi, i suoi «Sempre» che danno o tolgono {W.pres} contano doppio.</span>
+          <b>✦ Carta creata</b>
+          <span>
+            Non era nel mazzo iniziale: l'ha messa in mano, nel mazzo o in gioco un effetto (copie, carte della riserva). Le {W.tokens} contano
+            come create.
+          </span>
+          <b>Prima e seconda linea</b>
+          <span>
+            In ogni {W.zone} le prime due carte arrivate stanno in prima linea (verso il centro), le altre dietro. Chi si sposta o cambia lato
+            si mette in fondo. «Davanti» e «dietro» sono la carta nella stessa colonna dell'altra linea.
+          </span>
+          <b>⇄ Spostabile</b>
+          <span>
+            Dal turno dopo l'arrivo puoi spostarla tu: tocca la carta, «Sposta», poi il {W.zone}. Si sposta prima che si svelino le tue carte e
+            occupa il posto come una carta giocata.
+          </span>
+          <b>Imposta / copia / scambia</b>
+          <span>
+            L'{W.pres} diventa quel numero (o quella dell'altra carta): la carta prende il bonus o il malus che serve. Se l'altra carta è protetta,
+            lo scambio non avviene.
+          </span>
+          <b>Ruba</b>
+          <span>Toglie {W.pres} e la dà a una tua carta, ma solo quella tolta davvero (niente se la carta è protetta o già a 0).</span>
+          <b>+1 Testo copiato</b>
+          <span>La carta ha anche gli effetti di un'altra (fino a 3), tranne l'«All'arrivo», che non si rifà.</span>
+          <b>Ripete / due volte</b>
+          <span>L'«All'arrivo» scatta di nuovo come se la carta fosse appena arrivata; una ripetizione non ne fa scattare altre.</span>
+          <b>Unione</b>
+          <span>La carta prende l'{W.pres} (e se detto il testo) di un'altra tua carta nello stesso {W.zone}, che esce dal gioco senza essere eliminata.</span>
+          <b>Orda</b>
+          <span>Una tua {W.token} «Orda» che cresce: se non c'è, il primo «Orda +N» la crea da 0 in un altro {W.zone}.</span>
         </div>
       </section>
       <section>

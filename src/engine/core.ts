@@ -24,7 +24,7 @@ import {
 // ---------- Contesto ----------
 
 export function freshRuntime(quiet = false): Runtime {
-  return { reacting: new Set(), depth: 0, gainDepth: 0, quiet, frames: null };
+  return { reacting: new Set(), depth: 0, gainDepth: 0, repeating: 0, quiet, frames: null };
 }
 
 /** Copia la partita: lo stato si clona, gli effetti compilati e il catalogo no. */
@@ -130,6 +130,30 @@ export function freeSlots(g: G, side: Side, zone: number): number {
   return CONFIG.slots - unitsIn(g, zone, side).length;
 }
 
+/** Le carte di un lato in un rione, nell'ordine dei posti: 0 e 1 in prima linea (verso il centro), 2 e 3 in seconda. */
+export function slotsOf(g: G, zone: number, side: Side): Unit[] {
+  return unitsIn(g, zone, side).sort((a, b) => a.order - b.order);
+}
+
+/** Il posto di una carta nel suo rione (0–3), o -1 se non è in gioco. */
+export function slotIndex(g: G, u: Unit): number {
+  if (!inPlay(g, u)) return -1;
+  return slotsOf(g, u.zone, u.side).indexOf(u);
+}
+
+export function isFrontLine(g: G, u: Unit): boolean {
+  const i = slotIndex(g, u);
+  return i >= 0 && i < 2;
+}
+
+/** La tua carta nella stessa colonna dell'altra linea: davanti (verso il centro) o dietro. */
+export function lineNeighbor(g: G, u: Unit, where: 'front' | 'behind'): Unit | undefined {
+  const i = slotIndex(g, u);
+  if (i < 0) return undefined;
+  const j = where === 'front' ? (i >= 2 ? i - 2 : -1) : i < 2 ? i + 2 : -1;
+  return j < 0 ? undefined : slotsOf(g, u.zone, u.side)[j];
+}
+
 export function neighbors(zone: number): number[] {
   return [zone - 1, zone + 1].filter((z) => z >= 0 && z < CONFIG.zones);
 }
@@ -142,6 +166,13 @@ export function objDone(g: G, side: Side, code: string | null): boolean {
 export function fxOf(g: G, u: Unit): ZoneEffect | null {
   if (!u.code || u.silenced) return null;
   if (g.s.zones[u.zone]?.silenced) return null;
+  if (u.extra?.length && g.db.combo) {
+    // Testo copiato o preso con una fusione: il suo testo più quello delle altre carte, compilati una volta sola.
+    const codes = [u.code, ...u.extra];
+    const key = codes.join('+');
+    if (!g.db.fx[key]) g.db.fx[key] = g.db.combo(codes);
+    return g.db.fx[key];
+  }
   return g.db.fx[u.code] ?? null;
 }
 
@@ -150,7 +181,7 @@ export function fxCode(g: G, code: string): ZoneEffect | null {
   return g.db.fx[code] ?? null;
 }
 
-function flagsOn(g: G, u: Unit, fx: ZoneEffect): boolean {
+export function flagsOn(g: G, u: Unit, fx: ZoneEffect): boolean {
   return !(fx as ZoneEffect & { flagsAfter?: boolean }).flagsAfter || objDone(g, u.side, u.code);
 }
 
@@ -418,6 +449,7 @@ export function moveUnit(g: G, u: Unit, to: number, by: Side | null): boolean {
   }
   const from = u.zone;
   u.zone = to;
+  u.order = g.s.nextOrder++; // arriva nell'ultimo posto libero del nuovo rione
   u.data.moves = (u.data.moves ?? 0) + 1;
   for (const o of g.s.units) o.data.movedSince = (o.data.movedSince ?? 0) + 1;
   log(g, `{0} si sposta dal ${zoneName(from)} al ${zoneName(to)}.`, [u]);
@@ -469,6 +501,7 @@ export function changeSide(g: G, u: Unit, by: Side | null): boolean {
     return false;
   }
   u.side = to;
+  u.order = g.s.nextOrder++;
   log(g, '{0} passa dall\'altra parte.', [u]);
   emit(g, { type: 'side_changed', unit: u, zone: u.zone, side: to, by });
   return true;
@@ -511,18 +544,88 @@ export function addToken(g: G, side: Side, zone: number, name: string, presence:
   return u;
 }
 
-export function putIntoPlay(g: G, side: Side, zone: number, code: string, runArrive: boolean): Unit | null {
+export function putIntoPlay(
+  g: G,
+  side: Side,
+  zone: number,
+  code: string,
+  runArrive: boolean,
+  opts: { created?: boolean; presMod?: number } = {},
+): Unit | null {
   if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0) return null;
   const c = card(g, code);
-  const u = makeUnit(g, side, zone, code, c.name, c.presence);
+  const u = makeUnit(g, side, zone, code, c.name, c.presence + (opts.presMod ?? 0));
+  if (opts.created) u.data.created = 1;
   g.s.units.push(u);
   log(g, `{0} entra in gioco nel ${zoneName(zone)}.`, [u], side);
   emit(g, { type: 'arrived', unit: u, zone, side, played: false });
   if (runArrive) {
-    fxOf(g, u)?.arrive?.(g, u);
+    triggerArrive(g, u);
     emit(g, { type: 'arrive_effect', unit: u, zone, side });
   }
   return u;
+}
+
+/**
+ * Fa scattare l'«All'arrivo» di una carta. Se un'altra tua carta nel rione ha «gli All'arrivo qui scattano due volte»,
+ * scatta una seconda volta (mai tre, anche con più carte così).
+ */
+export function triggerArrive(g: G, u: Unit) {
+  const fx = fxOf(g, u);
+  if (!fx?.arrive) return;
+  fx.arrive(g, u);
+  if (!inPlay(g, u)) return;
+  const twice = g.s.units.some((o) => {
+    if (o === u || o.side !== u.side || o.zone !== u.zone) return false;
+    const ofx = fxOf(g, o);
+    return !!ofx?.doublesArrive && flagsOn(g, o, ofx);
+  });
+  if (twice) {
+    log(g, "L'«All'arrivo» di {0} scatta una seconda volta.", [u]);
+    fxOf(g, u)?.arrive?.(g, u);
+  }
+}
+
+/** Mette carte create nel mazzo: mescolate, in cima o in fondo. */
+export function addToDeck(g: G, side: Side, code: string, where: 'shuffle' | 'top' | 'bottom', created = true) {
+  const sd = g.s.sides[side];
+  if (where === 'top') sd.deck.unshift(code);
+  else if (where === 'bottom') sd.deck.push(code);
+  else sd.deck.splice(randInt(g, sd.deck.length + 1), 0, code);
+  if (created) sd.createdDeck.push(code);
+}
+
+/** Una carta in gioco torna nel mazzo del proprietario, in un punto a caso. Le pedine spariscono. */
+export function returnToDeck(g: G, u: Unit, by: Side | null): boolean {
+  if (!inPlay(g, u)) return false;
+  if (by !== null && by !== u.side && isGuarded(g, 'move', u, by)) {
+    log(g, '{0} è protetta e resta in gioco.', [u]);
+    return false;
+  }
+  removeUnit(g, u);
+  if (u.code) addToDeck(g, u.owner, u.code, 'shuffle', !!u.data.created);
+  log(g, u.code ? '{0} torna nel mazzo.' : '{0} torna indietro e sparisce.', [u]);
+  emit(g, { type: 'left', unit: u, zone: u.zone, side: u.side, by });
+  return true;
+}
+
+/**
+ * Fusione: `into` prende l'Influenza di `part` (e, se richiesto, anche il suo testo); `part` esce dal gioco
+ * senza essere eliminata (va fra le esiliate del proprietario e non fa scattare «Quando viene eliminata»).
+ */
+export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean): boolean {
+  if (!inPlay(g, into) || !inPlay(g, part) || into === part) return false;
+  const gain = Math.max(0, presenceOf(g, part));
+  removeUnit(g, part);
+  if (part.code) g.s.sides[part.owner].exiled.push(part.code);
+  if (withText && part.code && part.code !== into.code) {
+    const add = [part.code, ...(part.extra ?? [])].filter((c) => c !== into.code && !(into.extra ?? []).includes(c));
+    if (add.length) into.extra = [...(into.extra ?? []), ...add];
+  }
+  log(g, '{0} si unisce con {1}.', [part, into]);
+  emit(g, { type: 'left', unit: part, zone: part.zone, side: part.side, by: into.side });
+  if (gain > 0) changePresence(g, into, gain, into.side);
+  return true;
 }
 
 export function silence(g: G, u: Unit, by: Side | null) {
@@ -537,6 +640,11 @@ export function drawCard(g: G, side: Side, start = false): HandCard | null {
   if (sd.deck.length === 0 || sd.hand.length >= CONFIG.handLimit) return null;
   const code = sd.deck.shift()!;
   const hc: HandCard = { hid: newId(g), code, costMod: 0, presMod: 0, drawnTurn: g.s.turn };
+  const ci = sd.createdDeck.indexOf(code);
+  if (ci >= 0) {
+    sd.createdDeck.splice(ci, 1);
+    hc.created = true;
+  }
   sd.hand.push(hc);
   if (g.s.turn >= 1) sd.drawn++;
   for (const u of g.s.units) if (u.side === side) u.data.drawnSince = (u.data.drawnSince ?? 0) + 1;
@@ -545,7 +653,12 @@ export function drawCard(g: G, side: Side, start = false): HandCard | null {
   return hc;
 }
 
-export function addToHand(g: G, side: Side, code: string, mods: { costMod?: number; presMod?: number } = {}): HandCard | null {
+export function addToHand(
+  g: G,
+  side: Side,
+  code: string,
+  mods: { costMod?: number; presMod?: number; created?: boolean } = {},
+): HandCard | null {
   const sd = g.s.sides[side];
   if (sd.hand.length >= CONFIG.handLimit) return null;
   const hc: HandCard = {
@@ -555,6 +668,7 @@ export function addToHand(g: G, side: Side, code: string, mods: { costMod?: numb
     presMod: mods.presMod ?? 0,
     drawnTurn: g.s.turn,
   };
+  if (mods.created) hc.created = true;
   sd.hand.push(hc);
   emit(g, { type: 'hand_added', side, code });
   return hc;

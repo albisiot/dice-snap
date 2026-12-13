@@ -5,7 +5,7 @@ import { cloneG } from './core';
 import { answersDecider, botDecider } from './deciders';
 import { buildDb } from './effects/compile';
 import { createGame, resolveTurn, startTurn } from './game';
-import { NeedChoice, type CardDef, type Choice, type Frame, type G, type Play, type Threat } from './types';
+import { NeedChoice, type CardDef, type Choice, type Frame, type G, type Move, type Play, type Threat } from './types';
 
 export const HUMAN = 0 as const;
 export const BOT = 1 as const;
@@ -13,6 +13,8 @@ export const BOT = 1 as const;
 export interface TurnRecord {
   plays: Play[];
   acts: number[];
+  /** Spostamenti delle carte «Spostabili» (assenti nelle partite salvate prima). */
+  moves?: Move[];
   answers: number[];
   bot: BotPlan;
 }
@@ -49,7 +51,7 @@ export function replay(rec: MatchRecord): G {
   const g = createGame(db, { decks: rec.decks, seed: rec.seed }, [botDecider, botDecider]);
   for (const t of rec.turns) {
     g.decide = [answersDecider(t.answers), botDecider];
-    resolveTurn(g, [t.plays, t.bot.plays], [t.acts, t.bot.acts]);
+    resolveTurn(g, [t.plays, t.bot.plays], [t.acts, t.bot.acts], [t.moves ?? [], t.bot.moves ?? []]);
     if (g.s.phase !== 'over') startTurn(g);
   }
   g.decide = [botDecider, botDecider];
@@ -69,12 +71,12 @@ export type TryResult =
  * Prova a risolvere il turno su una copia. Se serve una scelta della persona restituisce le opzioni
  * (senza salvare niente); il chiamante riprova con una risposta in più finché il turno si chiude.
  */
-export function tryResolve(g: G, plays: Play[], acts: number[], answers: number[], bot: BotPlan): TryResult {
+export function tryResolve(g: G, plays: Play[], acts: number[], answers: number[], bot: BotPlan, moves: Move[] = []): TryResult {
   const g2 = cloneG(g, { deciders: [answersDecider(answers), botDecider] });
   g2.rt.frames = [];
   const logFrom = g2.s.log.length;
   try {
-    resolveTurn(g2, [plays, bot.plays], [acts, bot.acts]);
+    resolveTurn(g2, [plays, bot.plays], [acts, bot.acts], [moves, bot.moves ?? []]);
   } catch (e) {
     if (e instanceof NeedChoice) return { ok: false, choice: e.choice };
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

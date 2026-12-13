@@ -410,6 +410,12 @@ select {
   border-color: #b04aa0;
 }
 
+.hmark.made {
+  background: #3a2d10;
+  color: #ffd98a;
+  border-color: #c99a2e;
+}
+
 .hmark.dbl {
   background: #10343a;
   color: #9ff1fb;
@@ -544,6 +550,35 @@ select {
 .ucard .act.on {
   background: #9d6bff;
   color: #fff;
+}
+
+.ucard .mv {
+  position: absolute;
+  bottom: 14px;
+  right: 2px;
+  font-size: 9px;
+  font-weight: 900;
+  border-radius: 4px;
+  padding: 0 3px;
+  background: #1d3b2a;
+  color: #9ff0b8;
+}
+
+.ucard .mv.on {
+  background: #3fbf6f;
+  color: #08140d;
+}
+
+.ucard .xtra {
+  position: absolute;
+  bottom: 14px;
+  left: 2px;
+  font-size: 9px;
+  font-weight: 900;
+  border-radius: 4px;
+  padding: 0 3px;
+  background: #3a2d10;
+  color: #ffd98a;
 }
 
 .ucard.flash {

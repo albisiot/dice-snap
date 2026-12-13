@@ -10,7 +10,7 @@ export function playMatch(db: Db, decks: [string[], string[]], seed: number, lev
   while (g.s.phase !== 'over' && guard++ < 20) {
     const p0 = chooseBotPlays(g, 0, levels[0]);
     const p1 = chooseBotPlays(g, 1, levels[1]);
-    playTurn(g, [p0.plays, p1.plays], [p0.acts, p1.acts]);
+    playTurn(g, [p0.plays, p1.plays], [p0.acts, p1.acts], [p0.moves ?? [], p1.moves ?? []]);
   }
   return { result: g.s.result!, g };
 }

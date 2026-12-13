@@ -5,7 +5,7 @@ import { affinityOf, findUnit, freshRuntime } from '../engine/core';
 import { activationCost, playCost, validatePlays } from '../engine/game';
 import { HUMAN, botPlan, replay, tryResolve, type MatchRecord } from '../engine/match';
 import { ABILITY_SHORT, W } from '../engine/theme';
-import type { CardDef, Choice, ForceMode, Frame, G, Play } from '../engine/types';
+import type { CardDef, Choice, ForceMode, Frame, G, Move, Play } from '../engine/types';
 import { buildView, renderLog, type SideView, type UnitView } from '../engine/view';
 import { BigCard, Die, EffectLines, HandCard, Modal, UnitCard, handMarkLines } from './common';
 import { Guide } from './Guide';
@@ -40,6 +40,9 @@ export function Match({
   const [g, setG] = useState<G>(() => replay(record));
   const [pending, setPending] = useState<Play[]>([]);
   const [acts, setActs] = useState<number[]>([]);
+  const [moves, setMoves] = useState<Move[]>([]);
+  /** Carta in gioco che stai spostando: aspetta il rione di arrivo. */
+  const [moveSel, setMoveSel] = useState<number | null>(null);
   const [sel, setSel] = useState<number | null>(null);
   const [phase, setPhase] = useState<Phase>(() => (g.s.phase === 'over' ? 'over' : 'plan'));
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -88,6 +91,8 @@ export function Match({
     setFrameIdx(0);
     setPending([]);
     setActs([]);
+    setMoves([]);
+    setMoveSel(null);
     setSel(null);
     setShowResult(true);
     setPhase(ng.s.phase === 'over' ? 'over' : 'plan');
@@ -102,7 +107,12 @@ export function Match({
     acts.reduce((a, uid) => a + activationCost(g, findUnit(g, uid)!), 0);
   const left = sd.charge - spentPlan;
 
-  const zoneValid = (z: number) => sel !== null && validatePlays(g, HUMAN, [...pending, { hid: sel, zone: z }], acts) === null;
+  const otherMoves = moves.filter((m) => m.uid !== moveSel);
+  const zoneValid = (z: number) =>
+    moveSel !== null
+      ? validatePlays(g, HUMAN, pending, acts, [...otherMoves, { uid: moveSel, zone: z }]) === null
+      : sel !== null && validatePlays(g, HUMAN, [...pending, { hid: sel, zone: z }], acts, moves) === null;
+  const movingUnit = moveSel !== null ? findUnit(g, moveSel) : undefined;
   const selectedCard = sel !== null ? handById.get(sel) : undefined;
 
   // Giocate obbligate «a caso»: le carte le sceglie il gioco, la mano resta ferma.
@@ -116,12 +126,25 @@ export function Match({
       return;
     }
     setError(null);
+    setMoveSel(null);
     setSel((s) => (s === hid ? null : hid));
   }
 
   function clickZone(z: number) {
-    if (phase !== 'plan' || sel === null) return;
-    const err = validatePlays(g, HUMAN, [...pending, { hid: sel, zone: z }], acts);
+    if (phase !== 'plan') return;
+    if (moveSel !== null) {
+      const next = [...otherMoves, { uid: moveSel, zone: z }];
+      const err = validatePlays(g, HUMAN, pending, acts, next);
+      if (err) {
+        setError(err);
+        return;
+      }
+      setMoves(next);
+      setMoveSel(null);
+      return;
+    }
+    if (sel === null) return;
+    const err = validatePlays(g, HUMAN, [...pending, { hid: sel, zone: z }], acts, moves);
     if (err) {
       setError(err);
       return;
@@ -137,15 +160,32 @@ export function Match({
     }
     if (acts.includes(uid)) setActs(acts.filter((a) => a !== uid));
     else {
-      const err = validatePlays(g, HUMAN, pending, [...acts, uid]);
+      const err = validatePlays(g, HUMAN, pending, [...acts, uid], moves);
       if (err) setError(err);
       else setActs([...acts, uid]);
     }
   }
 
+  /** Comincia (o annulla) lo spostamento di una carta «Spostabile». */
+  function toggleMove(uid: number) {
+    if (autoplay) {
+      setError('Questo turno le tue carte le gioca il caso.');
+      return;
+    }
+    setDetail(null);
+    setError(null);
+    if (moves.some((m) => m.uid === uid)) {
+      setMoves(moves.filter((m) => m.uid !== uid));
+      return;
+    }
+    setSel(null);
+    setMoveSel(uid);
+  }
+
   function endTurn() {
     if (phase !== 'plan') return;
     setSel(null);
+    setMoveSel(null);
     setError(null);
     setPhase('thinking');
     setTimeout(() => {
@@ -155,7 +195,7 @@ export function Match({
   }
 
   function resolveWith(bot: BotPlan, ans: number[]) {
-    const r = tryResolve(g, pending, acts, ans, bot);
+    const r = tryResolve(g, pending, acts, ans, bot, moves);
     if (!r.ok) {
       if ('choice' in r) {
         setBotCache(bot);
@@ -168,7 +208,8 @@ export function Match({
       }
       return;
     }
-    const newRec: MatchRecord = { ...rec, turns: [...rec.turns, { plays: pending, acts, answers: ans, bot }] };
+    const turn = moves.length ? { plays: pending, acts, moves, answers: ans, bot } : { plays: pending, acts, answers: ans, bot };
+    const newRec: MatchRecord = { ...rec, turns: [...rec.turns, turn] };
     setRec(newRec);
     saveMatch(r.g.s.phase === 'over' ? null : newRec); // a partita finita non c'è nulla da riprendere
     setChoice(null);
@@ -196,9 +237,18 @@ export function Match({
     for (const u of units) {
       const c = u.code ? card(u.code) : undefined;
       const act = side === HUMAN && phase === 'plan' && (u.canActivate || acts.includes(u.uid)) ? (acts.includes(u.uid) ? 'on' : 'can') : null;
+      const planned = moves.find((m) => m.uid === u.uid);
+      const move = side === HUMAN && phase === 'plan' ? (planned ? planned.zone : u.canMove ? 'can' : null) : null;
       cells.push(
         <div className="slot" key={u.uid} style={{ border: 0, background: 'transparent' }}>
-          <UnitCard u={u} card={c} act={act} flash={!!prevUids && !prevUids.has(u.uid)} onClick={() => sel === null && setDetail({ kind: 'unit', uid: u.uid })} />
+          <UnitCard
+            u={u}
+            card={c}
+            act={act}
+            move={move}
+            flash={!!prevUids && !prevUids.has(u.uid)}
+            onClick={() => sel === null && moveSel === null && setDetail({ kind: 'unit', uid: u.uid })}
+          />
         </div>,
       );
     }
@@ -260,7 +310,7 @@ export function Match({
 
       <div className="board">
         {view.zones.map((zv) => {
-          const valid = phase === 'plan' && sel !== null ? zoneValid(zv.idx) : null;
+          const valid = phase === 'plan' && (sel !== null || moveSel !== null) ? zoneValid(zv.idx) : null;
           const lead = zv.leader;
           return (
             <div
@@ -311,7 +361,15 @@ export function Match({
         {phase === 'reveal' && (frame?.text ?? '')}
         {phase === 'plan' && error && <span className="error">{error}</span>}
         {phase === 'plan' && !error && sel !== null && 'Tocca un rione evidenziato per giocare la carta.'}
-        {phase === 'plan' && !error && sel === null && pending.length > 0 && 'Tocca una carta «da svelare» per riprenderla.'}
+        {phase === 'plan' && !error && movingUnit && (
+          <>
+            Tocca il {W.zone} dove spostare {movingUnit.name}.{' '}
+            <button className="btn small" onClick={() => setMoveSel(null)}>
+              Annulla
+            </button>
+          </>
+        )}
+        {phase === 'plan' && !error && sel === null && moveSel === null && pending.length > 0 && 'Tocca una carta «da svelare» per riprenderla.'}
         {phase === 'over' && result && (won ? 'Hai vinto!' : lost ? 'Ha vinto il bot.' : 'Parità.')}
       </div>
 
@@ -396,6 +454,7 @@ export function Match({
                       doomTurn={h.doomTurn}
                       brandedBy={h.brandedBy}
                       doubled={h.doubled}
+                      created={h.created}
                       selected={sel === h.hid}
                       dim={phase === 'plan' && (h.cost > left || autoplay)}
                       onClick={() => clickHand(h.hid)}
@@ -461,6 +520,27 @@ export function Match({
                   </div>
                   {detailUnit.silenced && <div className="error">Ha perso l'effetto.</div>}
                   {detailUnit.doubled && <div style={{ color: '#9ff1fb' }}>Segno «doppio»: i suoi «Sempre» contano doppio.</div>}
+                  <div className="muted">{detailUnit.front ? 'In prima linea.' : 'In seconda linea.'}</div>
+                  {detailUnit.created && <div className="muted">Carta creata durante la partita.</div>}
+                  {detailUnit.extra.length > 0 && (
+                    <div style={{ color: '#ffd98a' }}>
+                      Ha anche il testo di: {detailUnit.extra.join(', ')}.
+                      {detailUnit.extra.map((name) => {
+                        const c = Object.values(cards).find((x) => x.name === name);
+                        return c ? (
+                          <div key={name} style={{ marginTop: 4 }}>
+                            <b>{name}</b>
+                            <EffectLines card={c} />
+                          </div>
+                        ) : null;
+                      })}
+                    </div>
+                  )}
+                  {detailUnit.side === HUMAN && phase === 'plan' && (detailUnit.canMove || moves.some((m) => m.uid === detailUnit.uid)) && (
+                    <button className="btn" style={{ marginTop: 6 }} onClick={() => toggleMove(detailUnit.uid)}>
+                      {moves.some((m) => m.uid === detailUnit.uid) ? 'Annulla spostamento' : 'Sposta in un altro rione'}
+                    </button>
+                  )}
                   {detailUnit.side === HUMAN && phase === 'plan' && (detailUnit.canActivate || acts.includes(detailUnit.uid)) && (
                     <button className="btn primary" style={{ marginTop: 6 }} onClick={() => toggleAct(detailUnit.uid)}>
                       {acts.includes(detailUnit.uid) ? 'Annulla attivazione' : `Attiva (${detailUnit.activateCost} ${W.dice})`}

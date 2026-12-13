@@ -190,7 +190,7 @@ function gate(part: ZoneEffect): ZoneEffect {
     const f = part.gameStart;
     out.gameStart = (g, side, code) => (okSide(g, side, code) ? f(g, side, code) : undefined);
   }
-  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.fixed) out.flagsAfter = true;
+  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed) out.flagsAfter = true;
   return out;
 }
 
@@ -259,6 +259,8 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
     if (p.nullifies) fx.nullifies = p.nullifies === 'all' || fx.nullifies === 'all' ? 'all' : 'foes';
     if (p.capOpponents !== undefined) fx.capOpponents = Math.min(fx.capOpponents ?? Infinity, p.capOpponents);
     if (p.doublesOngoing) fx.doublesOngoing = true;
+    if (p.doublesArrive) fx.doublesArrive = true;
+    if (p.movable) fx.movable = p.movable === 'each' || fx.movable === 'each' ? 'each' : 'once';
     if (p.fixed) fx.fixed = true;
     if ((p as { flagsAfter?: boolean }).flagsAfter) fx.flagsAfter = true;
   }
@@ -284,5 +286,7 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
     map[c.code] = c;
     fx[c.code] = compileEffects(c.effects);
   }
-  return { cards: map, fx, threats };
+  // Carte con un testo copiato: il loro testo più quello delle altre (gli «Attiva» e gli Obiettivi restano quelli della prima).
+  const combo = (codes: string[]) => compileEffects(codes.flatMap((code) => map[code]?.effects ?? []));
+  return { cards: map, fx, threats, combo };
 }

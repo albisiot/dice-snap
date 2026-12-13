@@ -1,9 +1,9 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { computeBoard, findUnit, fxOf, other } from './core';
+import { card, computeBoard, findUnit, fxOf, isFrontLine, other } from './core';
 import { isHiddenFor } from './deciders';
-import { canActivateNow, activationCost, forcedModes, handCostAnywhere } from './game';
+import { canActivateNow, canMoveNow, activationCost, forcedModes, handCostAnywhere } from './game';
 import type { ForceMode, G, LogLine, Result, Seen, Side, Threat } from './types';
 
 export interface UnitView {
@@ -22,6 +22,14 @@ export interface UnitView {
   activateCost: number;
   /** Segno «doppio»: i suoi «Sempre» contano doppio. */
   doubled: boolean;
+  /** Carta «Spostabile» che puoi spostare in questo turno. */
+  canMove: boolean;
+  /** In prima linea (i due posti verso il centro). */
+  front: boolean;
+  /** Nomi delle carte di cui ha anche il testo (copiato o preso con una fusione). */
+  extra: string[];
+  /** Carta creata durante la partita. */
+  created: boolean;
 }
 
 export interface ZoneView {
@@ -52,6 +60,8 @@ export interface HandView {
   brandedBy: string[];
   /** Doppio: giocata, i suoi «Sempre» contano doppio. */
   doubled: boolean;
+  /** Carta creata durante la partita. */
+  created: boolean;
 }
 
 export interface SideView {
@@ -97,7 +107,8 @@ export function buildView(g: G, viewer: Side): SideView {
     const units: [UnitView[], UnitView[]] = [[], []];
     let hiddenFoe = false;
     const totals: [number, number] = [b.totals[z][0], b.totals[z][1]];
-    for (const u of s.units) {
+    // Nell'ordine dei posti: i primi due sono la prima linea.
+    for (const u of s.units.slice().sort((a, b) => a.order - b.order)) {
       if (u.zone !== z) continue;
       const hidden = isHiddenFor(g, u, viewer);
       const pres = b.pres.get(u.uid) ?? 0;
@@ -120,6 +131,10 @@ export function buildView(g: G, viewer: Side): SideView {
         canActivate: u.side === viewer && s.phase === 'plan' && canActivateNow(g, u),
         activateCost: u.side === viewer && fxOf(g, u)?.activate ? activationCost(g, u) : 0,
         doubled: !hidden && !!u.data.doubled,
+        canMove: u.side === viewer && s.phase === 'plan' && canMoveNow(g, u),
+        front: isFrontLine(g, u),
+        extra: hidden ? [] : (u.extra ?? []).map((c) => card(g, c).name),
+        created: !hidden && !!u.data.created,
       });
     }
     const showThreat = s.revealed[z] || s.peeked[viewer][z] || s.phase === 'over';
@@ -153,6 +168,7 @@ export function buildView(g: G, viewer: Side): SideView {
       doomTurn: h.doomTurn ?? null,
       brandedBy: brandNames(g, viewer, h.brandBy),
       doubled: !!h.doubled,
+      created: !!h.created,
     })),
     charge: sd.charge,
     deckCount: sd.deck.length,

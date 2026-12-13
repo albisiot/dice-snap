@@ -11,13 +11,18 @@ restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 68 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 97 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
   a giocare almeno una carta o spostano la sua prima carta in un altro rione; altri avvelenano (☠, perde Influenza a ogni
   fine turno), condannano (⌛, va giocata entro il turno dopo o si scarta) o marchiano (✶, se la gioca, chi l'ha marchiata
   raddoppia la sua Influenza) carte della sua mano. Il segno «doppio» (×2) fa contare doppio i «Sempre» di una tua carta.
+- **Altre meccaniche**: Influenza impostata, copiata, scambiata, rubata o divisa; Costo impostato; scarti dalla tua mano;
+  carte create (copie in mano, nel mazzo o in gioco) e chi le conta; testo copiato; Dadi tolti all'avversario; ritorno in
+  mano o nel mazzo; cambio di lato; Imprevisti sostituiti o scambiati; mazzi riordinati o consumati; «All'arrivo» ripetuti
+  o doppi; unione di due carte; Orda; carte «Spostabili» che sposti tu; prima e seconda linea; effetti a inizio partita
+  e condizioni «nel turno N».
 - **EDITOR**: per ogni carta Costo, Influenza e fino a 3 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 

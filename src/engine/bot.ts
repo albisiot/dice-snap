@@ -1,11 +1,11 @@
 // Il bot (sezione 10). «Goloso»: prova ogni carta in ogni rione su una copia della partita,
 // tiene la giocata che migliora di più il punteggio e ripete finché ci sono Dadi.
 import { CONFIG } from './config';
-import { card, cloneG, other } from './core';
+import { canMoveInto, card, cloneG, other } from './core';
 import { botDecider, scoreFor } from './deciders';
-import { canActivateNow, resolveTurn, validatePlays } from './game';
+import { canActivateNow, canMoveNow, resolveTurn, validatePlays } from './game';
 import { hashSeed, makeRng } from './rng';
-import type { Db, G, Play, Rarity, Side } from './types';
+import type { Db, G, Move, Play, Rarity, Side } from './types';
 
 export type BotLevel = 'easy' | 'normal' | 'hard';
 
@@ -18,6 +18,7 @@ export const BOT_LEVELS: { v: BotLevel; label: string; help: string }[] = [
 export interface BotPlan {
   plays: Play[];
   acts: number[];
+  moves?: Move[];
 }
 
 /** Le giocate che il bot si aspetta dall'avversario: solo le carte della sua mano che ha visto. */
@@ -42,12 +43,13 @@ function expectedFoePlays(g: G, side: Side): Play[] {
   return plays;
 }
 
-function simulate(g: G, side: Side, plays: Play[], acts: number[], foePlays: Play[]): number {
+function simulate(g: G, side: Side, plays: Play[], acts: number[], foePlays: Play[], moves: Move[] = []): number {
   const g2 = cloneG(g, { quiet: true, deciders: [botDecider, botDecider] });
   const both: [Play[], Play[]] = side === 0 ? [plays, foePlays] : [foePlays, plays];
   const bothActs: [number[], number[]] = side === 0 ? [acts, []] : [[], acts];
+  const bothMoves: [Move[], Move[]] = side === 0 ? [moves, []] : [[], moves];
   try {
-    resolveTurn(g2, both, bothActs);
+    resolveTurn(g2, both, bothActs, bothMoves);
   } catch {
     return -Infinity;
   }
@@ -65,13 +67,31 @@ function simulate(g: G, side: Side, plays: Play[], acts: number[], foePlays: Pla
 function greedy(g: G, side: Side, foePlays: Play[]): BotPlan {
   const plays: Play[] = [];
   const acts: number[] = [];
+  const moves: Move[] = [];
   let best = simulate(g, side, plays, acts, foePlays);
+
+  // Prima gli spostamenti delle carte «Spostabili»: si fanno prima di tutto il resto.
+  for (const u of g.s.units) {
+    if (u.side !== side || !canMoveNow(g, u)) continue;
+    let pick: Move | null = null;
+    for (let z = 0; z < CONFIG.zones; z++) {
+      if (!canMoveInto(g, u, z, side)) continue;
+      const trial = [...moves, { uid: u.uid, zone: z }];
+      if (validatePlays(g, side, plays, acts, trial)) continue;
+      const sc = simulate(g, side, plays, acts, foePlays, trial);
+      if (sc > best + 1e-6) {
+        best = sc;
+        pick = { uid: u.uid, zone: z };
+      }
+    }
+    if (pick) moves.push(pick);
+  }
 
   for (const u of g.s.units) {
     if (u.side !== side || !canActivateNow(g, u)) continue;
     const trial = [...acts, u.uid];
-    if (validatePlays(g, side, plays, trial)) continue;
-    const sc = simulate(g, side, plays, trial, foePlays);
+    if (validatePlays(g, side, plays, trial, moves)) continue;
+    const sc = simulate(g, side, plays, trial, foePlays, moves);
     if (sc > best + 1e-6) {
       best = sc;
       acts.push(u.uid);
@@ -86,8 +106,8 @@ function greedy(g: G, side: Side, foePlays: Play[]): BotPlan {
       if (plays.some((p) => p.hid === hc.hid)) continue;
       for (let z = 0; z < CONFIG.zones; z++) {
         const trial = [...plays, { hid: hc.hid, zone: z }];
-        if (validatePlays(g, side, trial, acts)) continue;
-        const sc = simulate(g, side, trial, acts, foePlays);
+        if (validatePlays(g, side, trial, acts, moves)) continue;
+        const sc = simulate(g, side, trial, acts, foePlays, moves);
         if (sc > candScore) {
           candScore = sc;
           cand = { hid: hc.hid, zone: z };
@@ -98,7 +118,7 @@ function greedy(g: G, side: Side, foePlays: Play[]): BotPlan {
     plays.push(cand);
     best = candScore;
   }
-  return { plays, acts };
+  return moves.length ? { plays, acts, moves } : { plays, acts };
 }
 
 function randomPlan(g: G, side: Side): BotPlan {

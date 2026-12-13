@@ -9,6 +9,8 @@ import {
   computeBoard,
   findUnit,
   freeSlots,
+  isFrontLine,
+  lineNeighbor,
   neighbors,
   objDone,
   other,
@@ -53,12 +55,15 @@ export const TARGET_LABELS: Record<string, string> = {
   foe_all: 'tutte le carte avversarie',
   foe_neighbors: 'le carte avversarie nei rioni vicini',
   all_here: 'tutte le altre carte qui',
+  any_strongest_here: 'la carta più forte qui (di chiunque)',
+  own_front: 'la tua carta davanti a questa',
+  own_behind: 'la tua carta dietro a questa',
   event_unit: 'quella carta',
 };
 
 const opts = (keys: string[]): Opt[] => keys.map((v) => ({ v, label: TARGET_LABELS[v] }));
 
-export const T_OWN_ONE = ['self', 'own_random_here', 'own_weakest_here', 'own_strongest_here', 'own_random_any', 'own_choose_any'];
+export const T_OWN_ONE = ['self', 'own_random_here', 'own_weakest_here', 'own_strongest_here', 'own_random_any', 'own_choose_any', 'own_front', 'own_behind'];
 export const T_OWN_GROUP = ['own_all_here', 'own_all', 'own_neighbors'];
 export const T_FOE_ONE = [
   'foe_strongest_here',
@@ -77,7 +82,9 @@ export const TARGETS_FOE = opts([...T_FOE_ONE, ...T_FOE_GROUP, 'event_unit']);
 export const TARGETS_FOE_ONE = opts([...T_FOE_ONE, 'event_unit']);
 export const TARGETS_ANY_ONE = opts([...T_FOE_ONE, 'own_weakest_here', 'own_random_any', 'own_choose_any', 'event_unit']);
 export const TARGETS_SILENCE = opts([...T_FOE_ONE, 'foe_all_here', 'all_here', 'event_unit']);
-export const TARGETS_DOUBLE = opts(['self', 'own_strongest_here', 'own_weakest_here', 'own_choose_any', ...T_FOE_ONE, 'event_unit']);
+export const TARGETS_DOUBLE = opts(['self', 'own_strongest_here', 'own_weakest_here', 'own_choose_any', 'own_front', 'own_behind', ...T_FOE_ONE, 'event_unit']);
+/** Un elenco di bersagli a scelta, per i modelli che ne usano solo alcuni. */
+export const targetOpts = opts;
 
 export function isChoose(key: string) {
   return key.includes('choose');
@@ -121,6 +128,13 @@ function candidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
       return s.units.filter((u) => u.side === foe && neighbors(z).includes(u.zone));
     case 'all_here':
       return unitsIn(g, z).filter((u) => u !== self);
+    case 'any_strongest_here':
+      return unitsIn(g, z).filter((u) => u !== self);
+    case 'own_front':
+    case 'own_behind': {
+      const u = lineNeighbor(g, self, key === 'own_front' ? 'front' : 'behind');
+      return u ? [u] : [];
+    }
   }
   return [];
 }
@@ -228,6 +242,10 @@ export const CONDITIONS: Opt[] = [
   { v: 'turn4', label: 'dal turno 4 in poi' },
   { v: 'last_turn', label: "nell'ultimo turno" },
   { v: 'objective', label: "se hai completato l'obiettivo di questa carta" },
+  { v: 'front_line', label: 'se è in prima linea' },
+  { v: 'back_line', label: 'se è in seconda linea' },
+  { v: 'is_created', label: 'se è una carta creata' },
+  ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
 
@@ -303,7 +321,14 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.turn >= s.lastTurn;
     case 'objective':
       return objDone(g, mine, self.code);
+    case 'front_line':
+      return isFrontLine(g, self);
+    case 'back_line':
+      return inZone && !isFrontLine(g, self) && s.units.includes(self);
+    case 'is_created':
+      return !!self.data.created;
   }
+  if (key.startsWith('only_turn_')) return s.turn === Number(key.slice(10));
   if (key.startsWith('threat_')) {
     const a = key.slice(7) as Ability;
     return inZone && s.revealed[z] && s.threats[z].abilities.includes(a);
@@ -335,6 +360,9 @@ export const COUNTS: Opt[] = [
   { v: 'turn', label: 'turno giocato' },
   { v: 'unique_cost', label: "tua carta in gioco con un Costo che nessun'altra tua carta ha" },
   { v: 'families_here', label: 'famiglia diversa fra le tue carte qui' },
+  { v: 'created_any', label: 'tua carta creata in gioco, pedine comprese' },
+  { v: 'created_played', label: 'carta creata che hai giocato in questa partita' },
+  { v: 'created_hand', label: 'carta creata nella tua mano' },
 ];
 
 export function countLabel(key: string): string {
@@ -402,6 +430,12 @@ export function count(g: G, self: Unit, key: string): number {
       const fams = new Set(unitsIn(g, z, mine).filter((u) => u.code).map((u) => unitFamily(g, u)));
       return fams.size;
     }
+    case 'created_any':
+      return s.units.filter((u) => u.side === mine && u !== self && (!u.code || u.data.created)).length;
+    case 'created_played':
+      return s.sides[mine].createdPlayed;
+    case 'created_hand':
+      return s.sides[mine].hand.filter((h) => h.created).length;
   }
   return 0;
 }

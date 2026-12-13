@@ -6,6 +6,7 @@ import {
   addChargeNext,
   addChargeNow,
   addMark,
+  addToDeck,
   addToHand,
   addToken,
   atRandom,
@@ -15,6 +16,7 @@ import {
   changeSide,
   computeBoard,
   destroyZone,
+  discardFromDeck,
   discardFromHand,
   drawCard,
   eliminate,
@@ -22,7 +24,9 @@ import {
   familyOf,
   findUnit,
   freeSlots,
+  fuseInto,
   fxCode,
+  fxOf,
   leadCount,
   log,
   moveUnit,
@@ -30,6 +34,7 @@ import {
   presenceOf,
   putIntoPlay,
   rand,
+  returnToDeck,
   returnToHand,
   seen,
   silence,
@@ -58,7 +63,9 @@ import {
   inScope,
   num,
   pseudoUnit,
+  selectTargets,
   str,
+  targetOpts,
   type Opt,
   type P,
 } from './helpers';
@@ -154,6 +161,10 @@ function pickHand(g: G, side: Side, which: string, filter?: (h: HandCard) => boo
   switch (which) {
     case 'all':
       return hand.slice();
+    case 'created':
+      return hand.filter((h) => h.created);
+    case 'last':
+      return [hand[hand.length - 1]];
     case 'random':
       return [atRandom(g, hand)!];
     case 'costly':
@@ -208,9 +219,13 @@ const HAND_WHICH = o([
   ['random', 'una carta a caso'],
   ['costly', 'la carta più costosa'],
   ['cheap', 'la carta più economica'],
+  ['last', "l'ultima carta arrivata in mano"],
+  ['created', 'le carte create'],
 ]);
 const handWhichText = (w: string, side: 'own' | 'foe') => {
   const owner = side === 'own' ? 'nella tua mano' : "nella mano dell'avversario";
+  if (w === 'created') return `le carte create ${owner}`;
+  if (w === 'last') return `l'ultima carta arrivata ${owner}`;
   return w === 'all'
     ? `le carte ${owner}`
     : w === 'random'
@@ -474,7 +489,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       });
       for (let i = 0; i < num(p, 'n'); i++) {
         const code = atRandom(g, list);
-        if (code) addToHand(g, self.side, code, { costMod: num(p, 'costMod') });
+        if (code) addToHand(g, self.side, code, { costMod: num(p, 'costMod'), created: true });
       }
     },
   },
@@ -505,7 +520,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     params: [en('which', 'Quali', HAND_WHICH, 'random'), int('delta', 'Di quanto', -3, 3, -1), en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]]))],
     text: (p) => {
       const d = num(p, 'delta');
-      const plural = str(p, 'which') === 'all';
+      const plural = str(p, 'which') === 'all' || str(p, 'which') === 'created';
       const verb = plural ? 'costano' : 'costa';
       return `${cap1(handWhichText(str(p, 'which'), str(p, 'side') === 'foe' ? 'foe' : 'own'))} ${verb} ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}.`;
     },
@@ -851,7 +866,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       return `Aggiunge alla tua mano una copia di questa carta${mods.length ? ` (${mods.join(', ')})` : ''}.`;
     },
     act: (p) => (g, self) => {
-      if (self.code) addToHand(g, self.side, self.code, { costMod: num(p, 'costMod'), presMod: num(p, 'presMod') });
+      if (self.code) addToHand(g, self.side, self.code, { costMod: num(p, 'costMod'), presMod: num(p, 'presMod'), created: true });
     },
   },
   {
@@ -980,6 +995,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
           ['family', 'della sua stessa famiglia'],
           ['faction', 'della sua stessa fazione'],
           ['cheap', 'di Costo 2 o meno'],
+          ['created', 'solo le carte create (pedine comprese)'],
         ]),
       ),
     ],
@@ -990,6 +1006,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
         family: 'Le tue altre carte della stessa famiglia',
         faction: 'Le tue altre carte della stessa fazione',
         cheap: 'Le tue altre carte di Costo 2 o meno',
+        created: 'Le tue carte create (pedine comprese)',
       }[str(p, 'filter')];
       const where = { here: 'qui', neighbors: 'nei rioni vicini', all: 'ovunque' }[str(p, 'scope')];
       return `${what} ${where} hanno ${signed(num(p, 'amount'))} ${W.pres}.`;
@@ -1005,6 +1022,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
           if (f === 'family' && (!u.code || familyOf(card(g, u.code).stats) !== fam)) continue;
           if (f === 'faction' && (!u.code || card(g, u.code).faction !== fac)) continue;
           if (f === 'cheap' && (!u.code || card(g, u.code).cost > 2)) continue;
+          if (f === 'created' && u.code && !u.data.created) continue;
           add(u, num(p, 'amount'));
         }
       },
@@ -1372,7 +1390,9 @@ export const REWARDS: Reward[] = [
   { v: 'none', label: () => 'nessuna ricompensa (sblocca solo «se hai completato l\'obiettivo»)', give: () => {} },
 ];
 
-const HAND_COUNTS = COUNTS.filter((c) => ['own_any', 'foe_any', 'own_elim', 'foe_elim', 'discard', 'hand', 'zones_led', 'tokens', 'turn'].includes(c.v));
+const HAND_COUNTS = COUNTS.filter((c) =>
+  ['own_any', 'foe_any', 'own_elim', 'foe_elim', 'discard', 'hand', 'zones_led', 'tokens', 'turn', 'created_any', 'created_played', 'created_hand'].includes(c.v),
+);
 
 const OTHER_TEMPLATES: TemplateDef[] = [
   {
@@ -1454,7 +1474,7 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       en(
         'cond',
         'Condizione',
-        CONDITIONS.filter((c) => ['trailing', 'leading_more', 'last_turn', 'turn4'].includes(c.v)),
+        CONDITIONS.filter((c) => ['trailing', 'leading_more', 'last_turn', 'turn4'].includes(c.v) || c.v.startsWith('only_turn_')),
       ),
     ],
     text: (p) => `Costa ${num(p, 'cost')} ${condLabel(str(p, 'cond'))}.`,
@@ -1615,7 +1635,749 @@ const OTHER_TEMPLATES: TemplateDef[] = [
   },
 ];
 
-export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES];
+// =====================================================================
+// Meccaniche aggiunte (sezione 7.4): Influenza impostata, copiata, scambiata o rubata; Costo impostato;
+// scarto dalla tua mano; testo copiato; Dadi tolti; copie; ritorno in mano; cambio di lato; Imprevisti;
+// mazzo; ripetizioni; fusione; Orda; scambi di carte; spostamenti; inizio partita.
+// =====================================================================
+
+/** «Se stai vincendo questo rione, ruba…» oppure «Ruba…». */
+const lead = (p: P, t: string) => {
+  const c = condPrefix(str(p, 'cond'));
+  return c ? c + t : cap1(t);
+};
+const OWN_OTHERS = ['own_weakest_here', 'own_strongest_here', 'own_random_here', 'own_random_any', 'own_choose_any', 'own_front', 'own_behind'];
+const MAX_EXTRA = 3; // testi copiati al massimo su una carta
+
+/** Esegue un «All'arrivo» dentro una ripetizione: niente ripetizioni dentro le ripetizioni. */
+function repeating(g: G, fn: () => void) {
+  if (g.rt.repeating > 0) return;
+  g.rt.repeating++;
+  try {
+    fn();
+  } finally {
+    g.rt.repeating--;
+  }
+}
+
+const SET_TARGETS = [...TARGETS_DOUBLE, ...targetOpts(['foe_all_here', 'own_all_here'])];
+const SWAP_TARGETS = [...TARGETS_FOE_ONE, ...targetOpts(['own_strongest_here', 'own_weakest_here', 'own_front', 'own_behind', 'own_choose_any'])];
+const COPY_SOURCES = targetOpts([
+  'any_strongest_here',
+  'foe_strongest_here',
+  'own_strongest_here',
+  'foe_strongest_any',
+  'own_front',
+  'own_behind',
+  'foe_choose_any',
+  'own_choose_any',
+  'event_unit',
+]);
+const CARD_SOURCES: Opt[] = [
+  ...targetOpts(['own_strongest_here', 'own_front', 'own_choose_any', 'foe_strongest_here', 'foe_choose_any', 'event_unit']),
+  { v: 'foe_hand', label: 'una carta a caso della mano avversaria' },
+  { v: 'own_hand', label: 'una carta a caso della tua mano' },
+];
+const SOURCE_TEXT = (k: string) => CARD_SOURCES.find((x) => x.v === k)?.label ?? TL(k);
+
+const DECK_ORDER: Record<string, (n: number) => string> = {
+  top_costly: () => 'Mette in cima al tuo mazzo la sua carta più costosa.',
+  top_cheap: () => 'Mette in cima al tuo mazzo la sua carta più economica.',
+  top_strong: () => `Mette in cima al tuo mazzo la sua carta con più ${W.pres}.`,
+  foe_bottom: () => "La prima carta del mazzo dell'avversario va in fondo.",
+  mill_foe: (n) => `L'avversario scarta ${n === 1 ? 'la prima carta' : `le prime ${n} carte`} del suo mazzo.`,
+  mill_own: (n) => `Scarti ${n === 1 ? 'la prima carta' : `le prime ${n} carte`} del tuo mazzo.`,
+  cycle_hand: () => 'Rimescola la tua mano nel mazzo e peschi altrettante carte.',
+};
+
+/** «di» e «a» articolate davanti a un bersaglio: «della carta», «alle tue carte», «di questa carta». */
+const ARTIC: Record<'di' | 'a', Record<string, string>> = {
+  di: { il: 'del', lo: 'dello', la: 'della', i: 'dei', gli: 'degli', le: 'delle', "l'": "dell'" },
+  a: { il: 'al', lo: 'allo', la: 'alla', i: 'ai', gli: 'agli', le: 'alle', "l'": "all'" },
+};
+function artic(prep: 'di' | 'a', t: string): string {
+  if (t.startsWith("l'")) return ARTIC[prep]["l'"] + t.slice(2);
+  const m = /^(il|lo|la|i|gli|le) (.*)$/.exec(t);
+  return m ? `${ARTIC[prep][m[1]]} ${m[2]}` : `${prep} ${t}`;
+}
+const di = (t: string) => artic('di', t);
+const a_ = (t: string) => artic('a', t);
+
+const MORE_ACTION_TEMPLATES: TemplateDef[] = [
+  {
+    id: 'set_pres',
+    moment: 'arrive',
+    label: `Imposta l'${W.pres}`,
+    params: [
+      en('target', 'A chi', SET_TARGETS, 'foe_strongest_here'),
+      en('mode', 'Come', o([['set', 'la porta a N'], ['base', `la riporta alla sua ${W.pres} scritta`]])),
+      int('n', 'N (solo per «la porta a N»)', 0, 12, 3),
+      COND(),
+    ],
+    text: (p) =>
+      str(p, 'mode') === 'base'
+        ? lead(p, `${TL(p.target)} torna alla sua ${W.pres} scritta: perde i bonus (e i malus).`)
+        : lead(p, `l'${W.pres} ${di(TL(p.target))} diventa ${num(p, 'n')}.`),
+    act: (p) => (g, self, ev) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
+      const n = num(p, 'n');
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => {
+          if (str(p, 'mode') === 'base') {
+            if (t.bonus !== 0) changePresence(g, t, -t.bonus, s.side);
+          } else {
+            const now = presenceOf(g, t);
+            if (now !== n) changePresence(g, t, n - now, s.side);
+          }
+        },
+        `di quale carta cambiare l'${W.pres}?`,
+      );
+    },
+  },
+  {
+    id: 'copy_pres',
+    moment: 'arrive',
+    label: `Copia l'${W.pres} di un'altra carta`,
+    params: [en('source', 'Da chi', COPY_SOURCES, 'any_strongest_here'), en('mode', 'Come', o([['equal', 'prende la stessa'], ['add', 'la aggiunge alla sua']]))],
+    text: (p) =>
+      str(p, 'mode') === 'add'
+        ? `Ottiene tanta ${W.pres} quanta ne ha ${TL(p.source)}.`
+        : `La sua ${W.pres} diventa uguale a quella ${di(TL(p.source))}.`,
+    act: (p) => (g, self, ev) => {
+      forTargets(
+        g,
+        self,
+        str(p, 'source'),
+        ev,
+        (g, s, t) => {
+          if (t === s) return;
+          const v = presenceOf(g, t);
+          const d = str(p, 'mode') === 'add' ? v : v - presenceOf(g, s);
+          if (d !== 0) changePresence(g, s, d, s.side);
+        },
+        `da quale carta copiare l'${W.pres}?`,
+      );
+    },
+  },
+  {
+    id: 'swap_pres',
+    moment: 'arrive',
+    label: `Scambia l'${W.pres} con un'altra carta`,
+    params: [en('target', 'Con chi', SWAP_TARGETS, 'foe_strongest_here')],
+    text: (p) => `Scambia la sua ${W.pres} con quella ${di(TL(p.target))}.`,
+    act: (p) => (g, self, ev) => {
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => {
+          if (t === s) return;
+          const a = presenceOf(g, s);
+          const b = presenceOf(g, t);
+          if (a === b) return;
+          // Se l'altra carta è protetta e non può cambiare, non cambia neanche questa.
+          if (changePresence(g, t, a - b, s.side) === 0) return;
+          changePresence(g, s, b - a, s.side);
+        },
+        `con quale carta scambiare l'${W.pres}?`,
+      );
+    },
+  },
+  {
+    id: 'steal_pres',
+    moment: 'arrive',
+    label: `Ruba ${W.pres}`,
+    params: [
+      en('target', 'A chi', TARGETS_FOE, 'foe_strongest_here'),
+      int('amount', 'Quanta', 1, 4, 2),
+      en('to', 'A chi la dà', targetOpts(['self', 'own_weakest_here', 'own_random_any', 'own_front', 'own_behind']), 'self'),
+      COND(),
+    ],
+    text: (p) =>
+      lead(
+        p,
+        `ruba ${num(p, 'amount')} ${W.pres} ${a_(TL(p.target))} e ${str(p, 'to') === 'self' ? 'la tiene' : `la dà ${a_(TL(p.to))}`} (solo quella che toglie davvero).`,
+      ),
+    act: (p) => (g, self, ev) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
+      const n = num(p, 'amount');
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => {
+          // Si ruba solo l'Influenza che la carta ha davvero (sotto 0 non dà niente).
+          const had = Math.max(0, presenceOf(g, t));
+          const got = Math.min(had, -changePresence(g, t, -Math.min(n, had), s.side));
+          if (got <= 0) return;
+          const [r] = selectTargets(g, s, str(p, 'to'));
+          if (r) changePresence(g, r, got, s.side);
+        },
+        `a quale carta rubare ${W.pres}?`,
+      );
+    },
+  },
+  {
+    id: 'spread_pres',
+    moment: 'arrive',
+    label: `Divide la sua ${W.pres} fra le tue carte`,
+    params: [en('to', 'Fra chi', targetOpts(['own_all_here', 'own_all', 'own_neighbors']))],
+    text: (p) => `Divide la sua ${W.pres} fra ${TL(p.to)}, in parti uguali; lei resta a 0.`,
+    act: (p) => (g, self) => {
+      const list = selectTargets(g, self, str(p, 'to')).filter((u) => u !== self);
+      const v = presenceOf(g, self);
+      if (list.length === 0 || v <= 0) return;
+      changePresence(g, self, -v, self.side);
+      const each = Math.floor(v / list.length);
+      let rest = v - each * list.length;
+      for (const u of list) {
+        const d = each + (rest > 0 ? 1 : 0);
+        rest--;
+        if (d > 0) changePresence(g, u, d, self.side);
+      }
+    },
+  },
+  {
+    id: 'set_cost',
+    moment: 'arrive',
+    label: 'Imposta il Costo di carte in mano',
+    params: [
+      en('which', 'Quali', HAND_WHICH, 'costly'),
+      en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]])),
+      en('mode', 'Come', o([['set', 'Costo N'], ['swap', `scambia Costo e ${W.pres}`]])),
+      int('n', 'N (solo per «Costo N»)', 0, 6, 1),
+    ],
+    text: (p) => {
+      const w = str(p, 'which');
+      const pl = w === 'all' || w === 'created';
+      const who = cap1(handWhichText(w, str(p, 'side') === 'foe' ? 'foe' : 'own'));
+      return str(p, 'mode') === 'swap'
+        ? `${who} ${pl ? 'scambiano' : 'scambia'} Costo e ${W.pres}.`
+        : `${who} ${pl ? 'costano' : 'costa'} ${num(p, 'n')}.`;
+    },
+    act: (p) => (g, self) => {
+      const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
+      for (const hc of pickHand(g, side, str(p, 'which'))) {
+        const c = card(g, hc.code);
+        if (str(p, 'mode') === 'swap') {
+          const cost = c.cost + hc.costMod;
+          const pres = c.presence + hc.presMod;
+          hc.costMod = pres - c.cost;
+          hc.presMod = cost - c.presence;
+        } else hc.costMod = num(p, 'n') - c.cost;
+      }
+    },
+  },
+  {
+    id: 'discard_own',
+    moment: 'arrive',
+    label: 'Scarti carte dalla tua mano',
+    params: [
+      int('n', 'Quante', 1, 3, 1),
+      en('which', 'Quali', o([['random', 'a caso'], ['costly', 'la più costosa'], ['cheap', 'la più economica'], ['last', "l'ultima arrivata in mano"]])),
+      COND(),
+    ],
+    text: (p) => {
+      const n = num(p, 'n');
+      const w = str(p, 'which');
+      const one = {
+        random: 'una carta a caso dalla tua mano',
+        costly: 'la carta più costosa della tua mano',
+        cheap: 'la carta più economica della tua mano',
+        last: "l'ultima carta arrivata nella tua mano",
+      }[w];
+      const many = { random: 'a caso', costly: 'le più costose', cheap: 'le più economiche', last: 'le ultime arrivate' }[w];
+      return lead(p, n === 1 ? `scarti ${one}.` : `scarti ${n} carte dalla tua mano (${many}).`);
+    },
+    act: (p) => (g, self) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
+      for (let i = 0; i < num(p, 'n'); i++) {
+        const [hc] = pickHand(g, self.side, str(p, 'which'));
+        if (hc) discardFromHand(g, self.side, hc.hid, self.side);
+      }
+    },
+  },
+  {
+    id: 'copy_fx',
+    moment: 'arrive',
+    label: "Copia l'effetto di un'altra carta",
+    params: [
+      en(
+        'source',
+        'Di chi',
+        targetOpts(['own_strongest_here', 'own_front', 'own_behind', 'own_choose_any', 'foe_strongest_here', 'foe_choose_any', 'any_strongest_here', 'event_unit']),
+        'own_front',
+      ),
+      en('mode', 'Che cosa', o([['text', 'ottiene anche il suo testo'], ['arrive', "fa scattare come suo il suo «All'arrivo»"]])),
+    ],
+    text: (p) =>
+      str(p, 'mode') === 'arrive'
+        ? `Fa scattare come suo l'«All'arrivo» ${di(TL(p.source))}.`
+        : `Ottiene anche il testo ${di(TL(p.source))}, senza rifarne l'«All'arrivo».`,
+    act: (p) => (g, self, ev) => {
+      forTargets(
+        g,
+        self,
+        str(p, 'source'),
+        ev,
+        (g, s, t) => {
+          if (!t.code || t === s) return;
+          if (str(p, 'mode') === 'arrive') {
+            const fx = g.db.fx[t.code];
+            if (!fx?.arrive) return;
+            repeating(g, () => {
+              log(g, "{0} usa come suo l'«All'arrivo» di {1}.", [s, t]);
+              fx.arrive!(g, s);
+            });
+            return;
+          }
+          if (!s.code || (s.extra?.length ?? 0) >= MAX_EXTRA) return;
+          const add = [t.code, ...(t.extra ?? [])].filter((c) => c !== s.code && !(s.extra ?? []).includes(c));
+          if (add.length === 0) return;
+          s.extra = [...(s.extra ?? []), ...add].slice(0, MAX_EXTRA);
+          log(g, '{0} ottiene anche il testo di {1}.', [s, t]);
+        },
+        "di quale carta copiare l'effetto?",
+      );
+    },
+  },
+  {
+    id: 'drain',
+    moment: 'arrive',
+    label: `Toglie ${W.dice} all'avversario`,
+    params: [int('n', 'Quanti', 1, 2, 1), en('when', 'Quando', o([['next', 'nel prossimo turno'], ['perm', 'in ogni turno successivo']]))],
+    text: (p) => `L'avversario ha ${dadi(num(p, 'n'))} in meno ${str(p, 'when') === 'perm' ? 'in ogni turno successivo' : 'nel prossimo turno'}.`,
+    act: (p) => (g, self) => {
+      const foe = other(self.side);
+      if (str(p, 'when') === 'perm') g.s.sides[foe].chargePerm -= num(p, 'n');
+      else addChargeNext(g, foe, -num(p, 'n'));
+    },
+  },
+  {
+    id: 'copy_card',
+    moment: 'arrive',
+    label: "Copia un'altra carta",
+    params: [
+      en('source', 'Quale', CARD_SOURCES, 'own_strongest_here'),
+      en('dest', 'Dove va la copia', o([['hand', 'nella tua mano'], ['deck', 'nel tuo mazzo'], ['here', "in gioco qui (senza «All'arrivo»)"]])),
+      int('costMod', 'Modifica al Costo (solo in mano)', -2, 1, 0),
+    ],
+    text: (p) => {
+      const what = `una copia ${di(SOURCE_TEXT(str(p, 'source')))}`;
+      const cm = num(p, 'costMod');
+      const mod = str(p, 'dest') === 'hand' && cm ? ` (costa ${Math.abs(cm)} ${cm < 0 ? 'in meno' : 'in più'})` : '';
+      return {
+        hand: `Aggiunge alla tua mano ${what}${mod}.`,
+        deck: `Mescola nel tuo mazzo ${what}.`,
+        here: `Mette in gioco qui ${what}, senza il suo «All'arrivo».`,
+      }[str(p, 'dest')]!;
+    },
+    act: (p) => (g, self, ev) => {
+      const dest = str(p, 'dest');
+      const put = (g: G, s: Unit, code: string | null, token?: Unit) => {
+        if (!code) {
+          if (token && dest === 'here') addToken(g, s.side, s.zone, token.name, token.base);
+          return;
+        }
+        if (dest === 'hand') addToHand(g, s.side, code, { costMod: num(p, 'costMod'), created: true });
+        else if (dest === 'deck') addToDeck(g, s.side, code, 'shuffle');
+        else putIntoPlay(g, s.side, s.zone, code, false, { created: true });
+      };
+      const src = str(p, 'source');
+      if (src === 'foe_hand' || src === 'own_hand') {
+        const hc = atRandom(g, g.s.sides[src === 'foe_hand' ? other(self.side) : self.side].hand);
+        if (hc) put(g, self, hc.code);
+        return;
+      }
+      forTargets(g, self, src, ev, (g, s, t) => put(g, s, t.code, t), 'quale carta copiare?');
+    },
+  },
+  {
+    id: 'return_board',
+    moment: 'arrive',
+    label: 'Riporta in mano una tua carta in gioco',
+    params: [
+      en('target', 'Quale', targetOpts(['self', ...OWN_OTHERS, 'own_all_here', 'event_unit']), 'own_weakest_here'),
+      int('costMod', 'Modifica al Costo', -2, 1, 0),
+      int('presMod', `Modifica all'${W.pres}`, -2, 3, 0),
+    ],
+    text: (p) => {
+      const mods: string[] = [];
+      if (num(p, 'costMod')) mods.push(`costa ${Math.abs(num(p, 'costMod'))} ${num(p, 'costMod') < 0 ? 'in meno' : 'in più'}`);
+      if (num(p, 'presMod')) mods.push(`${signed(num(p, 'presMod'))} ${W.pres}`);
+      return `Riporta in mano ${TL(p.target)}${mods.length ? ` (${mods.join(', ')})` : ''}.`;
+    },
+    act: (p) => (g, self, ev) => {
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => returnToHand(g, t, s.side, { costMod: num(p, 'costMod'), presMod: num(p, 'presMod') }),
+        'quale carta riportare in mano?',
+      );
+    },
+  },
+  {
+    id: 'give_side',
+    moment: 'arrive',
+    label: "Dà una tua carta all'avversario",
+    params: [en('target', 'Quale', targetOpts(['self', 'own_weakest_here', 'own_random_here', 'own_random_any', 'own_choose_any', 'own_front', 'event_unit']), 'self')],
+    text: (p) => `${cap1(TL(p.target))} passa dalla parte dell'avversario (se lì c'è posto).`,
+    act: (p) => (g, self, ev) => {
+      forTargets(g, self, str(p, 'target'), ev, (g, s, t) => changeSide(g, t, s.side), "quale carta dare all'avversario?");
+    },
+  },
+  {
+    id: 'threat_change',
+    moment: 'arrive',
+    label: `Cambia un ${W.threat}`,
+    params: [
+      en('mode', 'Come', o([['replace', 'lo sostituisce con uno di riserva'], ['swap', 'lo scambia con quello di un altro rione']])),
+      en('where', 'Quale', o([['here', 'di questo rione'], ['other', 'di un altro rione a caso']])),
+    ],
+    text: (p) =>
+      str(p, 'mode') === 'swap'
+        ? `Scambia l'${W.threat} ${str(p, 'where') === 'here' ? 'di questo rione' : 'di un altro rione a caso'} con quello di un altro rione.`
+        : `L'${W.threat} ${str(p, 'where') === 'here' ? 'di questo rione' : 'di un altro rione a caso'} viene sostituito da uno di riserva.`,
+    act: (p) => (g, self) => {
+      const s = g.s;
+      const alive = [0, 1, 2].filter((z) => !s.zones[z].destroyed);
+      const z = str(p, 'where') === 'here' ? self.zone : atRandom(g, alive.filter((x) => x !== self.zone));
+      if (z === undefined || z < 0 || s.zones[z].destroyed) return;
+      // Chi aveva sbirciato un Imprevisto coperto non sa più cosa c'è.
+      const forget = (zz: number) => {
+        if (!s.revealed[zz]) for (const side of [0, 1] as Side[]) s.peeked[side][zz] = false;
+      };
+      const say = (zz: number) =>
+        log(g, s.revealed[zz] ? `Nel ${zoneName(zz)} ora c'è un altro ${W.threat}: ${s.threats[zz].name}.` : `L'${W.threat} coperto del ${zoneName(zz)} cambia.`);
+      if (str(p, 'mode') === 'swap') {
+        const z2 = atRandom(g, alive.filter((x) => x !== z));
+        if (z2 === undefined) return;
+        [s.threats[z], s.threats[z2]] = [s.threats[z2], s.threats[z]];
+        forget(z);
+        forget(z2);
+        say(z);
+        say(z2);
+        return;
+      }
+      const nt = s.reserve.shift();
+      if (!nt) return;
+      s.reserve.push(s.threats[z]);
+      s.threats[z] = nt;
+      forget(z);
+      say(z);
+    },
+  },
+  {
+    id: 'deck_add',
+    moment: 'arrive',
+    label: 'Mette carte create in un mazzo',
+    params: [
+      en('what', 'Che cosa', o([['self', 'copie di questa carta'], ['pool', 'carte a caso della riserva']])),
+      int('n', 'Quante', 1, 3, 1),
+      en('side', 'In quale mazzo', o([['own', 'nel tuo'], ['foe', "in quello dell'avversario"]])),
+      en('where', 'Dove', o([['shuffle', 'mescolate'], ['top', 'in cima'], ['bottom', 'in fondo']])),
+    ],
+    text: (p) => {
+      const n = num(p, 'n');
+      const what = str(p, 'what') === 'self' ? (n === 1 ? 'una copia di questa carta' : `${n} copie di questa carta`) : `${carte(n)} a caso della riserva`;
+      const deck = str(p, 'side') === 'foe' ? "nel mazzo dell'avversario" : 'nel tuo mazzo';
+      const deckOf = str(p, 'side') === 'foe' ? "al mazzo dell'avversario" : 'al tuo mazzo';
+      return { shuffle: `Mescola ${what} ${deck}.`, top: `Mette ${what} in cima ${deckOf}.`, bottom: `Mette ${what} in fondo ${deckOf}.` }[str(p, 'where')]!;
+    },
+    act: (p) => (g, self) => {
+      const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
+      const where = str(p, 'where') as 'shuffle' | 'top' | 'bottom';
+      for (let i = 0; i < num(p, 'n'); i++) {
+        const code = str(p, 'what') === 'self' ? self.code : atRandom(g, g.s.pool);
+        if (code) addToDeck(g, side, code, where);
+      }
+    },
+  },
+  {
+    id: 'deck_order',
+    moment: 'arrive',
+    label: 'Riordina o consuma un mazzo',
+    params: [
+      en(
+        'mode',
+        'Che cosa',
+        o([
+          ['top_costly', 'la tua carta più costosa in cima al mazzo'],
+          ['top_cheap', 'la tua carta più economica in cima al mazzo'],
+          ['top_strong', `la tua carta con più ${W.pres} in cima al mazzo`],
+          ['foe_bottom', 'la cima del mazzo avversario va in fondo'],
+          ['mill_foe', "l'avversario scarta dalla cima del mazzo"],
+          ['mill_own', 'scarti dalla cima del tuo mazzo'],
+          ['cycle_hand', 'rimescoli la mano nel mazzo e peschi'],
+        ]),
+      ),
+      int('n', 'Quante (solo per gli scarti)', 1, 3, 1),
+    ],
+    text: (p) => DECK_ORDER[str(p, 'mode')](num(p, 'n')),
+    act: (p) => (g, self) => {
+      const side = self.side;
+      const sd = g.s.sides[side];
+      const fd = g.s.sides[other(side)];
+      const mode = str(p, 'mode');
+      const toTop = (score: (code: string) => number) => {
+        if (sd.deck.length < 2) return;
+        const best = sd.deck.reduce((a, b) => (score(b) > score(a) ? b : a));
+        sd.deck.splice(sd.deck.indexOf(best), 1);
+        sd.deck.unshift(best);
+      };
+      if (mode === 'top_costly') toTop((c) => card(g, c).cost);
+      else if (mode === 'top_cheap') toTop((c) => -card(g, c).cost);
+      else if (mode === 'top_strong') toTop((c) => card(g, c).presence);
+      else if (mode === 'foe_bottom') {
+        if (fd.deck.length > 1) fd.deck.push(fd.deck.shift()!);
+      } else if (mode === 'mill_foe') discardFromDeck(g, other(side), num(p, 'n'), side);
+      else if (mode === 'mill_own') discardFromDeck(g, side, num(p, 'n'), side);
+      else if (mode === 'cycle_hand') {
+        const old = sd.hand.splice(0, sd.hand.length);
+        for (const hc of old) addToDeck(g, side, hc.code, 'shuffle', !!hc.created);
+        for (let i = 0; i < old.length; i++) drawCard(g, side);
+        log(g, `${side === 0 ? 'A' : 'B'} rimescola ${carte(old.length)} nel mazzo e ne pesca altrettante.`, undefined, side);
+      }
+    },
+  },
+  {
+    id: 'repeat_arrive',
+    moment: 'arrive',
+    label: "Ripete l'«All'arrivo» di un'altra carta",
+    params: [en('target', 'Di chi', targetOpts(['own_all_here', 'own_strongest_here', 'own_random_any', 'own_choose_any', 'own_front', 'own_behind', 'event_unit']), 'own_all_here')],
+    text: (p) => `Ripete l'«All'arrivo» ${di(TL(p.target))}.`,
+    act: (p) => (g, self, ev) => {
+      if (g.rt.repeating > 0) return;
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => {
+          const fx = fxOf(g, t);
+          if (t === s || !fx?.arrive) return;
+          repeating(g, () => {
+            log(g, "{0} ripete l'«All'arrivo» di {1}.", [s, t]);
+            fx.arrive!(g, t);
+          });
+        },
+        "di quale carta ripetere l'«All'arrivo»?",
+        (u) => !!fxOf(g, u)?.arrive,
+      );
+    },
+  },
+  {
+    id: 'fuse',
+    moment: 'arrive',
+    label: "Si unisce con un'altra tua carta",
+    params: [
+      en('target', 'Con chi', targetOpts(['own_weakest_here', 'own_strongest_here', 'own_random_here', 'own_front', 'own_behind', 'event_unit']), 'own_weakest_here'),
+      en('text', 'Prende anche il testo', o([['yes', 'sì'], ['no', 'no']])),
+    ],
+    text: (p) =>
+      `Si unisce con ${TL(p.target)}: ne prende l'${W.pres}${str(p, 'text') === 'yes' ? ' e il testo' : ''}, e quella carta esce dal gioco (senza essere eliminata).`,
+    act: (p) => (g, self, ev) => {
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => {
+          if (t.side === s.side && t.zone === s.zone) fuseInto(g, s, t, str(p, 'text') === 'yes');
+        },
+        'con quale carta unirsi?',
+      );
+    },
+  },
+  {
+    id: 'horde',
+    moment: 'arrive',
+    label: 'Orda +N',
+    params: [int('amount', 'N', 1, 6, 2), COND()],
+    text: (p) =>
+      lead(p, `Orda +${num(p, 'amount')}: dà ${num(p, 'amount')} ${W.pres} alla tua Orda (se non ce l'hai, prima mette una ${W.token} «Orda» da 0 in un altro rione).`),
+    act: (p) => (g, self) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
+      const side = self.side;
+      let h = g.s.units.find((u) => u.side === side && !u.code && u.name === 'Orda');
+      if (!h) {
+        const free = [0, 1, 2].filter((z) => freeSlots(g, side, z) > 0);
+        const elsewhere = free.filter((x) => x !== self.zone);
+        const z = atRandom(g, elsewhere.length ? elsewhere : free);
+        if (z === undefined) return;
+        h = addToken(g, side, z, 'Orda', 0) ?? undefined;
+      }
+      if (h) changePresence(g, h, num(p, 'amount'), side);
+    },
+  },
+  {
+    id: 'swap_cards',
+    moment: 'arrive',
+    label: 'Scambia carte fra mano, mazzo e tabellone',
+    params: [
+      en(
+        'mode',
+        'Come',
+        o([
+          ['hand_here', 'torna in mano e al suo posto entra la tua carta più costosa in mano'],
+          ['deck_here', 'torna nel mazzo e al suo posto entra la prima carta del mazzo'],
+          ['foe_hand', 'una carta della tua mano con una della mano avversaria'],
+        ]),
+      ),
+    ],
+    text: (p) =>
+      ({
+        hand_here: "Torna in mano e al suo posto entra la carta più costosa della tua mano, senza il suo «All'arrivo».",
+        deck_here: "Torna nel tuo mazzo e al suo posto entra la prima carta del mazzo, senza il suo «All'arrivo».",
+        foe_hand: "Scambia una carta a caso della tua mano con una carta a caso della mano dell'avversario.",
+      })[str(p, 'mode')]!,
+    act: (p) => (g, self) => {
+      const side = self.side;
+      const sd = g.s.sides[side];
+      const mode = str(p, 'mode');
+      if (mode === 'foe_hand') {
+        const fh = g.s.sides[other(side)].hand;
+        const a = atRandom(g, sd.hand);
+        const b = atRandom(g, fh);
+        if (!a || !b) return;
+        sd.hand.splice(sd.hand.indexOf(a), 1);
+        fh.splice(fh.indexOf(b), 1);
+        addToHand(g, side, b.code, { created: b.created });
+        addToHand(g, other(side), a.code, { created: a.created });
+        log(g, `${side === 0 ? 'A' : 'B'} scambia una carta della sua mano con una della mano avversaria.`, undefined, side);
+        return;
+      }
+      if (!self.code || !g.s.units.includes(self)) return;
+      const z = self.zone;
+      if (mode === 'hand_here') {
+        const [hc] = pickHand(g, side, 'costly');
+        if (!hc) return;
+        sd.hand.splice(sd.hand.indexOf(hc), 1);
+        if (!returnToHand(g, self, side)) {
+          sd.hand.push(hc);
+          return;
+        }
+        putIntoPlay(g, side, z, hc.code, false, { created: hc.created, presMod: hc.presMod });
+        return;
+      }
+      const code = sd.deck[0];
+      if (!code) return;
+      sd.deck.shift();
+      const ci = sd.createdDeck.indexOf(code);
+      if (ci >= 0) sd.createdDeck.splice(ci, 1);
+      if (!returnToDeck(g, self, side)) {
+        sd.deck.unshift(code);
+        if (ci >= 0) sd.createdDeck.push(code);
+        return;
+      }
+      putIntoPlay(g, side, z, code, false, { created: ci >= 0 });
+    },
+  },
+  {
+    id: 'move_own',
+    moment: 'arrive',
+    label: "Sposta un'altra tua carta",
+    params: [
+      en('target', 'Quale', targetOpts([...OWN_OTHERS, 'own_all_here', 'event_unit']), 'own_random_any'),
+      en('dest', 'Dove', o([['random', 'in un altro rione a caso'], ['choose', 'in un altro rione a tua scelta'], ['here', 'qui (solo per le carte di altri rioni)']])),
+    ],
+    text: (p) =>
+      str(p, 'dest') === 'here'
+        ? `Porta qui ${TL(p.target)}.`
+        : `Sposta ${TL(p.target)} ${str(p, 'dest') === 'choose' ? 'in un altro rione a tua scelta' : 'in un altro rione a caso'}.`,
+    act: (p) => (g, self, ev) => {
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => {
+          if (t === s) return;
+          if (str(p, 'dest') === 'here') {
+            if (t.zone !== s.zone) moveUnit(g, t, s.zone, s.side);
+            return;
+          }
+          const zones = [0, 1, 2].filter((z) => canMoveInto(g, t, z, s.side));
+          if (str(p, 'dest') === 'choose') {
+            chooseZone(g, s, zones, `dove spostare ${t.name}?`, (g2, s2, z) => {
+              const t2 = findUnit(g2, t.uid);
+              if (t2) moveUnit(g2, t2, z, s2.side);
+            });
+          } else {
+            const z = atRandom(g, zones);
+            if (z !== undefined) moveUnit(g, t, z, s.side);
+          }
+        },
+        'quale carta spostare?',
+        (u) => str(p, 'dest') !== 'here' || u.zone !== self.zone,
+      );
+    },
+  },
+];
+
+const MORE_OTHER_TEMPLATES: TemplateDef[] = [
+  {
+    id: 'o_double_arrive',
+    moment: 'ongoing',
+    label: "Gli «All'arrivo» qui scattano due volte",
+    params: [],
+    text: () => "Gli effetti «All'arrivo» delle tue altre carte qui scattano due volte.",
+    build: () => ({ doublesArrive: true }),
+  },
+  {
+    id: 'movable',
+    moment: 'ongoing',
+    label: 'Spostabile',
+    params: [en('mode', 'Quante volte', o([['once', 'una volta per partita'], ['each', 'una volta per turno']]))],
+    text: (p) =>
+      `Spostabile: puoi spostarla tu in un altro rione ${str(p, 'mode') === 'each' ? 'una volta per turno' : 'una volta per partita'}, dal turno dopo l'arrivo (si sposta prima che si svelino le tue carte).`,
+    build: (p) => ({ movable: str(p, 'mode') === 'each' ? 'each' : 'once' }),
+  },
+  {
+    id: 'gs_effect',
+    moment: 'gameStart',
+    label: 'Prepara la partita',
+    params: [
+      en('mode', 'Che cosa fa', o([['copies', 'copie di questa carta nel tuo mazzo'], ['foe_pool', 'carte della riserva nel mazzo avversario'], ['charge', `${W.dice} in più nel primo turno`]])),
+      int('n', 'Quante', 1, 2, 1),
+    ],
+    text: (p) => {
+      const n = num(p, 'n');
+      return {
+        copies: `Mescola ${n === 1 ? 'una copia' : `${n} copie`} di questa carta nel tuo mazzo.`,
+        foe_pool: `Mescola ${carte(n)} a caso della riserva nel mazzo dell'avversario.`,
+        charge: `+${dadi(n)} nel primo turno.`,
+      }[str(p, 'mode')]!;
+    },
+    build: (p) => ({
+      gameStart: (g, side, code) => {
+        const n = num(p, 'n');
+        const mode = str(p, 'mode');
+        if (mode === 'charge') {
+          addChargeNext(g, side, n);
+          return;
+        }
+        for (let i = 0; i < n; i++) {
+          if (mode === 'copies') addToDeck(g, side, code, 'shuffle');
+          else {
+            const c = atRandom(g, g.s.pool);
+            if (c) addToDeck(g, other(side), c, 'shuffle');
+          }
+        }
+      },
+    }),
+  },
+];
+
+export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES, ...MORE_OTHER_TEMPLATES];
 export const TEMPLATES: Record<string, TemplateDef> = Object.fromEntries(TEMPLATE_LIST.map((t) => [t.id, t]));
 
 // ---------- Momenti alternativi (`on`) per i modelli d'azione ----------

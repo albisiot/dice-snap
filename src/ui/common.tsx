@@ -93,6 +93,7 @@ export function HandCard({
   doomTurn,
   brandedBy,
   doubled,
+  created,
   onClick,
 }: {
   card: CardDef;
@@ -105,12 +106,13 @@ export function HandCard({
   doomTurn?: number | null;
   brandedBy?: string[];
   doubled?: boolean;
+  created?: boolean;
   onClick?: () => void;
 }) {
   const c = cost ?? card.cost;
   const p = presence ?? card.presence;
   const branded = !!brandedBy?.length;
-  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created;
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
@@ -148,6 +150,11 @@ export function HandCard({
               ×2 Sempre
             </span>
           )}
+          {created && (
+            <span className="hmark made" title="Carta creata durante la partita">
+              ✦ creata
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -155,8 +162,9 @@ export function HandCard({
 }
 
 /** Le spiegazioni dei segni su una carta in mano (veleno, condanna, marchio, doppio). */
-export function handMarkLines(h: { poison: number; doomTurn: number | null; brandedBy: string[]; doubled: boolean }): string[] {
+export function handMarkLines(h: { poison: number; doomTurn: number | null; brandedBy: string[]; doubled: boolean; created?: boolean }): string[] {
   const out: string[] = [];
+  if (h.created) out.push('Carta creata durante la partita (non era nel tuo mazzo iniziale).');
   if (h.poison) out.push(`Avvelenata: perde ${h.poison} ${W.pres} a ogni fine turno finché resta in mano.`);
   if (h.doomTurn !== null) out.push(`Condannata: giocala entro il turno ${h.doomTurn}, altrimenti la scarti.`);
   if (h.brandedBy.length) out.push(`Marchiata: se la giochi, ${h.brandedBy.join(', ')} dell'avversario ${h.brandedBy.length > 1 ? 'raddoppiano' : 'raddoppia'} la sua ${W.pres}.`);
@@ -169,6 +177,7 @@ export function UnitCard({
   card,
   pending,
   act,
+  move,
   flash,
   onClick,
 }: {
@@ -176,6 +185,8 @@ export function UnitCard({
   card?: CardDef;
   pending?: boolean;
   act?: 'can' | 'on' | null;
+  /** «can»: si può spostare; un numero: rione dove la sposterai. */
+  move?: 'can' | number | null;
   flash?: boolean;
   onClick?: () => void;
 }) {
@@ -208,6 +219,16 @@ export function UnitCard({
       {u?.doubled && (
         <span className="dbl" title="Doppio: i suoi «Sempre» contano doppio">
           ×2
+        </span>
+      )}
+      {move !== undefined && move !== null && (
+        <span className={`mv ${move === 'can' ? '' : 'on'}`} title={move === 'can' ? 'Spostabile: puoi spostarla' : `La sposti nel ${W.zone} ${move + 1}`}>
+          {move === 'can' ? '⇄' : `→${move + 1}`}
+        </span>
+      )}
+      {(u?.extra.length ?? 0) > 0 && (
+        <span className="xtra" title={`Ha anche il testo di: ${u!.extra.join(', ')}`}>
+          +{u!.extra.length}
         </span>
       )}
       <Emblem card={card} />

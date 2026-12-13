@@ -76,6 +76,8 @@ export interface Unit {
   costMod: number;
   /** Contatori dell'istanza (attivazioni usate, carte pescate da quando è in gioco, ecc.). */
   data: Record<string, number>;
+  /** Carte di cui ha anche il testo (copiato o preso con una fusione). */
+  extra?: string[];
 }
 
 export interface HandCard {
@@ -92,6 +94,8 @@ export interface HandCard {
   brandBy?: number[];
   /** Doppio: giocata, i suoi «Sempre» contano doppio. */
   doubled?: boolean;
+  /** Carta creata durante la partita (non era in nessuno dei due mazzi iniziali). */
+  created?: boolean;
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
@@ -142,6 +146,10 @@ export interface SideState {
   foesEliminated: number;
   playedZones: number[];
   playedCodes: string[];
+  /** Carte create messe nel mazzo: quando le peschi sono «create». */
+  createdDeck: string[];
+  /** Carte create che hai giocato in questa partita. */
+  createdPlayed: number;
 }
 
 export interface LogLine {
@@ -188,6 +196,12 @@ export interface State {
 
 export interface Play {
   hid: number;
+  zone: number;
+}
+
+/** Uno spostamento deciso dal giocatore durante il turno (carte «Spostabili»). */
+export interface Move {
+  uid: number;
   zone: number;
 }
 
@@ -264,6 +278,10 @@ export interface ZoneEffect {
   nullifies?: 'all' | 'foes';
   capOpponents?: number;
   doublesOngoing?: boolean;
+  /** Gli «All'arrivo» delle altre tue carte nel suo rione scattano due volte. */
+  doublesArrive?: boolean;
+  /** Il giocatore può spostarla durante il turno: una volta per partita o una volta per turno. */
+  movable?: 'once' | 'each';
   fixed?: boolean;
 }
 
@@ -291,6 +309,8 @@ export interface Runtime {
   reacting: Set<number>;
   depth: number;
   gainDepth: number;
+  /** >0 mentre si ripete o si copia un «All'arrivo» (niente ripetizioni dentro le ripetizioni). */
+  repeating: number;
   quiet: boolean;
   frames: Frame[] | null;
 }
@@ -299,6 +319,8 @@ export interface Db {
   cards: Record<string, CardDef>;
   fx: Record<string, ZoneEffect>;
   threats: Threat[];
+  /** Compila il testo di più carte insieme (per le carte con un testo copiato). */
+  combo?: (codes: string[]) => ZoneEffect;
 }
 
 /** Contesto di una partita: lo stato clonabile + ciò che non si clona. */
