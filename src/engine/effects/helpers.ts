@@ -9,6 +9,7 @@ import {
   computeBoard,
   findUnit,
   freeSlots,
+  fxOf,
   isFrontLine,
   lineNeighbor,
   neighbors,
@@ -58,24 +59,61 @@ export const TARGET_LABELS: Record<string, string> = {
   any_strongest_here: 'la carta più forte qui (di chiunque)',
   own_front: 'la tua carta davanti a questa',
   own_behind: 'la tua carta dietro a questa',
+  own_cheapest_here: 'la tua altra carta più economica qui',
+  own_costliest_here: 'la tua altra carta più costosa qui',
+  own_last: "l'ultima altra tua carta arrivata in gioco",
+  own_weakest_else: 'la tua carta più debole negli altri rioni',
+  own_all_others: 'le tue carte negli altri rioni',
+  foe_cheapest_here: 'la carta avversaria più economica qui',
+  foe_costliest_here: 'la carta avversaria più costosa qui',
+  foe_cheapest_any: 'la carta avversaria più economica',
+  foe_costliest_any: 'la carta avversaria più costosa',
+  foe_last: "l'ultima carta avversaria arrivata in gioco",
+  foe_strongest_else: 'la carta avversaria più forte negli altri rioni',
+  foe_weakest_else: 'la carta avversaria più debole negli altri rioni',
+  foe_all_others: 'le carte avversarie negli altri rioni',
+  any_weakest_here: 'la carta più debole qui (di chiunque)',
+  all_any: 'tutte le altre carte in gioco',
   event_unit: 'quella carta',
 };
 
 const opts = (keys: string[]): Opt[] => keys.map((v) => ({ v, label: TARGET_LABELS[v] }));
 
-export const T_OWN_ONE = ['self', 'own_random_here', 'own_weakest_here', 'own_strongest_here', 'own_random_any', 'own_choose_any', 'own_front', 'own_behind'];
-export const T_OWN_GROUP = ['own_all_here', 'own_all', 'own_neighbors'];
+export const T_OWN_ONE = [
+  'self',
+  'own_random_here',
+  'own_weakest_here',
+  'own_strongest_here',
+  'own_cheapest_here',
+  'own_costliest_here',
+  'own_random_any',
+  'own_choose_any',
+  'own_last',
+  'own_weakest_else',
+  'own_front',
+  'own_behind',
+];
+export const T_OWN_GROUP = ['own_all_here', 'own_all', 'own_neighbors', 'own_all_others'];
 export const T_FOE_ONE = [
   'foe_strongest_here',
   'foe_weakest_here',
   'foe_random_here',
+  'foe_cheapest_here',
+  'foe_costliest_here',
   'foe_strongest_any',
   'foe_weakest_any',
   'foe_random_any',
+  'foe_cheapest_any',
+  'foe_costliest_any',
+  'foe_last',
+  'foe_strongest_else',
+  'foe_weakest_else',
   'foe_choose_here',
   'foe_choose_any',
 ];
-export const T_FOE_GROUP = ['foe_all_here', 'foe_all', 'foe_neighbors'];
+export const T_FOE_GROUP = ['foe_all_here', 'foe_all', 'foe_neighbors', 'foe_all_others'];
+/** Bersagli di entrambe le parti. */
+export const T_ANY = ['all_here', 'all_any', 'any_strongest_here', 'any_weakest_here'];
 
 export const TARGETS_OWN = opts([...T_OWN_ONE, ...T_OWN_GROUP, 'event_unit']);
 export const TARGETS_FOE = opts([...T_FOE_ONE, ...T_FOE_GROUP, 'event_unit']);
@@ -90,8 +128,23 @@ export function isChoose(key: string) {
   return key.includes('choose');
 }
 
-/** Le carte candidate per un bersaglio (prima del filtro e prima di scegliere la più forte/debole). */
+/** Aggiunge un filtro al bersaglio: «foe_all_here» + Costo 3 o meno → «foe_all_here|cost_le:3». */
+export function withFilter(key: string, kind: string, n: number): string {
+  if (!kind || kind === 'none' || key === 'self') return key;
+  return `${key.split('|')[0]}|${kind}:${n}`;
+}
+
+/** Le carte candidate per un bersaglio (filtrate, prima di scegliere la più forte/debole). */
 function candidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
+  const [base, f] = key.split('|');
+  const list = baseCandidates(g, self, base, ev);
+  if (!f || list.length === 0) return list;
+  const [kind, n] = f.split(':');
+  const board = computeBoard(g);
+  return list.filter((u) => unitPasses(g, u, kind, Number(n), (x) => board.pres.get(x.uid) ?? 0));
+}
+
+function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
   const s = g.s;
   const mine = self.side;
   const foe = other(mine);
@@ -135,8 +188,45 @@ function candidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
       const u = lineNeighbor(g, self, key === 'own_front' ? 'front' : 'behind');
       return u ? [u] : [];
     }
+    case 'own_cheapest_here':
+    case 'own_costliest_here':
+      return unitsIn(g, z, mine).filter((u) => u !== self);
+    case 'own_last':
+      return s.units.filter((u) => u.side === mine && u !== self);
+    case 'own_weakest_else':
+    case 'own_all_others':
+      return s.units.filter((u) => u.side === mine && u.zone !== z);
+    case 'foe_cheapest_here':
+    case 'foe_costliest_here':
+      return unitsIn(g, z, foe);
+    case 'foe_cheapest_any':
+    case 'foe_costliest_any':
+    case 'foe_last':
+      return s.units.filter((u) => u.side === foe);
+    case 'foe_strongest_else':
+    case 'foe_weakest_else':
+    case 'foe_all_others':
+      return s.units.filter((u) => u.side === foe && u.zone !== z);
+    case 'any_weakest_here':
+      return unitsIn(g, z).filter((u) => u !== self);
+    case 'all_any':
+      return s.units.filter((u) => u !== self);
   }
   return [];
+}
+
+const costOfUnit = (g: G, u: Unit) => (u.code ? card(g, u.code).cost : 0);
+
+/** Come si sceglie fra i candidati: la più forte, la più debole, la più economica, a caso, l'ultima arrivata, oppure tutte. */
+function pickMode(key: string): 'strong' | 'weak' | 'cheap' | 'costly' | 'random' | 'last' | 'all' {
+  const base = key.split('|')[0];
+  if (base.includes('_strongest_')) return 'strong';
+  if (base.includes('_weakest_')) return 'weak';
+  if (base.includes('_cheapest_')) return 'cheap';
+  if (base.includes('_costliest_')) return 'costly';
+  if (base.includes('_random_')) return 'random';
+  if (base.endsWith('_last')) return 'last';
+  return 'all';
 }
 
 function pickExtreme(list: Unit[], board: BoardInfo, strongest: boolean): Unit | undefined {
@@ -160,9 +250,22 @@ export function selectTargets(g: G, self: Unit, key: string, ev?: Ev, filter?: (
   const board = computeBoard(g);
   if (filter) list = list.filter((u) => filter(u, board));
   if (list.length === 0) return [];
-  if (key.endsWith('_strongest_here') || key.endsWith('_strongest_any')) return [pickExtreme(list, board, true)!];
-  if (key.endsWith('_weakest_here') || key.endsWith('_weakest_any')) return [pickExtreme(list, board, false)!];
-  if (key.includes('_random_')) return [atRandom(g, list)!];
+  switch (pickMode(key)) {
+    case 'strong':
+      return [pickExtreme(list, board, true)!];
+    case 'weak':
+      return [pickExtreme(list, board, false)!];
+    case 'cheap':
+    case 'costly': {
+      // A parità vince la prima rivelata.
+      const hi = pickMode(key) === 'costly';
+      return [list.reduce((a, b) => ((hi ? costOfUnit(g, b) > costOfUnit(g, a) : costOfUnit(g, b) < costOfUnit(g, a)) ? b : a))];
+    }
+    case 'random':
+      return [atRandom(g, list)!];
+    case 'last':
+      return [list.reduce((a, b) => (b.order > a.order ? b : a))];
+  }
   return list;
 }
 
@@ -198,6 +301,191 @@ export function forTargets(
   };
   const idx = list.length === 1 ? 0 : g.decide[self.side](g, self.side, { title: `${self.name}: ${title}`, options, optional: false }, apply);
   if (idx >= 0 && idx < list.length) fn(g, self, list[idx]);
+}
+
+// ---------- Filtri sui bersagli e sulle carte degli inneschi ----------
+
+export const TARGET_FILTERS: Opt[] = [
+  { v: 'none', label: 'nessun filtro' },
+  { v: 'cost_le', label: 'con Costo N o meno' },
+  { v: 'cost_ge', label: 'con Costo N o più' },
+  { v: 'cost_eq', label: 'con Costo esattamente N' },
+  { v: 'cost_even', label: 'con Costo pari' },
+  { v: 'cost_odd', label: 'con Costo dispari' },
+  { v: 'pres_le', label: `con N ${W.pres} o meno` },
+  { v: 'pres_ge', label: `con N ${W.pres} o più` },
+  { v: 'boosted', label: `con più ${W.pres} di quella scritta` },
+  { v: 'weakened', label: `con meno ${W.pres} di quella scritta` },
+  { v: 'ongoing', label: 'con un effetto «Sempre»' },
+  { v: 'arrive', label: "con un «All'arrivo»" },
+  { v: 'endturn', label: 'con un effetto «A fine turno»' },
+  { v: 'no_fx', label: 'senza effetto (pedine comprese)' },
+  { v: 'created', label: 'create (pedine comprese)' },
+  { v: 'token', label: 'solo pedine' },
+  { v: 'card', label: 'niente pedine' },
+  { v: 'front', label: 'in prima linea' },
+  { v: 'back', label: 'in seconda linea' },
+  { v: 'new', label: 'arrivate in questo turno' },
+];
+/** I filtri che usano il numero N. */
+export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'pres_le', 'pres_ge'];
+
+/** Il filtro come complemento del bersaglio: «con Costo 3 o meno», «create da un effetto». */
+export function filterPhrase(kind: string, n: number, plural: boolean): string {
+  switch (kind) {
+    case 'cost_le':
+      return `con Costo ${n} o meno`;
+    case 'cost_ge':
+      return `con Costo ${n} o più`;
+    case 'cost_eq':
+      return `con Costo ${n}`;
+    case 'cost_even':
+      return 'con Costo pari';
+    case 'cost_odd':
+      return 'con Costo dispari';
+    case 'pres_le':
+      return `con ${n} ${W.pres} o meno`;
+    case 'pres_ge':
+      return `con ${n} ${W.pres} o più`;
+    case 'boosted':
+      return `con più ${W.pres} di quella scritta`;
+    case 'weakened':
+      return `con meno ${W.pres} di quella scritta`;
+    case 'ongoing':
+      return 'con un effetto «Sempre»';
+    case 'arrive':
+      return "con un «All'arrivo»";
+    case 'endturn':
+      return 'con un effetto «A fine turno»';
+    case 'no_fx':
+      return 'senza effetto';
+    case 'created':
+      return plural ? 'create da un effetto' : 'creata da un effetto';
+    case 'token':
+      return plural ? 'che sono pedine' : 'che è una pedina';
+    case 'card':
+      return plural ? 'che non sono pedine' : 'che non è una pedina';
+    case 'front':
+      return 'in prima linea';
+    case 'back':
+      return 'in seconda linea';
+    case 'new':
+      return plural ? 'arrivate in questo turno' : 'arrivata in questo turno';
+  }
+  return '';
+}
+
+function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
+  if (!fx) return false;
+  if (kind === 'arrive') return !!fx.arrive;
+  if (kind === 'endturn') return !!fx.endTurn;
+  return !!(
+    fx.ongoing ||
+    fx.zoneBonus ||
+    fx.zoneScale ||
+    fx.guard ||
+    fx.guardLoss ||
+    fx.playRule ||
+    fx.hides ||
+    fx.tieBreak ||
+    fx.nullifies ||
+    fx.capOpponents !== undefined ||
+    fx.doublesOngoing ||
+    fx.doublesArrive ||
+    fx.movable ||
+    fx.fixed
+  );
+}
+
+/** Una carta in gioco passa il filtro? presOf dà la sua Influenza (con o senza i «Sempre», secondo chi chiede). */
+export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: Unit) => number): boolean {
+  const cost = costOfUnit(g, u);
+  switch (kind) {
+    case 'none':
+    case '':
+      return true;
+    case 'cost_le':
+      return cost <= n;
+    case 'cost_ge':
+      return cost >= n;
+    case 'cost_eq':
+      return cost === n;
+    case 'cost_even':
+      return cost % 2 === 0;
+    case 'cost_odd':
+      return cost % 2 === 1;
+    case 'pres_le':
+      return presOf(u) <= n;
+    case 'pres_ge':
+      return presOf(u) >= n;
+    case 'boosted':
+      return presOf(u) > u.base;
+    case 'weakened':
+      return presOf(u) < u.base;
+    case 'ongoing':
+    case 'arrive':
+    case 'endturn':
+      return fxHas(fxOf(g, u), kind);
+    case 'no_fx':
+      return !u.code || u.silenced || !card(g, u.code).effects.some((e) => e.template !== 'none');
+    case 'created':
+      return !u.code || !!u.data.created;
+    case 'token':
+      return !u.code;
+    case 'card':
+      return !!u.code;
+    case 'front':
+      return isFrontLine(g, u);
+    case 'back':
+      return g.s.units.includes(u) && !isFrontLine(g, u);
+    case 'new':
+      return u.arrivedTurn === g.s.turn;
+  }
+  return false;
+}
+
+/** Una carta fuori dal tabellone (pescata, scartata) passa il filtro? Conta quello che c'è scritto. */
+export function codePasses(g: G, code: string, kind: string, n: number): boolean {
+  const c = g.db.cards[code];
+  if (!c) return false;
+  switch (kind) {
+    case 'none':
+    case '':
+      return true;
+    case 'cost_le':
+      return c.cost <= n;
+    case 'cost_ge':
+      return c.cost >= n;
+    case 'cost_eq':
+      return c.cost === n;
+    case 'cost_even':
+      return c.cost % 2 === 0;
+    case 'cost_odd':
+      return c.cost % 2 === 1;
+    case 'pres_le':
+      return c.presence <= n;
+    case 'pres_ge':
+      return c.presence >= n;
+    case 'ongoing':
+    case 'arrive':
+    case 'endturn':
+      return fxHas(g.db.fx[code] ?? null, kind);
+    case 'no_fx':
+      return !c.effects.some((e) => e.template !== 'none');
+    case 'card':
+      return true;
+  }
+  return false;
+}
+
+/** La carta di un evento (giocata, eliminata, pescata…) passa il filtro? */
+export function evPasses(g: G, ev: Ev, kind: string, n: number): boolean {
+  if (!kind || kind === 'none') return true;
+  if (ev.unit) {
+    const board = computeBoard(g);
+    return unitPasses(g, ev.unit, kind, n, (x) => board.pres.get(x.uid) ?? baseOf(g, x));
+  }
+  return ev.code ? codePasses(g, ev.code, kind, n) : false;
 }
 
 /** Prova un'opzione su una copia (usato dal bot per scegliere un rione, ecc.). */
@@ -245,6 +533,22 @@ export const CONDITIONS: Opt[] = [
   { v: 'front_line', label: 'se è in prima linea' },
   { v: 'back_line', label: 'se è in seconda linea' },
   { v: 'is_created', label: 'se è una carta creata' },
+  { v: 'self_boosted', label: `se ha più ${W.pres} di quella scritta` },
+  { v: 'hand_full', label: 'se hai la mano piena' },
+  { v: 'hand_empty', label: 'se non hai carte in mano' },
+  { v: 'hand_max1', label: 'se hai al massimo una carta in mano' },
+  { v: 'foe_hand_more', label: "se l'avversario ha più carte in mano di te" },
+  { v: 'spent_all', label: `se in questo turno hai speso tutti i ${W.dice}` },
+  { v: 'played_alone', label: 'se in questo turno hai giocato una sola carta' },
+  { v: 'played_3', label: 'se in questo turno hai giocato almeno 3 carte' },
+  { v: 'empty_zone', label: 'se hai un rione senza carte tue' },
+  { v: 'both_full', label: 'se questo rione è pieno da entrambe le parti' },
+  { v: 'foe_more_here', label: "se qui l'avversario ha più carte di te" },
+  { v: 'created_here', label: 'se qui hai una carta creata' },
+  { v: 'discarded_any', label: 'se hai scartato almeno una carta in questa partita' },
+  { v: 'own_elim_any', label: 'se una tua carta è stata eliminata in questa partita' },
+  { v: 'turn_even', label: 'nei turni pari' },
+  { v: 'turn_odd', label: 'nei turni dispari' },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
@@ -327,6 +631,38 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return inZone && !isFrontLine(g, self) && s.units.includes(self);
     case 'is_created':
       return !!self.data.created;
+    case 'self_boosted':
+      return s.units.includes(self) && baseOf(g, self) > self.base;
+    case 'hand_full':
+      return s.sides[mine].hand.length >= CONFIG.handLimit;
+    case 'hand_empty':
+      return s.sides[mine].hand.length === 0;
+    case 'hand_max1':
+      return s.sides[mine].hand.length <= 1;
+    case 'foe_hand_more':
+      return s.sides[foe].hand.length > s.sides[mine].hand.length;
+    case 'spent_all':
+      return s.sides[mine].spent > 0 && s.sides[mine].leftover === 0;
+    case 'played_alone':
+      return s.sides[mine].playedZones.length === 1;
+    case 'played_3':
+      return s.sides[mine].playedZones.length >= 3;
+    case 'empty_zone':
+      return Array.from({ length: CONFIG.zones }, (_, i) => i).some((i) => unitsIn(g, i, mine).length === 0);
+    case 'both_full':
+      return inZone && freeSlots(g, mine, z) <= 0 && freeSlots(g, foe, z) <= 0;
+    case 'foe_more_here':
+      return inZone && unitsIn(g, z, foe).length > unitsIn(g, z, mine).length;
+    case 'created_here':
+      return inZone && unitsIn(g, z, mine).some((u) => u !== self && (!u.code || !!u.data.created));
+    case 'discarded_any':
+      return s.sides[mine].discarded > 0;
+    case 'own_elim_any':
+      return s.sides[mine].eliminated.length > 0;
+    case 'turn_even':
+      return s.turn % 2 === 0;
+    case 'turn_odd':
+      return s.turn % 2 === 1;
   }
   if (key.startsWith('only_turn_')) return s.turn === Number(key.slice(10));
   if (key.startsWith('threat_')) {
@@ -363,10 +699,25 @@ export const COUNTS: Opt[] = [
   { v: 'created_any', label: 'tua carta creata in gioco, pedine comprese' },
   { v: 'created_played', label: 'carta creata che hai giocato in questa partita' },
   { v: 'created_hand', label: 'carta creata nella tua mano' },
+  { v: 'played_turn', label: 'altra carta che hai giocato in questo turno' },
+  { v: 'foe_hand', label: "carta nella mano dell'avversario" },
+  { v: 'deck', label: 'carta nel tuo mazzo' },
+  { v: 'own_front', label: 'tua carta in prima linea' },
+  { v: 'own_full_zones', label: 'rione dove hai tutti i posti pieni' },
+  { v: 'empty_zones', label: 'rione senza carte tue' },
+  { v: 'own_ongoing', label: 'altra tua carta con un effetto «Sempre»' },
+  { v: 'own_boosted', label: `altra tua carta con più ${W.pres} di quella scritta` },
+  { v: 'all_here', label: 'altra carta qui, tua o avversaria' },
+  { v: 'costlier_here', label: 'carta qui con un Costo più alto di questa' },
+  { v: 'charge_perm', label: `${W.die} in più per sempre che hai` },
+  { v: 'discarded', label: 'carta che hai scartato in questa partita' },
 ];
 
+/** I conteggi delle azioni: quelli di sempre più le carte colpite dall'effetto prima («se lo fai»). */
+export const ACT_COUNTS: Opt[] = [...COUNTS, { v: 'prev_hits', label: "carta colpita dall'effetto prima" }];
+
 export function countLabel(key: string): string {
-  return COUNTS.find((c) => c.v === key)?.label ?? key;
+  return ACT_COUNTS.find((c) => c.v === key)?.label ?? key;
 }
 
 export function count(g: G, self: Unit, key: string): number {
@@ -436,6 +787,44 @@ export function count(g: G, self: Unit, key: string): number {
       return s.sides[mine].createdPlayed;
     case 'created_hand':
       return s.sides[mine].hand.filter((h) => h.created).length;
+    case 'played_turn': {
+      const played = s.sides[mine].playedZones.length;
+      const selfNow = self.arrivedTurn === s.turn && !!self.code && s.sides[mine].playedCodes.includes(self.code) ? 1 : 0;
+      return Math.max(0, played - selfNow);
+    }
+    case 'foe_hand':
+      return s.sides[foe].hand.length;
+    case 'deck':
+      return s.sides[mine].deck.length;
+    case 'own_front':
+      return s.units.filter((u) => u.side === mine && isFrontLine(g, u)).length;
+    case 'own_full_zones': {
+      let n = 0;
+      for (let i = 0; i < CONFIG.zones; i++) if (!g.s.zones[i]?.destroyed && freeSlots(g, mine, i) <= 0) n++;
+      return n;
+    }
+    case 'empty_zones': {
+      let n = 0;
+      for (let i = 0; i < CONFIG.zones; i++) if (!g.s.zones[i]?.destroyed && unitsIn(g, i, mine).length === 0) n++;
+      return n;
+    }
+    case 'own_ongoing':
+      return s.units.filter((u) => u.side === mine && u !== self && unitPasses(g, u, 'ongoing', 0, (x) => baseOf(g, x))).length;
+    case 'own_boosted':
+      return s.units.filter((u) => u.side === mine && u !== self && baseOf(g, u) > u.base).length;
+    case 'all_here':
+      return inZone ? s.units.filter((u) => u.zone === z && u !== self).length : 0;
+    case 'costlier_here': {
+      if (!inZone) return 0;
+      const mineCost = costOfUnit(g, self);
+      return s.units.filter((u) => u.zone === z && u !== self && costOfUnit(g, u) > mineCost).length;
+    }
+    case 'charge_perm':
+      return s.sides[mine].chargePerm;
+    case 'discarded':
+      return s.sides[mine].discarded;
+    case 'prev_hits':
+      return g.rt.hits;
   }
   return 0;
 }

@@ -4,8 +4,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type Overrides } from '../data/catalog';
 import { CONFIG } from '../engine/config';
-import { specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
-import type { P } from '../engine/effects/helpers';
+import { LINKS, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
+import { FILTER_N, TARGET_FILTERS, type P } from '../engine/effects/helpers';
 import { MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { RARITY_NAMES, W } from '../engine/theme';
 import type { CardDef, EffectSpec, Rarity } from '../engine/types';
@@ -19,6 +19,11 @@ interface EditEffect {
   onCost: number;
   onEach: boolean;
   after: boolean;
+  /** Filtro sulla carta dell'innesco (solo per le reazioni). */
+  ef: string;
+  en: number;
+  /** Legame con l'effetto prima: 'none', 'then', 'else', 'or'. */
+  link: string;
 }
 
 const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'gameEnd'];
@@ -48,6 +53,9 @@ function fromSpec(spec: EffectSpec): EditEffect {
     onCost: spec.onCost ?? 0,
     onEach: !!spec.onEach,
     after: spec.after === 'objective',
+    ef: spec.ef ?? 'none',
+    en: spec.en ?? 3,
+    link: spec.link ?? 'none',
   };
 }
 
@@ -56,6 +64,10 @@ function toSpec(ed: EditEffect): EffectSpec {
   const spec: EffectSpec = { template: ed.template, params: { ...ed.params } };
   if (t?.act && ed.moment !== 'arrive') {
     spec.on = ed.moment === 'react' ? ed.trigger : ed.moment;
+    if (ed.moment === 'react' && ed.ef !== 'none' && TRIGGERS.find((tr) => tr.v === ed.trigger)?.filterable) {
+      spec.ef = ed.ef;
+      if (FILTER_N.includes(ed.ef)) spec.en = ed.en;
+    }
     if (ed.moment === 'activate') {
       spec.onCost = ed.onCost;
       if (ed.onEach) spec.onEach = true;
@@ -65,9 +77,27 @@ function toSpec(ed: EditEffect): EffectSpec {
   return spec;
 }
 
+/** Un effetto legato scatta con quello prima: ne copia momento, innesco, filtro e costo di attivazione. */
+function toSpecs(effects: EditEffect[]): EffectSpec[] {
+  const out: EffectSpec[] = [];
+  effects.forEach((ed, i) => {
+    const spec = toSpec(ed);
+    const prev = out[i - 1];
+    if (i > 0 && ed.link !== 'none' && prev && TEMPLATES[ed.template]?.act) {
+      for (const k of ['on', 'ef', 'en', 'onCost', 'onEach', 'after'] as const) delete spec[k];
+      for (const k of ['on', 'ef', 'en', 'onCost', 'onEach', 'after'] as const) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
+      spec.link = ed.link as EffectSpec['link'];
+    }
+    out.push(spec);
+  });
+  return out;
+}
+
+const isLinked = (effects: EditEffect[], i: number) => i > 0 && effects[i].link !== 'none' && !!TEMPLATES[effects[i - 1].template]?.act;
+
 function newEffect(): EditEffect {
   const t = TEMPLATES.give;
-  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false };
+  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, link: 'none' };
 }
 
 export function Editor({ overrides, onChange, onBack }: { overrides: Overrides; onChange: (o: Overrides) => void; onBack: () => void }) {
@@ -193,7 +223,7 @@ function CardForm({
   const [cost, setCost] = useState(card.cost);
   const [presence, setPresence] = useState(card.presence);
   const [effects, setEffects] = useState<EditEffect[]>(card.effects.filter((e) => e.template !== 'none').map(fromSpec));
-  const specs = effects.map(toSpec);
+  const specs = toSpecs(effects);
   const error = validateCardNumbers(cost, presence) ?? validateEffects(specs);
   const preview: CardDef = { ...card, cost, presence, effects: specs };
   const band = BANDS[card.rarity];
@@ -210,6 +240,11 @@ function CardForm({
     update(i, { moment: m, template: tid, params: keep ? cur.params : withDefaults(TEMPLATES[tid], {}) });
   };
   const setTemplate = (i: number, tid: string) => update(i, { template: tid, params: withDefaults(TEMPLATES[tid], {}) });
+  const setLink = (i: number, link: string) => {
+    const cur = effects[i];
+    if (link !== 'none' && !TEMPLATES[cur.template]?.act) update(i, { link, template: 'give', params: withDefaults(TEMPLATES.give, {}) });
+    else update(i, { link });
+  };
 
   return (
     <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -247,9 +282,12 @@ function CardForm({
 
       {effects.map((ed, i) => {
         const t = TEMPLATES[ed.template];
-        const color = MOMENTS[ed.moment].color;
-        const sp = toSpec(ed);
+        const linked = isLinked(effects, i);
+        const shownMoment = linked ? effects[i - 1].moment : ed.moment;
+        const color = MOMENTS[shownMoment].color;
+        const sp = specs[i];
         const txt = specText(sp);
+        const canLink = i > 0 && !!TEMPLATES[effects[i - 1].template]?.act;
         return (
           <div key={i} className="effect-box" style={{ borderLeftColor: color }}>
             <div className="row wrap">
@@ -262,6 +300,20 @@ function CardForm({
               </button>
             </div>
             <div className="params">
+              {canLink && (
+                <label className="field">
+                  <span>Legato all'effetto {i}</span>
+                  <select value={linked ? ed.link : 'none'} onChange={(e) => setLink(i, e.target.value)}>
+                    <option value="none">No, è un effetto a parte</option>
+                    {LINKS.map((l) => (
+                      <option key={l.v} value={l.v}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {!linked && (
               <label className="field">
                 <span>Momento</span>
                 <select value={ed.moment} onChange={(e) => setMoment(i, e.target.value as MomentKey)}>
@@ -272,7 +324,8 @@ function CardForm({
                   ))}
                 </select>
               </label>
-              {ed.moment === 'react' && TEMPLATES[ed.template]?.act && (
+              )}
+              {!linked && ed.moment === 'react' && TEMPLATES[ed.template]?.act && (
                 <label className="field">
                   <span>Quando scatta</span>
                   <select value={ed.trigger} onChange={(e) => update(i, { trigger: e.target.value })}>
@@ -284,17 +337,35 @@ function CardForm({
                   </select>
                 </label>
               )}
+              {!linked && ed.moment === 'react' && TEMPLATES[ed.template]?.act && TRIGGERS.find((tr) => tr.v === ed.trigger)?.filterable && (
+                <label className="field">
+                  <span>Solo se quella carta è…</span>
+                  <select value={ed.ef} onChange={(e) => update(i, { ef: e.target.value })}>
+                    {TARGET_FILTERS.map((f) => (
+                      <option key={f.v} value={f.v}>
+                        {f.v === 'none' ? 'qualsiasi carta' : f.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {!linked && ed.moment === 'react' && FILTER_N.includes(ed.ef) && TRIGGERS.find((tr) => tr.v === ed.trigger)?.filterable && (
+                <label className="field">
+                  <span>N del filtro (0–12)</span>
+                  <input type="number" min={0} max={12} value={ed.en} onChange={(e) => update(i, { en: Number(e.target.value) })} />
+                </label>
+              )}
               <label className="field">
                 <span>Modello</span>
                 <select value={ed.template} onChange={(e) => setTemplate(i, e.target.value)}>
-                  {templatesFor(ed.moment).map((tt) => (
+                  {(linked ? templatesFor(shownMoment).filter((tt) => tt.act) : templatesFor(ed.moment)).map((tt) => (
                     <option key={tt.id} value={tt.id}>
                       {tt.label}
                     </option>
                   ))}
                 </select>
               </label>
-              {ed.moment === 'activate' && (
+              {!linked && ed.moment === 'activate' && (
                 <>
                   <label className="field">
                     <span>Costo di attivazione (0–6)</span>
@@ -309,7 +380,7 @@ function CardForm({
                   </label>
                 </>
               )}
-              {t?.params.map((d) => (
+              {t?.params.filter((d) => !d.showIf || d.showIf(ed.params)).map((d) => (
                 <label key={d.key} className="field">
                   <span>
                     {d.label}
@@ -323,6 +394,14 @@ function CardForm({
                       value={Number(ed.params[d.key])}
                       onChange={(e) => update(i, { params: { ...ed.params, [d.key]: Number(e.target.value) } })}
                     />
+                  ) : d.type === 'card' ? (
+                    <select value={String(ed.params[d.key])} onChange={(e) => update(i, { params: { ...ed.params, [d.key]: e.target.value } })}>
+                      {CARDS.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.name} ({c.code})
+                        </option>
+                      ))}
+                    </select>
                   ) : (
                     <select value={String(ed.params[d.key])} onChange={(e) => update(i, { params: { ...ed.params, [d.key]: e.target.value } })}>
                       {d.options!.map((o) => (
@@ -335,7 +414,7 @@ function CardForm({
                 </label>
               ))}
             </div>
-            {ed.moment !== 'objective' && (
+            {!linked && ed.moment !== 'objective' && (
               <label className="row small" style={{ opacity: hasObjective ? 1 : 0.5 }}>
                 <input type="checkbox" checked={ed.after} disabled={!hasObjective && !ed.after} onChange={(e) => update(i, { after: e.target.checked })} />
                 Solo dopo l'obiettivo {hasObjective ? '' : '(serve un Obiettivo fra gli effetti)'}

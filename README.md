@@ -11,7 +11,7 @@ restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 97 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 115 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -23,6 +23,17 @@ restano salvati sul dispositivo (localStorage).
   mano o nel mazzo; cambio di lato; Imprevisti sostituiti o scambiati; mazzi riordinati o consumati; «All'arrivo» ripetuti
   o doppi; unione di due carte; Orda; carte «Spostabili» che sposti tu; prima e seconda linea; effetti a inizio partita
   e condizioni «nel turno N».
+- **Filtri e condizioni**: ogni bersaglio si può filtrare («Solo carte…»: per Costo, per Influenza, con un certo effetto,
+  create, rinforzate o indebolite, in prima o seconda linea, arrivate in questo turno), anche la carta che fa scattare una
+  reazione; ogni effetto può avere una condizione; bersagli nuovi (la più economica o la più costosa, l'ultima arrivata,
+  negli altri rioni, di chiunque) e destinazioni nuove (al centro, a sinistra, a destra, dove hai meno Influenza, dove ci
+  sono meno carte).
+- **Per ogni, mazzi, carte precise, effetti legati**: ogni azione può ripetersi «una volta per ogni…» (carte in mano,
+  carte giocate nel turno, rioni pieni, carte colpite dall'effetto prima…); azioni sui mazzi, tuoi o dell'avversario
+  (cambiare Costo e Influenza delle carte ancora coperte, rubare Influenza, pescare o prendere la carta più economica,
+  esiliare, scartare, spostare in cima o in fondo, copiare in mano); «una carta precisa» del catalogo invece che a caso
+  (crea, mette nel mazzo, mette in gioco, trasforma); effetti legati a quello prima: «Se lo fai», «Altrimenti», «Oppure»
+  (scegli tu).
 - **EDITOR**: per ogni carta Costo, Influenza e fino a 3 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 

@@ -144,6 +144,33 @@ export function Guide({ compact }: { compact?: boolean }) {
           <span>La carta prende l'{W.pres} (e se detto il testo) di un'altra tua carta nello stesso {W.zone}, che esce dal gioco senza essere eliminata.</span>
           <b>Orda</b>
           <span>Una tua {W.token} «Orda» che cresce: se non c'è, il primo «Orda +N» la crea da 0 in un altro {W.zone}.</span>
+          <b>Filtri</b>
+          <span>
+            «Con Costo 2 o meno», «in prima linea», «create da un effetto»…: l'effetto sceglie solo fra le carte che passano il filtro. Su
+            «quella carta» o sull'innesco di un «Quando…» vuol dire: solo se la carta è così.
+          </span>
+          <b>Più economica / più costosa</b>
+          <span>Conta il Costo scritto; a parità vince la carta arrivata prima. Le pedine costano 0.</span>
+          <b>Ultima arrivata</b>
+          <span>La carta entrata in gioco più di recente, giocata, creata o messa in gioco da un effetto.</span>
+          <b>Rinforzata / indebolita</b>
+          <span>Ha più (o meno) {W.pres} di quella scritta, per bonus, malus o Imprevisti.</span>
+          <b>Alla sua sinistra / destra</b>
+          <span>Il {W.zone} accanto a quello della carta che si sposta; se non c'è o è pieno, la carta resta dov'è.</span>
+          <b>Una volta per ogni…</b>
+          <span>L'effetto si ripete tante volte quante dice il conteggio, contato quando comincia (al massimo 10 volte).</span>
+          <b>Carte nel mazzo</b>
+          <span>
+            Un bonus o un malus a una carta ancora nel mazzo resta coperto: lo vedi quando la peschi, ed entra in gioco con lei. La carta
+            «in cima» è la prossima che peschi.
+          </span>
+          <b>Se lo fai / Altrimenti</b>
+          <span>
+            «Se lo fai» scatta solo se l'effetto prima ha cambiato qualcosa (ha eliminato, pescato, dato {W.pres}…); «Altrimenti» solo se
+            non ha cambiato niente. «Per ogni carta colpita dall'effetto prima» conta le carte che quell'effetto ha toccato.
+          </span>
+          <b>Scegli: … oppure …</b>
+          <span>Quando l'effetto scatta, chi ha giocato la carta sceglie una delle due strade.</span>
         </div>
       </section>
       <section>

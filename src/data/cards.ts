@@ -1,6 +1,8 @@
-// Il catalogo di Alea: 97 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
+// Il catalogo di Alea: 115 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
 // 8 (C21–C23, B21–B23, V21–V22) portano giocate obbligate e segni sulle carte in mano;
-// le ultime 29 (C24–C32, B24–B32, V23–V33) mostrano le meccaniche aggiunte dopo (copie, fusione, Orda, linee…).
+// 29 (C24–C32, B24–B32, V23–V33) mostrano le meccaniche aggiunte dopo (copie, fusione, Orda, linee…);
+// 9 (C33–C35, B33–B35, V34–V36) usano filtri sui bersagli, condizioni, bersagli e destinazioni nuovi;
+// le ultime 9 (C36–C38, B36–B38, V37–V39) usano «per ogni», i mazzi, una carta precisa ed effetti legati.
 // Costo, Influenza ed effetti sono il punto di partenza: si ritoccano dall’EDITOR.
 // Taratura iniziale col simulatore (800 partite, seme 2): Rame +1, Oro +2, Ossidiana +2 di Influenza rispetto alla tabella.
 // Abilità nell'ordine: Forza Velocità Resistenza | Intelletto Volontà Percezione | Fortuna Magia Psiche | Combattimento Tecnologia Furtività
@@ -358,4 +360,64 @@ export const CARDS: CardDef[] = [
   c('V33', 'Ciarlatana Fortunata', 'Il suo momento è adesso', 'neutral', 3, [3, 5, 4, 6, 5, 6, 9, 5, 6, 3, 4, 5], 2, 2,
     [e('give', { target: 'self', amount: 4, cond: 'only_turn_2' })],
     'Vende elisir che funzionano solo il martedì. Oggi, per fortuna, è martedì.'),
+  // Filtri, condizione su ogni effetto, bersagli e destinazioni nuovi.
+  c('C33', 'Mecenate delle Botteghe', 'Crede nei piccoli', 'hero', 2, [3, 4, 5, 7, 7, 7, 6, 3, 5, 2, 5, 3], 2, 3,
+    [e('give', { target: 'event_unit', amount: 2, tf: 'cost_le', tn: 2 }, { on: 'own_play_here' })],
+    'Compra sempre dalla bottega più piccola del vicolo. Dice che è lì che nascono le idee.'),
+  c('C34', 'Capitano della Guardia', 'Il primo a farsi avanti', 'hero', 3, [8, 6, 8, 5, 7, 6, 4, 2, 3, 8, 4, 3], 3, 5,
+    [e('o_buff', { scope: 'here', amount: 2, filter: 'all', tf: 'front' })],
+    'Non chiede mai ai suoi di andare dove lui non è già stato.'),
+  c('C35', "Maestra d'Armi", 'Corregge la postura', 'hero', 1, [6, 6, 6, 5, 6, 6, 4, 2, 3, 7, 3, 4], 2, 2,
+    [e('give', { target: 'own_last', amount: 2 })],
+    'Ti guarda tirare un colpo, sospira, e ti sistema il gomito. Il secondo va meglio.'),
+
+  c('B33', 'Spazzino del Porto', 'Pulisce le banchine', 'villain', 4, [7, 5, 7, 4, 6, 6, 5, 2, 4, 7, 4, 6], 4, 8,
+    [e('eliminate', { target: 'foe_all_here', tf: 'cost_le', tn: 1 })],
+    'All’alba le banchine sono pulite. Nessuno chiede dove finisca quello che raccoglie.'),
+  c('B34', 'Esattore dei Ricchi', 'Comincia dal palazzo più alto', 'villain', 2, [4, 5, 5, 7, 6, 7, 6, 3, 5, 4, 5, 7], 3, 5,
+    [e('take', { target: 'foe_costliest_any', amount: 3 })],
+    'Bussa prima alle porte con le maniglie d’oro. Le altre possono aspettare.'),
+  c('B35', 'Contabile Precisa', 'Non avanza un soldo', 'villain', 2, [3, 4, 4, 8, 6, 7, 5, 3, 5, 2, 6, 5], 2, 4,
+    [e('draw', { n: 1, cond: 'spent_all' })],
+    'I conti tornano sempre, fino all’ultimo dado. Il resto lo mette via per domani.'),
+
+  c('V34', 'Sentinella Solitaria', 'Veglia dove non c’è nessuno', 'neutral', 3, [6, 5, 7, 5, 8, 8, 5, 3, 5, 6, 4, 6], 3, 4,
+    [e('double', { target: 'self', mode: 'double', cond: 'no_foe_here' })],
+    'Sceglie sempre la torre più lontana. Lassù, da sola, sembra più grande.'),
+  c('V35', 'Mendicante Astuta', 'Meno ha, più ottiene', 'neutral', 2, [3, 6, 5, 6, 6, 8, 8, 3, 6, 3, 3, 7], 2, 2,
+    [e('o_cond', { amount: 4, cond: 'hand_max1' })],
+    'Tende la mano vuota con un sorriso. Torna a casa sempre con qualcosa.'),
+  c('V36', 'Vento di Tramontana', 'Spinge tutto verso il mare', 'neutral', 3, [5, 8, 5, 5, 6, 6, 6, 6, 5, 3, 3, 4], 3, 5,
+    [e('move_foe', { target: 'foe_strongest_here', dest: 'right' })],
+    'Quando soffia da nord, perfino le insegne cambiano bottega.'),
+  // «Per ogni» su tutte le azioni, azioni sui mazzi, carta precisa, effetti legati.
+  c('C36', 'Capo dei Lampionai', 'Ogni sera una luce in più', 'hero', 2, [5, 5, 6, 6, 7, 7, 5, 3, 4, 4, 5, 3], 3, 5,
+    [e('deck_add', { what: 'card', code: 'C01', n: 2, side: 'own', where: 'shuffle' })],
+    'Insegna il mestiere a chiunque abbia una scala e un po’ di pazienza. Le strade, intanto, si accendono.'),
+  c('C37', 'Levatrice del Borgo', 'Aiuta chi deve arrivare', 'hero', 2, [3, 5, 5, 7, 8, 7, 6, 4, 6, 2, 4, 3], 2, 4,
+    [e('deck_buff', { side: 'own', which: 'top', what: 'pres_up', n: 3 })],
+    'Conosce ogni casa del borgo da prima che ci abitasse qualcuno.'),
+  c('C38', 'Sergente Paterno', 'Uno per ciascuno', 'hero', 3, [7, 5, 7, 5, 8, 6, 4, 2, 4, 7, 3, 3], 3, 4,
+    [e('give', { target: 'own_random_any', amount: 1, each: 'hand', eachMax: 4 })],
+    'Ha una parola buona per ogni recluta, e un nome per ognuna.'),
+
+  c('B36', 'Ladra di Carte', 'Sfila dal mazzo altrui', 'villain', 3, [3, 8, 4, 6, 5, 7, 7, 3, 4, 3, 5, 8], 3, 5,
+    [e('deck_draw', { side: 'foe', which: 'top' })],
+    'Al tavolo da gioco nessuno la vede muovere le mani. Poi manca sempre una carta.'),
+  c('B37', 'Sicario Spietato', 'Non guarda in faccia nessuno', 'villain', 4, [8, 6, 6, 4, 7, 6, 4, 2, 5, 8, 3, 7], 4, 7,
+    [e('eliminate', { target: 'own_weakest_here' }), e('give', { target: 'self', amount: 6 }, { link: 'then' })],
+    'Non fa differenza fra amici e nemici. Il più debole della banda lo sa, e gli sta lontano.'),
+  c('B38', 'Usuraio del Molo', 'Presta oggi, prende domani', 'villain', 2, [3, 4, 4, 7, 6, 6, 6, 3, 5, 3, 4, 6], 2, 3,
+    [e('deck_buff', { side: 'foe', which: 'top', what: 'steal', n: 2 })],
+    'Il suo libro dei debiti è più spesso dei registri del porto. E più preciso.'),
+
+  c('V37', 'Equilibrista Indecisa', 'Un passo avanti o uno indietro', 'neutral', 2, [4, 7, 4, 5, 5, 6, 7, 4, 5, 3, 3, 5], 2, 3,
+    [e('give', { target: 'self', amount: 3 }), e('draw', { n: 1 }, { link: 'or' })],
+    'Sulla fune ci sta benissimo. È a terra che non sa mai da che parte andare.'),
+  c('V38', 'Lettrice di Fondi', 'Il caffè non mente', 'neutral', 3, [3, 4, 4, 7, 6, 8, 7, 6, 7, 2, 3, 4], 3, 5,
+    [e('draw', { n: 1, cond: 'winning_here' }), e('give', { target: 'self', amount: 2 }, { link: 'else' })],
+    'Gira la tazza, guarda il fondo e sorride. Qualunque cosa veda, a te costa una moneta.'),
+  c('V39', 'Copista Minuta', 'Trova sempre il foglio giusto', 'neutral', 1, [2, 4, 3, 7, 5, 7, 5, 3, 4, 2, 5, 4], 1, 1,
+    [e('deck_draw', { side: 'own', which: 'cheapest' })],
+    'Ha copiato tanti registri che sa a memoria dove sta ogni riga.'),
 ];

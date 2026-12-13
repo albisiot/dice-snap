@@ -35,7 +35,16 @@ export interface EffectSpec {
   onCost?: number;
   /** Per on = 'activate': si può usare ogni turno invece che una volta per partita. */
   onEach?: boolean;
+  /** Per le reazioni: scatta solo se la carta dell'evento passa questo filtro (es. 'cost_le'). */
+  ef?: string;
+  /** Il numero N del filtro sull'evento. */
+  en?: number;
   after?: 'objective';
+  /**
+   * Legame con l'effetto prima (stesso momento): «then» = se lo fai, «else» = altrimenti,
+   * «or» = oppure (chi gioca la carta sceglie quale dei due).
+   */
+  link?: 'then' | 'else' | 'or';
 }
 
 export interface CardDef {
@@ -150,6 +159,16 @@ export interface SideState {
   createdDeck: string[];
   /** Carte create che hai giocato in questa partita. */
   createdPlayed: number;
+  /**
+   * Modifiche alle carte ancora nel mazzo (Costo e Influenza), per codice: la k-esima copia dall'alto
+   * ha la k-esima modifica. Quando la carta esce dal mazzo la modifica va con lei.
+   */
+  deckMods?: Record<string, DeckMod[]>;
+}
+
+export interface DeckMod {
+  c: number;
+  p: number;
 }
 
 export interface LogLine {
@@ -313,6 +332,11 @@ export interface Runtime {
   repeating: number;
   quiet: boolean;
   frames: Frame[] | null;
+  /** Eventi nati direttamente da un effetto (non dalle reazioni), per «se lo fai» e «per ogni carta colpita». */
+  trace: Ev[] | null;
+  traceDepth: number;
+  /** Carte colpite dall'effetto precedente della stessa carta (per «per ogni carta colpita»). */
+  hits: number;
 }
 
 export interface Db {

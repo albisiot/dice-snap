@@ -1,11 +1,18 @@
 // Dalle specifiche salvate ({ template, params, on?, after? }) agli effetti del motore,
 // più il testo per i giocatori e il controllo dei limiti (lo stesso usato dall'EDITOR).
 import { CONFIG } from '../config';
-import { objDone } from '../core';
+import { findUnit, objDone } from '../core';
 import { W } from '../theme';
-import type { CardDef, Db, EffectSpec, G, Side, Threat, Unit, ZoneEffect } from '../types';
-import type { P } from './helpers';
-import { MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from './templates';
+import type { CardDef, Db, EffectSpec, Ev, G, Side, Threat, Unit, ZoneEffect } from '../types';
+import { FILTER_N, TARGET_FILTERS, cond, evPasses, str, type P } from './helpers';
+import { CARD_CODES, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+
+/** I legami fra un effetto e quello prima. */
+export const LINKS: { v: 'then' | 'else' | 'or'; label: string; prefix: string }[] = [
+  { v: 'then', label: "Se lo fai: solo se l'effetto prima ha fatto qualcosa", prefix: 'Se lo fai, ' },
+  { v: 'else', label: "Altrimenti: solo se l'effetto prima non ha fatto niente", prefix: 'Altrimenti, ' },
+  { v: 'or', label: 'Oppure: chi gioca la carta sceglie uno dei due', prefix: 'Oppure ' },
+];
 
 export function withDefaults(t: TemplateDef, params: Record<string, number | string> = {}): P {
   const p: P = {};
@@ -34,6 +41,7 @@ export function specLabel(spec: EffectSpec): string {
       const parts = [cost > 0 ? `${cost} ${cost === 1 ? W.die : W.dice}` : 'gratis', spec.onEach ? 'ogni turno' : 'una volta'];
       return `Attiva (${parts.join(', ')})`;
     }
+    if (TRIGGERS.some((t) => t.v === spec.on)) return triggerLabel(spec.on, spec.ef, spec.en);
     return ON_MOMENTS.find((m) => m.v === spec.on)?.label ?? spec.on;
   }
   return MOMENTS[t.moment].label;
@@ -45,23 +53,45 @@ export interface SpecText {
   color: string;
   body: string;
   after: boolean;
+  /** Legato all'effetto prima («Se lo fai, …», «Altrimenti, …», «Oppure …»). */
+  link?: 'then' | 'else' | 'or';
 }
 
 export function specText(spec: EffectSpec): SpecText {
   const t = TEMPLATES[spec.template];
   const moment = specMoment(spec);
   if (!t) return { moment: 'none', label: '?', color: MOMENTS.none.color, body: `Modello sconosciuto: ${spec.template}`, after: false };
+  const body = t.text(withDefaults(t, spec.params));
+  const link = LINKS.find((l) => l.v === spec.link);
   return {
     moment,
     label: specLabel(spec),
     color: MOMENTS[moment].color,
-    body: t.text(withDefaults(t, spec.params)),
+    body: link ? link.prefix + lowerFirst(body) : body,
     after: spec.after === 'objective',
+    ...(link ? { link: link.v } : {}),
   };
 }
 
+/** Gli effetti legati si leggono attaccati a quello prima: «Elimina … Se lo fai, +3 …». */
 export function cardTexts(c: CardDef): SpecText[] {
-  return c.effects.filter((e) => e.template !== 'none').map(specText);
+  const out: SpecText[] = [];
+  const list = c.effects.filter((e) => e.template !== 'none');
+  list.forEach((e, i) => {
+    const txt = specText(e);
+    const prev = out[out.length - 1];
+    if (!txt.link || i === 0 || !prev) {
+      out.push({ ...txt, link: undefined });
+      return;
+    }
+    if (txt.link === 'or') {
+      const own = TEMPLATES[e.template];
+      const body = own ? own.text(withDefaults(own, e.params)) : txt.body;
+      const head = prev.body.startsWith('Scegli: ') ? prev.body : `Scegli: ${lowerFirst(prev.body)}`;
+      prev.body = `${head.replace(/\.$/, '')}; oppure ${lowerFirst(body)}`;
+    } else prev.body = `${prev.body} ${txt.body}`;
+  });
+  return out;
 }
 
 export function cardPlainText(c: CardDef): string {
@@ -85,13 +115,22 @@ export function validateSpec(spec: EffectSpec): string | null {
     if (d.type === 'int') {
       if (typeof v !== 'number' || !Number.isInteger(v)) return `«${d.label}» deve essere un numero intero.`;
       if (v < (d.min ?? -Infinity) || v > (d.max ?? Infinity)) return `«${d.label}» deve stare fra ${d.min} e ${d.max}.`;
+    } else if (d.type === 'card') {
+      if (typeof v !== 'string' || !CARD_CODES.has(v)) return `Carta sconosciuta per «${d.label}»: ${v}.`;
     } else if (!d.options!.some((o) => o.v === v)) return `Valore non ammesso per «${d.label}»: ${v}.`;
   }
+  if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
   if (spec.on !== undefined && spec.on !== 'arrive') {
     if (!t.act) return `${t.label}: solo i modelli «All'arrivo» possono scattare in altri momenti.`;
     if (!ON_MOMENTS.some((m) => m.v === spec.on)) return `Momento sconosciuto: ${spec.on}.`;
   }
   if (spec.onCost !== undefined && (!Number.isInteger(spec.onCost) || spec.onCost < 0 || spec.onCost > 6)) return 'Il costo di attivazione va da 0 a 6.';
+  if (spec.ef !== undefined && spec.ef !== 'none') {
+    const trig = TRIGGERS.find((x) => x.v === spec.on);
+    if (!trig?.filterable) return 'Il filtro sulla carta vale solo per le reazioni a una carta (giocata, eliminata, pescata…).';
+    if (!TARGET_FILTERS.some((f) => f.v === spec.ef)) return `Filtro sconosciuto: ${spec.ef}.`;
+    if (FILTER_N.includes(spec.ef) && (!Number.isInteger(spec.en) || spec.en! < 0 || spec.en! > 12)) return 'Il numero del filtro va da 0 a 12.';
+  }
   if (spec.after !== undefined && spec.after !== 'objective') return 'Valore di «after» non ammesso.';
   return null;
 }
@@ -103,12 +142,33 @@ export function validateEffects(effects: EffectSpec[]): string | null {
     const err = validateSpec(e);
     if (err) return err;
   }
+  for (let i = 0; i < effects.length; i++) {
+    const e = effects[i];
+    if (e.link === undefined) continue;
+    if (i === 0) return "Il primo effetto non può essere legato a quello prima.";
+    const prev = effects[i - 1];
+    if (!isActionTemplate(e.template) || !isActionTemplate(prev.template)) return "Si possono legare solo due azioni (i modelli «All'arrivo», anche spostati in altri momenti).";
+    if (!sameMoment(prev, e)) return `L'effetto ${i + 1} è legato a quello prima: deve scattare nello stesso momento.`;
+  }
   const moments = effects.map(specMoment);
   if (moments.filter((m) => m === 'objective').length > 1) return 'Al massimo un Obiettivo per carta.';
-  if (moments.filter((m) => m === 'activate').length > 1) return 'Al massimo un «Attiva» per carta.';
+  if (moments.filter((m, i) => m === 'activate' && !effects[i].link).length > 1) return 'Al massimo un «Attiva» per carta.';
   if (effects.some((e) => e.after === 'objective') && !moments.includes('objective')) return '«Solo dopo l\'obiettivo» richiede un Obiettivo fra gli effetti della carta.';
   if (effects.some((e) => e.after === 'objective' && specMoment(e) === 'objective')) return "L'Obiettivo non può dipendere da sé stesso.";
   return null;
+}
+
+/** Due effetti scattano insieme: stesso momento, stesso innesco e filtro, stesso costo di attivazione. */
+export function sameMoment(a: EffectSpec, b: EffectSpec): boolean {
+  const en = (e: EffectSpec) => (e.ef && FILTER_N.includes(e.ef) ? (e.en ?? 0) : 0);
+  return (
+    (a.on ?? 'arrive') === (b.on ?? 'arrive') &&
+    (a.ef ?? 'none') === (b.ef ?? 'none') &&
+    en(a) === en(b) &&
+    (a.onCost ?? 0) === (b.onCost ?? 0) &&
+    !!a.onEach === !!b.onEach &&
+    a.after === b.after
+  );
 }
 
 export function validateCardNumbers(cost: number, presence: number): string | null {
@@ -119,11 +179,11 @@ export function validateCardNumbers(cost: number, presence: number): string | nu
 
 // ---------- Compilazione ----------
 
-function partOf(spec: EffectSpec): ZoneEffect {
+function partOf(spec: EffectSpec, groupAct?: ActFn): ZoneEffect {
   const t = TEMPLATES[spec.template];
   const p = withDefaults(t, spec.params);
   if (t.act) {
-    const act = t.act(p);
+    const act = groupAct ?? t.act(p);
     const on = spec.on ?? 'arrive';
     switch (on) {
       case 'arrive':
@@ -134,11 +194,21 @@ function partOf(spec: EffectSpec): ZoneEffect {
         return { startTurn: (g, u) => act(g, u) };
       case 'gameEnd':
         return { gameEnd: (g, u) => act(g, u) };
-      case 'activate':
-        return { activate: (g, u) => act(g, u), activateCost: spec.onCost ?? 0, activateEachTurn: !!spec.onEach };
+      case 'activate': {
+        // Con una condizione si può attivare solo quando è vera (niente Dadi spesi a vuoto).
+        const k = t.params.some((d) => d.key === 'cond') ? str(p, 'cond') : '';
+        return {
+          activate: (g, u) => act(g, u),
+          activateCost: spec.onCost ?? 0,
+          activateEachTurn: !!spec.onEach,
+          ...(k && k !== 'always' ? { canActivate: (g: G, u: Unit) => cond(g, u, k) } : {}),
+        };
+      }
       default: {
         const trig = TRIGGERS.find((x) => x.v === on)!;
-        return { react: (g, u, ev) => (trig.test(g, u, ev) ? act(g, u, ev) : undefined) };
+        const ef = trig.filterable && spec.ef && spec.ef !== 'none' ? spec.ef : '';
+        const en = spec.en ?? 0;
+        return { react: (g, u, ev) => (trig.test(g, u, ev) && (!ef || evPasses(g, ev, ef, en)) ? act(g, u, ev) : undefined) };
       }
     }
   }
@@ -267,14 +337,110 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
   return fx;
 }
 
+// ---------- Effetti legati («se lo fai», «altrimenti», «oppure») ----------
+
+/** Lo stato che conta per capire se un effetto «ha fatto qualcosa» (senza registro e sorte). */
+function signature(g: G): string {
+  const s = g.s;
+  return JSON.stringify([s.units, s.sides, s.marks, s.zones, s.threats, s.lastTurn, s.revealed, s.peeked]);
+}
+
+/** Esegue un'azione e dice se ha cambiato qualcosa e quante carte ha colpito (questa esclusa). */
+function traced(g: G, self: Unit, run: () => void): { did: boolean; hits: number } {
+  const rt = g.rt;
+  const before = signature(g);
+  const oldTrace = rt.trace;
+  const oldDepth = rt.traceDepth;
+  const trace: Ev[] = [];
+  rt.trace = trace;
+  rt.traceDepth = rt.depth;
+  try {
+    run();
+  } finally {
+    rt.trace = oldTrace;
+    rt.traceDepth = oldDepth;
+  }
+  if (oldTrace && oldDepth === rt.depth) oldTrace.push(...trace);
+  const units = new Set<number>();
+  let cards = 0;
+  for (const e of trace) {
+    if (e.unit) {
+      if (e.unit.uid !== self.uid) units.add(e.unit.uid);
+    } else if (e.code) cards++;
+  }
+  return { did: trace.length > 0 || signature(g) !== before, hits: units.size + cards };
+}
+
+/** L'evento rifatto sulla copia della partita (per le simulazioni del bot): niente oggetti dell'originale. */
+function evOn(g2: G, ev?: Ev): Ev | undefined {
+  if (!ev?.unit) return ev;
+  return { ...ev, unit: findUnit(g2, ev.unit.uid) ?? structuredClone(ev.unit) };
+}
+
+/** Un gruppo di effetti legati diventa una sola azione: «A. Se lo fai, B. Altrimenti, C.» o «Scegli: A; oppure B». */
+function groupAct(group: EffectSpec[]): ActFn {
+  const acts = group.map((e) => {
+    const t = TEMPLATES[e.template];
+    return t.act!(withDefaults(t, e.params));
+  });
+  const labels = group.map((e) => {
+    const t = TEMPLATES[e.template];
+    return t.text(withDefaults(t, e.params));
+  });
+  const segs: { when: 'always' | 'then' | 'else'; opts: number[] }[] = [];
+  group.forEach((e, k) => {
+    if (k > 0 && e.link === 'or') segs[segs.length - 1].opts.push(k);
+    else segs.push({ when: k === 0 ? 'always' : e.link === 'else' ? 'else' : 'then', opts: [k] });
+  });
+  return (g, self, ev) => {
+    const saved = g.rt.hits;
+    let did = false;
+    try {
+      for (const seg of segs) {
+        if (seg.when === 'then' && !did) continue;
+        if (seg.when === 'else' && did) continue;
+        let pick = seg.opts[0];
+        if (seg.opts.length > 1) {
+          const idx = g.decide[self.side](
+            g,
+            self.side,
+            { title: `${self.name}: quale effetto?`, options: seg.opts.map((o) => ({ label: labels[o] })), optional: false },
+            (g2, i) => {
+              const u2 = findUnit(g2, self.uid) ?? structuredClone(self);
+              acts[seg.opts[i]](g2, u2, evOn(g2, ev));
+            },
+          );
+          pick = seg.opts[Math.max(0, Math.min(seg.opts.length - 1, idx))];
+        }
+        const r = traced(g, self, () => acts[pick](g, self, ev));
+        did = r.did;
+        g.rt.hits = r.hits;
+      }
+    } finally {
+      g.rt.hits = saved;
+    }
+  };
+}
+
+/** Le parti di una carta: gli effetti legati si compilano insieme a quello prima. */
+function compileParts(effects: EffectSpec[]): ZoneEffect[] {
+  const list = effects.filter((e) => TEMPLATES[e.template]);
+  const parts: ZoneEffect[] = [];
+  let i = 0;
+  while (i < list.length) {
+    let j = i + 1;
+    const linkable = (k: number) => !!list[k].link && isActionTemplate(list[k].template) && isActionTemplate(list[k - 1].template) && sameMoment(list[k - 1], list[k]);
+    while (j < list.length && isActionTemplate(list[i].template) && linkable(j)) j++;
+    const group = list.slice(i, j);
+    const part = group.length > 1 ? partOf(group[0], groupAct(group)) : partOf(group[0]);
+    parts.push(group[0].after === 'objective' ? gate(part) : part);
+    i = j;
+  }
+  return parts;
+}
+
 export function compileEffects(effects: EffectSpec[]): ZoneEffect {
-  const parts = effects
-    .filter((e) => TEMPLATES[e.template])
-    .map((e) => {
-      const part = partOf(e);
-      return e.after === 'objective' ? gate(part) : part;
-    });
-  return merge(parts);
+  return merge(compileParts(effects));
 }
 
 /** Il database di una partita: catalogo (copiato) + effetti compilati. */
@@ -287,6 +453,7 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
     fx[c.code] = compileEffects(c.effects);
   }
   // Carte con un testo copiato: il loro testo più quello delle altre (gli «Attiva» e gli Obiettivi restano quelli della prima).
-  const combo = (codes: string[]) => compileEffects(codes.flatMap((code) => map[code]?.effects ?? []));
+  // Ogni carta tiene i suoi legami: l'effetto copiato non si lega all'ultimo effetto della carta che copia.
+  const combo = (codes: string[]) => merge(codes.flatMap((code) => compileParts(map[code]?.effects ?? [])));
   return { cards: map, fx, threats, combo };
 }

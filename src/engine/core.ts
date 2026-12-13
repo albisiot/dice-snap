@@ -8,6 +8,7 @@ import {
   FAMILY_ABILITIES,
   type CardDef,
   type Decider,
+  type DeckMod,
   type Ev,
   type Family,
   type G,
@@ -24,7 +25,7 @@ import {
 // ---------- Contesto ----------
 
 export function freshRuntime(quiet = false): Runtime {
-  return { reacting: new Set(), depth: 0, gainDepth: 0, repeating: 0, quiet, frames: null };
+  return { reacting: new Set(), depth: 0, gainDepth: 0, repeating: 0, quiet, frames: null, trace: null, traceDepth: 0, hits: 0 };
 }
 
 /** Copia la partita: lo stato si clona, gli effetti compilati e il catalogo no. */
@@ -349,6 +350,7 @@ function deliver(g: G, u: Unit, ev: Ev) {
 
 export function emit(g: G, ev: Ev) {
   const rt = g.rt;
+  if (rt.trace && rt.depth === rt.traceDepth) rt.trace.push(ev);
   if (rt.depth >= CONFIG.reactionDepth) return;
   const isGain = ev.type === 'gained' || ev.type === 'lost';
   // I guadagni nati dentro una reazione a un guadagno non ne avviano altre.
@@ -635,14 +637,65 @@ export function silence(g: G, u: Unit, by: Side | null) {
   emit(g, { type: 'silenced', unit: u, zone: u.zone, side: u.side, by });
 }
 
-export function drawCard(g: G, side: Side, start = false): HandCard | null {
+// ---------- Carte nel mazzo ----------
+
+/** Quante copie dello stesso codice stanno sopra la carta in posizione i (per ritrovare la sua modifica). */
+function rankAt(deck: string[], i: number): number {
+  let k = 0;
+  for (let j = 0; j < i; j++) if (deck[j] === deck[i]) k++;
+  return k;
+}
+
+/** La modifica (Costo, Influenza) della carta in posizione i del mazzo. */
+export function deckModAt(g: G, side: Side, i: number): DeckMod {
   const sd = g.s.sides[side];
-  if (sd.deck.length === 0 || sd.hand.length >= CONFIG.handLimit) return null;
-  const code = sd.deck.shift()!;
-  const hc: HandCard = { hid: newId(g), code, costMod: 0, presMod: 0, drawnTurn: g.s.turn };
-  const ci = sd.createdDeck.indexOf(code);
+  const m = sd.deckMods?.[sd.deck[i]]?.[rankAt(sd.deck, i)];
+  return m ? { c: m.c, p: m.p } : { c: 0, p: 0 };
+}
+
+/** Cambia Costo e Influenza della carta in posizione i del mazzo (resta coperta). */
+export function changeDeckCard(g: G, side: Side, i: number, dc: number, dp: number) {
+  const sd = g.s.sides[side];
+  const code = sd.deck[i];
+  if (code === undefined) return;
+  const mods = (sd.deckMods ??= {});
+  const list = (mods[code] ??= []);
+  const k = rankAt(sd.deck, i);
+  while (list.length <= k) list.push({ c: 0, p: 0 });
+  list[k].c += dc;
+  list[k].p += dp;
+}
+
+/** Toglie dal mazzo la carta in posizione i e restituisce il codice con la sua modifica. */
+export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: number; p: number } {
+  const sd = g.s.sides[side];
+  const code = sd.deck[i];
+  const k = rankAt(sd.deck, i);
+  const list = sd.deckMods?.[code];
+  let m: DeckMod = { c: 0, p: 0 };
+  if (list && k < list.length) {
+    m = list.splice(k, 1)[0];
+    if (list.length === 0) delete sd.deckMods![code];
+  }
+  sd.deck.splice(i, 1);
+  return { code, c: m.c, p: m.p };
+}
+
+export function drawCard(g: G, side: Side, start = false): HandCard | null {
+  return drawAt(g, side, 0, side, start);
+}
+
+/** Pesca la carta in posizione i del mazzo di `from` (il tuo o quello dell'avversario) nella mano di `side`. */
+export function drawAt(g: G, side: Side, index: number, from: Side = side, start = false): HandCard | null {
+  const sd = g.s.sides[side];
+  const fd = g.s.sides[from];
+  if (index < 0 || index >= fd.deck.length || sd.hand.length >= CONFIG.handLimit) return null;
+  const t = takeFromDeck(g, from, index);
+  const code = t.code;
+  const hc: HandCard = { hid: newId(g), code, costMod: t.c, presMod: t.p, drawnTurn: g.s.turn };
+  const ci = fd.createdDeck.indexOf(code);
   if (ci >= 0) {
-    sd.createdDeck.splice(ci, 1);
+    fd.createdDeck.splice(ci, 1);
     hc.created = true;
   }
   sd.hand.push(hc);
@@ -689,13 +742,20 @@ export function discardFromHand(g: G, side: Side, hid: number, by: Side | null):
 
 export function discardFromDeck(g: G, side: Side, n: number, by: Side | null) {
   const sd = g.s.sides[side];
-  for (let i = 0; i < n && sd.deck.length > 0; i++) {
-    const code = sd.deck.shift()!;
-    sd.discard.push(code);
-    sd.discarded++;
-    fxCode(g, code)?.discarded?.(g, side, code, 'deck');
-    emit(g, { type: 'discarded', side, code, by, fromWhere: 'deck' });
-  }
+  for (let i = 0; i < n && sd.deck.length > 0; i++) discardDeckAt(g, side, 0, by);
+}
+
+/** Scarta la carta in posizione i del mazzo. */
+export function discardDeckAt(g: G, side: Side, index: number, by: Side | null) {
+  const sd = g.s.sides[side];
+  if (index < 0 || index >= sd.deck.length) return;
+  const { code } = takeFromDeck(g, side, index);
+  const ci = sd.createdDeck.indexOf(code);
+  if (ci >= 0) sd.createdDeck.splice(ci, 1);
+  sd.discard.push(code);
+  sd.discarded++;
+  fxCode(g, code)?.discarded?.(g, side, code, 'deck');
+  emit(g, { type: 'discarded', side, code, by, fromWhere: 'deck' });
 }
 
 export function addChargeNext(g: G, side: Side, n: number, turns = 1) {

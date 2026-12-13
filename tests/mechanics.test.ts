@@ -344,20 +344,25 @@ describe('Spostabile: spostamenti decisi dal giocatore', () => {
   it('la partita salvata con gli spostamenti si rigioca uguale', () => {
     const cards = [...CARDS];
     const deck = [...STARTER_DECK.filter((c) => c !== 'V31').slice(0, 11), 'V31'];
-    const rec = newMatch(cards, THREATS, deck, 'normal', 7);
-    let g = replay(rec);
-    // gioca V31 appena possibile, poi la sposta
-    let uid: number | null = null;
-    for (let t = 0; t < 6 && g.s.phase !== 'over'; t++) {
-      const h = g.s.sides[0].hand.find((x) => x.code === 'V31');
-      const plays: Play[] = h && g.s.sides[0].charge >= 2 && uid === null ? [{ hid: h.hid, zone: 0 }] : [];
-      const u = g.s.units.find((x) => x.code === 'V31' && x.side === 0);
-      const moves = u && canMoveNow(g, u) ? [{ uid: u.uid, zone: u.zone === 0 ? 1 : 0 }] : [];
-      if (validatePlays(g, 0, plays, [], moves)) moves.length = 0;
-      rec.turns.push({ plays, acts: [], moves, answers: [], bot: { plays: [], acts: [] } });
-      g = replay(rec);
-      if (plays.length) uid = g.s.units.find((x) => x.code === 'V31' && x.side === 0)?.uid ?? null;
-    }
+    // gioca V31 appena possibile, poi la sposta; prova semi diversi finché la pesca in tempo
+    const attempt = (seed: number) => {
+      const rec = newMatch(cards, THREATS, deck, 'normal', seed);
+      let g = replay(rec);
+      let uid: number | null = null;
+      for (let t = 0; t < 6 && g.s.phase !== 'over'; t++) {
+        const h = g.s.sides[0].hand.find((x) => x.code === 'V31');
+        const plays: Play[] = h && g.s.sides[0].charge >= 2 && uid === null ? [{ hid: h.hid, zone: 0 }] : [];
+        const u = g.s.units.find((x) => x.code === 'V31' && x.side === 0);
+        const moves = u && canMoveNow(g, u) ? [{ uid: u.uid, zone: u.zone === 0 ? 1 : 0 }] : [];
+        if (validatePlays(g, 0, plays, [], moves)) moves.length = 0;
+        rec.turns.push({ plays, acts: [], moves, answers: [], bot: { plays: [], acts: [] } });
+        g = replay(rec);
+        if (plays.length) uid = g.s.units.find((x) => x.code === 'V31' && x.side === 0)?.uid ?? null;
+      }
+      return rec;
+    };
+    let rec = attempt(1);
+    for (let seed = 2; seed < 30 && !rec.turns.some((t) => (t.moves?.length ?? 0) > 0); seed++) rec = attempt(seed);
     expect(rec.turns.some((t) => (t.moves?.length ?? 0) > 0)).toBe(true);
     const a = replay(rec);
     const b = replay(rec);
