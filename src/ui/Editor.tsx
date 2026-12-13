@@ -24,6 +24,8 @@ interface EditEffect {
   en: number;
   /** Legame con l'effetto prima: 'none', 'then', 'else', 'or'. */
   link: string;
+  /** Per le reazioni: 'none', 'turn' (una volta per turno), 'game' (una volta per partita). */
+  limit: string;
 }
 
 const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'hidden', 'gameEnd'];
@@ -56,6 +58,7 @@ function fromSpec(spec: EffectSpec): EditEffect {
     ef: spec.ef ?? 'none',
     en: spec.en ?? 3,
     link: spec.link ?? 'none',
+    limit: spec.limit ?? 'none',
   };
 }
 
@@ -68,6 +71,7 @@ function toSpec(ed: EditEffect): EffectSpec {
       spec.ef = ed.ef;
       if (FILTER_N.includes(ed.ef)) spec.en = ed.en;
     }
+    if (ed.moment === 'react' && (ed.limit === 'turn' || ed.limit === 'game')) spec.limit = ed.limit;
     if (ed.moment === 'activate') {
       spec.onCost = ed.onCost;
       if (ed.onEach) spec.onEach = true;
@@ -84,8 +88,8 @@ function toSpecs(effects: EditEffect[]): EffectSpec[] {
     const spec = toSpec(ed);
     const prev = out[i - 1];
     if (i > 0 && ed.link !== 'none' && prev && TEMPLATES[ed.template]?.act) {
-      for (const k of ['on', 'ef', 'en', 'onCost', 'onEach', 'after'] as const) delete spec[k];
-      for (const k of ['on', 'ef', 'en', 'onCost', 'onEach', 'after'] as const) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
+      for (const k of ['on', 'ef', 'en', 'onCost', 'onEach', 'after', 'limit'] as const) delete spec[k];
+      for (const k of ['on', 'ef', 'en', 'onCost', 'onEach', 'after', 'limit'] as const) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
       spec.link = ed.link as EffectSpec['link'];
     }
     out.push(spec);
@@ -97,7 +101,7 @@ const isLinked = (effects: EditEffect[], i: number) => i > 0 && effects[i].link 
 
 function newEffect(): EditEffect {
   const t = TEMPLATES.give;
-  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, link: 'none' };
+  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, link: 'none', limit: 'none' };
 }
 
 export function Editor({ overrides, onChange, onBack }: { overrides: Overrides; onChange: (o: Overrides) => void; onBack: () => void }) {
@@ -353,6 +357,16 @@ function CardForm({
                 <label className="field">
                   <span>N del filtro (0–12)</span>
                   <input type="number" min={0} max={12} value={ed.en} onChange={(e) => update(i, { en: Number(e.target.value) })} />
+                </label>
+              )}
+              {!linked && ed.moment === 'react' && TEMPLATES[ed.template]?.act && (
+                <label className="field">
+                  <span>Quante volte</span>
+                  <select value={ed.limit} onChange={(e) => update(i, { limit: e.target.value })}>
+                    <option value="none">Ogni volta</option>
+                    <option value="turn">Una volta per turno</option>
+                    <option value="game">Una volta per partita</option>
+                  </select>
                 </label>
               )}
               <label className="field">

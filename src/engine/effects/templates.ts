@@ -1444,9 +1444,16 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
 
 interface Goal {
   v: string;
-  label: (n: number) => string;
-  done: (g: G, side: Side, code: string, unit: Unit | null, n: number) => boolean;
+  /** p: i parametri dell'obiettivo (per le mete con un filtro); senza, l'etichetta dell'elenco. */
+  label: (n: number, p?: P) => string;
+  done: (g: G, side: Side, code: string, unit: Unit | null, n: number, p: P) => boolean;
 }
+
+/** «con Costo 4 o più» per la meta «carte in gioco con un filtro». */
+const goalFilter = (p?: P) => {
+  const gf = p ? str(p, 'gf') : '';
+  return gf && gf !== 'none' ? filterPhrase(gf, num(p!, 'gn'), true) : 'con il filtro scelto';
+};
 
 const unitsOf = (g: G, side: Side) => g.s.units.filter((u) => u.side === side);
 const maxSame = (vals: (string | number)[]) => {
@@ -1529,6 +1536,49 @@ export const GOALS: Goal[] = [
     done: (g, side, _c, _u, n) => maxSame(unitsOf(g, side).filter((u) => u.code).map((u) => card(g, u.code!).cost)) >= n,
   },
   { v: 'objectives_n', label: (n) => `avere completato almeno ${n} altri obiettivi`, done: (g, side, _c, _u, n) => g.s.sides[side].objDone.length >= n },
+  {
+    v: 'filtered_n',
+    label: (n, p) => `avere in gioco almeno ${n} carte ${goalFilter(p)}`,
+    done: (g, side, _c, _u, n, p) => {
+      const b = computeBoard(g);
+      return unitsOf(g, side).filter((u) => unitPasses(g, u, str(p, 'gf'), num(p, 'gn'), (x) => b.pres.get(x.uid) ?? 0)).length >= n;
+    },
+  },
+  {
+    v: 'diff_pres_n',
+    label: (n) => `avere ${n} valori diversi di ${W.pres} fra le tue altre carte in gioco`,
+    done: (g, side, code, u, n) => {
+      const b = computeBoard(g);
+      const others = unitsOf(g, side).filter((x) => (u ? x !== u : x.code !== code));
+      return new Set(others.map((x) => b.pres.get(x.uid) ?? 0)).size >= n;
+    },
+  },
+  {
+    v: 'front_full_n',
+    label: (n) => `avere la prima linea piena in almeno ${n} rioni`,
+    done: (g, side, _c, _u, n) =>
+      [0, 1, 2].filter((z) => !g.s.zones[z].destroyed && unitsOf(g, side).filter((u) => u.zone === z && isFrontLine(g, u)).length >= 2).length >= n,
+  },
+  { v: 'self_pres_n', label: (n) => `avere questa carta in gioco con almeno ${n} ${W.pres}`, done: (g, _s, _c, u, n) => !!u && presenceOf(g, u) >= n },
+  { v: 'played_total_n', label: (n) => `avere giocato almeno ${n} carte in questa partita`, done: (g, side, _c, _u, n) => (g.s.sides[side].playedTotal ?? 0) >= n },
+  {
+    v: 'played_arrive_n',
+    label: (n) => `avere giocato almeno ${n} carte con un «All'arrivo»`,
+    done: (g, side, _c, _u, n) => (g.s.sides[side].playedArrive ?? 0) >= n,
+  },
+  { v: 'played_exact_n', label: (n) => `giocare esattamente ${n} carte in un turno`, done: (g, side, _c, _u, n) => g.s.sides[side].playedCodes.length === n },
+  { v: 'leftover_streak_n', label: (n) => `avanzare ${W.dice} per ${n} turni di fila`, done: (g, side, _c, _u, n) => (g.s.sides[side].leftoverStreak ?? 0) >= n },
+  { v: 'spent_all_n', label: (n) => `spendere tutti i ${W.dice} in almeno ${n} turni`, done: (g, side, _c, _u, n) => (g.s.sides[side].spentAllTurns ?? 0) >= n },
+  {
+    v: 'inflicted_n',
+    label: (n) => `togliere in tutto almeno ${n} ${W.pres} alle carte avversarie`,
+    done: (g, side, _c, _u, n) => (g.s.sides[side].inflicted ?? 0) >= n,
+  },
+  {
+    v: 'created_cost_n',
+    label: (n) => `giocare carte create per un Costo totale di almeno ${n}`,
+    done: (g, side, _c, _u, n) => (g.s.sides[side].createdCost ?? 0) >= n,
+  },
 ];
 
 interface Reward {
@@ -1657,22 +1707,24 @@ const OTHER_TEMPLATES: TemplateDef[] = [
     moment: 'objective',
     label: 'Obiettivo con ricompensa',
     params: [
-      en('goal', 'Meta', GOALS.map((x) => ({ v: x.v, label: x.label(0).replace(' 0 ', ' N ') }))),
+      en('goal', 'Meta', GOALS.map((x) => ({ v: x.v, label: x.label(0).replace(/ 0( |$)/, ' N$1') }))),
       int('n', 'N', 0, 40, 2),
+      { ...en('gf', 'Quali carte', TARGET_FILTERS.filter((f) => f.v !== 'none'), 'cost_ge'), showIf: (p) => str(p, 'goal') === 'filtered_n' },
+      { ...int('gn', 'N del filtro', 0, 12, 4), showIf: (p) => str(p, 'goal') === 'filtered_n' && FILTER_N.includes(str(p, 'gf')) },
       en('reward', 'Ricompensa', REWARDS.map((x) => ({ v: x.v, label: x.label(0).replace(/\b0\b/g, 'N') }))),
       int('amount', 'Quantità della ricompensa', 1, 5, 1),
     ],
     text: (p) => {
       const goal = GOALS.find((x) => x.v === str(p, 'goal'))!;
       const rew = REWARDS.find((x) => x.v === str(p, 'reward'))!;
-      return `${cap1(goal.label(num(p, 'n')))} → ${rew.label(num(p, 'amount'))}.`;
+      return `${cap1(goal.label(num(p, 'n'), p))} → ${rew.label(num(p, 'amount'))}.`;
     },
     build: (p) => {
       const goal = GOALS.find((x) => x.v === str(p, 'goal'))!;
       const rew = REWARDS.find((x) => x.v === str(p, 'reward'))!;
       return {
         objective: {
-          done: (g, side, code, unit) => goal.done(g, side, code, unit, num(p, 'n')),
+          done: (g, side, code, unit) => goal.done(g, side, code, unit, num(p, 'n'), p),
           reward: (g, side, code, unit) => rew.give(g, side, code, unit, num(p, 'amount')),
         },
       };
@@ -3234,6 +3286,8 @@ export const TRIGGERS: Trigger[] = [
   { v: 'foe_eliminated', label: 'Quando una carta avversaria viene eliminata', test: (_g, s, e) => e.type === 'eliminated' && e.unit!.side !== s.side , filterable: true },
   { v: 'self_moved', label: 'Quando viene spostata', test: (_g, s, e) => e.type === 'moved' && e.unit?.uid === s.uid },
   { v: 'moved_here', label: 'Quando una carta si sposta qui', test: (_g, s, e) => e.type === 'moved' && e.to === s.zone && e.unit?.uid !== s.uid , filterable: true },
+  { v: 'any_moved', label: "Quando un'altra carta viene spostata", test: (_g, s, e) => e.type === 'moved' && e.unit?.uid !== s.uid, filterable: true },
+  { v: 'foe_moved', label: 'Quando una carta avversaria viene spostata', test: (_g, s, e) => e.type === 'moved' && !!e.unit && e.unit.side !== s.side, filterable: true },
   { v: 'own_draw', label: 'Quando peschi', test: (_g, s, e) => e.type === 'drawn' && e.side === s.side , filterable: true },
   { v: 'foe_draw', label: "Quando l'avversario pesca", test: (_g, s, e) => e.type === 'drawn' && e.side !== s.side , filterable: true },
   { v: 'own_discard', label: 'Quando scarti una carta', test: (_g, s, e) => e.type === 'discarded' && e.side === s.side , filterable: true },

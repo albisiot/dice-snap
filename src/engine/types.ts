@@ -45,6 +45,8 @@ export interface EffectSpec {
    * «or» = oppure (chi gioca la carta sceglie quale dei due).
    */
   link?: 'then' | 'else' | 'or';
+  /** Per le reazioni: al massimo una volta per turno o una volta per partita. */
+  limit?: 'turn' | 'game';
 }
 
 export interface CardDef {
@@ -164,6 +166,15 @@ export interface SideState {
   createdDeck: string[];
   /** Carte create che hai giocato in questa partita. */
   createdPlayed: number;
+  /** Per gli obiettivi: carte giocate dalla mano in tutta la partita, quelle con un «All'arrivo», Costo totale delle carte create giocate. */
+  playedTotal?: number;
+  playedArrive?: number;
+  createdCost?: number;
+  /** Turni di fila chiusi con Dadi avanzati; turni in cui hai speso tutti i Dadi. */
+  leftoverStreak?: number;
+  spentAllTurns?: number;
+  /** Influenza tolta in tutto alle carte avversarie. */
+  inflicted?: number;
   /**
    * Modifiche alle carte ancora nel mazzo (Costo e Influenza), per codice: la k-esima copia dall'alto
    * ha la k-esima modifica. Quando la carta esce dal mazzo la modifica va con lei.

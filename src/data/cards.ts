@@ -1,10 +1,11 @@
-// Il catalogo di Alea: 134 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
+// Il catalogo di Alea: 143 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
 // 8 (C21–C23, B21–B23, V21–V22) portano giocate obbligate e segni sulle carte in mano;
 // 29 (C24–C32, B24–B32, V23–V33) mostrano le meccaniche aggiunte dopo (copie, fusione, Orda, linee…);
 // 9 (C33–C35, B33–B35, V34–V36) usano filtri sui bersagli, condizioni, bersagli e destinazioni nuovi;
 // 9 (C36–C38, B36–B38, V37–V39) usano «per ogni», i mazzi, una carta precisa ed effetti legati;
 // 9 (C39–C41, B39–B41, V40–V42) usano la prossima carta, gli effetti dalla mano o dal mazzo e «la stessa carta»;
-// le ultime 10 (C42–C44, B42–B45, V43–V45) usano le regole finché sono in gioco e le azioni sulle carte in mano.
+// 10 (C42–C44, B42–B45, V43–V45) usano le regole finché sono in gioco e le azioni sulle carte in mano;
+// le ultime 9 (C45–C47, B46–B48, V46–V48) usano «una volta per turno / per partita» e gli obiettivi nuovi.
 // Costo, Influenza ed effetti sono il punto di partenza: si ritoccano dall’EDITOR.
 // Taratura iniziale col simulatore (800 partite, seme 2): Rame +1, Oro +2, Ossidiana +2 di Influenza rispetto alla tabella.
 // Abilità nell'ordine: Forza Velocità Resistenza | Intelletto Volontà Percezione | Fortuna Magia Psiche | Combattimento Tecnologia Furtività
@@ -485,4 +486,34 @@ export const CARDS: CardDef[] = [
   c('V45', 'Fattucchiera del Mercato', 'Tutto ha il suo prezzo', 'neutral', 3, [3, 4, 4, 6, 6, 7, 7, 7, 6, 2, 3, 4], 3, 3,
     [e('set_cost', { which: 'all', hf: 'pres_le', hn: 3, side: 'own', mode: 'pres', n: 4 })],
     'Un filo rosso, un sasso, una parola sottovoce. Le cose piccole della tua borsa crescono.'),
+  // «Una volta per turno / per partita», obiettivi nuovi.
+  c('C45', 'Scorta Leale', 'Non perde di vista nessuno', 'hero', 2, [6, 7, 6, 4, 6, 7, 4, 2, 4, 6, 3, 4], 2, 3,
+    [e('give', { target: 'self', amount: 2 }, { on: 'any_moved', limit: 'turn' })],
+    'Dove va uno della compagnia, lei è già lì. Non chiede mai perché.'),
+  c('C46', 'Capitana di Ronda', 'Prima fila, sempre', 'hero', 3, [7, 5, 7, 5, 8, 6, 4, 2, 4, 7, 3, 3], 3, 5,
+    [e('objective', { goal: 'front_full_n', n: 2, reward: 'buff_all', amount: 1 })],
+    'Vuole i suoi in prima fila, spalla a spalla. Quando la linea tiene, la ronda canta.'),
+  c('C47', 'Mastro Costruttore', 'Solo pezzi grossi', 'hero', 3, [7, 3, 8, 6, 6, 5, 4, 2, 4, 5, 7, 2], 4, 6,
+    [e('objective', { goal: 'filtered_n', gf: 'cost_ge', gn: 4, n: 3, reward: 'debuff_foes', amount: 2 })],
+    'Le sue torri non le butta giù nessuno. Ci vogliono pietre grandi, e pazienza.'),
+
+  c('B46', 'Lingua Lunga', 'Morde chi scappa', 'villain', 2, [4, 7, 4, 5, 5, 7, 5, 3, 5, 5, 3, 7], 2, 4,
+    [e('steal_pres', { target: 'event_unit', amount: 2, to: 'self' }, { on: 'foe_moved', limit: 'turn' })],
+    'Chi prova a svignarsela lascia sempre qualcosa sul tavolo. Lei raccoglie.'),
+  c('B47', 'Strozzino del Ponte', 'Ogni goccia conta', 'villain', 3, [5, 4, 5, 6, 6, 6, 5, 3, 5, 5, 4, 6], 3, 4,
+    [e('take', { target: 'foe_strongest_here', amount: 2 }), e('objective', { goal: 'inflicted_n', n: 6, reward: 'self_boost', amount: 4 })],
+    'Conta ogni moneta che ti prende. Quando il conto è alto abbastanza, si fa più grosso.'),
+  c('B48', 'Avaro di Corte', 'Mette da parte', 'villain', 2, [3, 4, 4, 7, 7, 6, 6, 3, 5, 2, 4, 5], 2, 3,
+    [e('objective', { goal: 'leftover_streak_n', n: 2, reward: 'charge_perm', amount: 1 })],
+    'Non spende mai tutto. Due sere di fila, e il suo forziere è già più pesante.'),
+
+  c('V46', 'Guardiana del Varco', 'Solo uno non passa', 'neutral', 4, [6, 6, 6, 6, 7, 7, 5, 4, 5, 6, 4, 4], 4, 7,
+    [e('eliminate', { target: 'event_unit' }, { on: 'foe_play_here', limit: 'game' })],
+    'Lascia passare tutti, tranne il primo che prova a farsi largo. Quello non torna.'),
+  c('V47', 'Collezionista di Volti', 'Mai due uguali', 'neutral', 3, [3, 5, 4, 7, 6, 8, 6, 5, 6, 2, 4, 5], 3, 4,
+    [e('objective', { goal: 'diff_pres_n', n: 4, reward: 'self_boost', amount: 5 })],
+    'Tiene un ritratto di ogni persona incontrata. Non ce ne sono due che si somiglino.'),
+  c('V48', 'Cerimoniera dei Portici', 'Ogni arrivo una festa', 'neutral', 2, [3, 5, 4, 6, 6, 7, 7, 4, 6, 2, 4, 4], 3, 4,
+    [e('objective', { goal: 'played_arrive_n', n: 3, reward: 'draw', amount: 2 })],
+    'Annuncia chiunque entri sotto i portici. Dopo il terzo ospite, apre le porte a tutti.'),
 ];

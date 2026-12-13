@@ -395,6 +395,7 @@ export function changePresence(g: G, u: Unit, delta: number, by: Side | null): n
   if (d < 0) d = applyLossGuards(g, u, d, by);
   if (d === 0) return 0;
   u.bonus += d;
+  if (d < 0 && by !== null && by !== u.side) g.s.sides[by].inflicted = (g.s.sides[by].inflicted ?? 0) - d;
   emit(g, { type: d > 0 ? 'gained' : 'lost', unit: u, amount: Math.abs(d), by, zone: u.zone, side: u.side });
   return d;
 }

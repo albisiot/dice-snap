@@ -469,7 +469,10 @@ function revealCard(g: G, side: Side, pend: Pending) {
   if (pend.hc.created) {
     u.data.created = 1;
     sd.createdPlayed++;
+    sd.createdCost = (sd.createdCost ?? 0) + c.cost;
   }
+  sd.playedTotal = (sd.playedTotal ?? 0) + 1;
+  if (fxCode(g, code)?.arrive) sd.playedArrive = (sd.playedArrive ?? 0) + 1;
 
   const posts: { mode: string; m: (typeof s.marks)[number] }[] = [];
   let silenceArrive = false;
@@ -686,6 +689,11 @@ export function resolveTurn(
   deliverHidden(g, { type: 'turn_end' });
 
   handMarks(g);
+  for (const side of [0, 1] as Side[]) {
+    const sd = s.sides[side];
+    sd.leftoverStreak = sd.leftover > 0 ? (sd.leftoverStreak ?? 0) + 1 : 0;
+    if (sd.charge > 0 && sd.leftover === 0) sd.spentAllTurns = (sd.spentAllTurns ?? 0) + 1;
+  }
   checkObjectives(g);
 
   if (s.turn >= s.lastTurn) {

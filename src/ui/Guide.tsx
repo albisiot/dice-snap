@@ -187,6 +187,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             carta giocata, la fine del turno o della partita) e può entrare in gioco, crescere o costare meno. Entra senza il suo
             «All'arrivo», se non dice il contrario.
           </span>
+          <b>Una volta per turno / per partita</b>
+          <span>
+            La reazione scatta solo la prima volta in quel turno (o in tutta la partita) mentre la carta è in gioco; le altre volte non fa
+            niente.
+          </span>
           <b>Bloccata</b>
           <span>Una carta in mano con ⛔ non si può giocare in quel turno; dal turno dopo torna libera.</span>
           <b>Coperta fino alla fine</b>

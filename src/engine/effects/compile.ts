@@ -13,6 +13,8 @@ export function usesPrev(spec: EffectSpec): boolean {
   return Object.entries(spec.params ?? {}).some(([k, v]) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|') || (k === 'cond' && v.startsWith('prev_'))));
 }
 
+export const LIMIT_TEXT: Record<string, string> = { turn: 'una volta per turno', game: 'una volta per partita' };
+
 export const LINKS: { v: 'then' | 'else' | 'or'; label: string; prefix: string }[] = [
   { v: 'then', label: "Se lo fai: solo se l'effetto prima ha fatto qualcosa", prefix: 'Se lo fai, ' },
   { v: 'else', label: "Altrimenti: solo se l'effetto prima non ha fatto niente", prefix: 'Altrimenti, ' },
@@ -46,7 +48,7 @@ export function specLabel(spec: EffectSpec): string {
       const parts = [cost > 0 ? `${cost} ${cost === 1 ? W.die : W.dice}` : 'gratis', spec.onEach ? 'ogni turno' : 'una volta'];
       return `Attiva (${parts.join(', ')})`;
     }
-    if (TRIGGERS.some((t) => t.v === spec.on)) return triggerLabel(spec.on, spec.ef, spec.en);
+    if (TRIGGERS.some((t) => t.v === spec.on)) return triggerLabel(spec.on, spec.ef, spec.en) + (spec.limit ? ` (${LIMIT_TEXT[spec.limit]})` : '');
     return ON_MOMENTS.find((m) => m.v === spec.on)?.label ?? spec.on;
   }
   return MOMENTS[t.moment].label;
@@ -126,6 +128,10 @@ export function validateSpec(spec: EffectSpec): string | null {
     } else if (!d.options!.some((o) => o.v === v)) return `Valore non ammesso per «${d.label}»: ${v}.`;
   }
   if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
+  if (spec.limit !== undefined) {
+    if (!LIMIT_TEXT[spec.limit]) return `Limite sconosciuto: ${spec.limit}.`;
+    if (!TRIGGERS.some((tr) => tr.v === spec.on)) return '«Una volta per turno» e «una volta per partita» valgono solo per le reazioni («Quando…»).';
+  }
   if (spec.on !== undefined && spec.on !== 'arrive') {
     if (!t.act) return `${t.label}: solo i modelli «All'arrivo» possono scattare in altri momenti.`;
     if (!ON_MOMENTS.some((m) => m.v === spec.on)) return `Momento sconosciuto: ${spec.on}.`;
@@ -177,6 +183,7 @@ export function sameMoment(a: EffectSpec, b: EffectSpec): boolean {
     en(a) === en(b) &&
     (a.onCost ?? 0) === (b.onCost ?? 0) &&
     !!a.onEach === !!b.onEach &&
+    (a.limit ?? '') === (b.limit ?? '') &&
     a.after === b.after
   );
 }
@@ -189,7 +196,7 @@ export function validateCardNumbers(cost: number, presence: number): string | nu
 
 // ---------- Compilazione ----------
 
-function partOf(spec: EffectSpec, groupAct?: ActFn): ZoneEffect {
+function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
   const t = TEMPLATES[spec.template];
   const p = withDefaults(t, spec.params);
   if (t.act) {
@@ -218,7 +225,20 @@ function partOf(spec: EffectSpec, groupAct?: ActFn): ZoneEffect {
         const trig = TRIGGERS.find((x) => x.v === on)!;
         const ef = trig.filterable && spec.ef && spec.ef !== 'none' ? spec.ef : '';
         const en = spec.en ?? 0;
-        return { react: (g, u, ev) => (trig.test(g, u, ev) && (!ef || evPasses(g, ev, ef, en)) ? act(g, u, ev) : undefined) };
+        const lim = spec.limit;
+        const k = `lim${key}`;
+        return {
+          react: (g, u, ev) => {
+            if (!trig.test(g, u, ev) || (ef && !evPasses(g, ev, ef, en))) return;
+            // «Una volta per turno / per partita»: la carta ricorda quando è scattata.
+            if (lim) {
+              const last = u.data[k];
+              if (lim === 'turn' ? last === g.s.turn : last !== undefined) return;
+              u.data[k] = g.s.turn;
+            }
+            act(g, u, ev);
+          },
+        };
       }
     }
   }
@@ -454,7 +474,7 @@ function groupAct(group: EffectSpec[]): ActFn {
 }
 
 /** Le parti di una carta: gli effetti legati si compilano insieme a quello prima. */
-function compileParts(effects: EffectSpec[]): ZoneEffect[] {
+function compileParts(effects: EffectSpec[], prefix = ''): ZoneEffect[] {
   const list = effects.filter((e) => TEMPLATES[e.template]);
   const parts: ZoneEffect[] = [];
   let i = 0;
@@ -463,7 +483,7 @@ function compileParts(effects: EffectSpec[]): ZoneEffect[] {
     const linkable = (k: number) => !!list[k].link && isActionTemplate(list[k].template) && isActionTemplate(list[k - 1].template) && sameMoment(list[k - 1], list[k]);
     while (j < list.length && isActionTemplate(list[i].template) && linkable(j)) j++;
     const group = list.slice(i, j);
-    const part = group.length > 1 ? partOf(group[0], groupAct(group)) : partOf(group[0]);
+    const part = group.length > 1 ? partOf(group[0], groupAct(group), `${prefix}${i}`) : partOf(group[0], undefined, `${prefix}${i}`);
     parts.push(group[0].after === 'objective' ? gate(part) : part);
     i = j;
   }
@@ -485,7 +505,7 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
   }
   // Carte con un testo copiato: il loro testo più quello delle altre (gli «Attiva» e gli Obiettivi restano quelli della prima).
   // Ogni carta tiene i suoi legami: l'effetto copiato non si lega all'ultimo effetto della carta che copia.
-  const combo = (codes: string[]) => merge(codes.flatMap((code) => compileParts(map[code]?.effects ?? [])));
+  const combo = (codes: string[]) => merge(codes.flatMap((code) => compileParts(map[code]?.effects ?? [], code)));
   const hidden = new Set(Object.keys(fx).filter((code) => fx[code].hidden));
   return { cards: map, fx, threats, combo, hidden };
 }
