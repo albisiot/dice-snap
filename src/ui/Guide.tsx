@@ -171,6 +171,22 @@ export function Guide({ compact }: { compact?: boolean }) {
           </span>
           <b>Scegli: … oppure …</b>
           <span>Quando l'effetto scatta, chi ha giocato la carta sceglie una delle due strade.</span>
+          <b>La stessa carta</b>
+          <span>
+            Dopo «Se lo fai»: la carta che l'effetto prima ha colpito (spostato, indebolito, pescato…). «Se la carta colpita costa 4 o
+            più» guarda la stessa carta, anche se era nel mazzo o ha lasciato il gioco.
+          </span>
+          <b>La prossima carta</b>
+          <span>
+            Un segno che aspetta la prossima carta giocata (o tutte quelle del prossimo turno): la cambia quando arriva, poi si consuma.
+            Con un filtro vale solo per le carte che lo passano.
+          </span>
+          <b>Dalla mano o dal mazzo</b>
+          <span>
+            La carta agisce senza essere in gioco: mentre è in mano o nel mazzo sente quello che succede (una tua carta eliminata, una
+            carta giocata, la fine del turno o della partita) e può entrare in gioco, crescere o costare meno. Entra senza il suo
+            «All'arrivo», se non dice il contrario.
+          </span>
         </div>
       </section>
       <section>

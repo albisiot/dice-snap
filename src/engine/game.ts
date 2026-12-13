@@ -3,6 +3,7 @@ import { CONFIG } from './config';
 import {
   addToken,
   card,
+  deliverHidden,
   changePresence,
   computeBoard,
   discardFromHand,
@@ -32,6 +33,7 @@ import {
   triggerArrive,
 } from './core';
 import { botDecider } from './deciders';
+import { codePasses } from './effects/helpers';
 import { W } from './theme';
 import type { Db, Decider, ForceMode, G, HandCard, Move, Play, Result, Side, SideState, State, Threat, Unit } from './types';
 
@@ -460,13 +462,14 @@ function revealCard(g: G, side: Side, pend: Pending) {
     sd.createdPlayed++;
   }
 
-  let post: string | null = null;
+  const posts: { mode: string; m: (typeof s.marks)[number] }[] = [];
   let silenceArrive = false;
   for (const m of s.marks) {
     if (m.kind !== 'next_card' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
     if (m.zone !== undefined && m.zone !== pend.zone) continue;
     if (m.uses !== undefined && m.uses <= 0) continue;
+    if (m.filter && m.filter !== 'none' && !(m.filter === 'created' ? !!pend.hc.created : codePasses(g, code, m.filter, m.fn ?? 0))) continue;
     switch (m.mode) {
       case 'zero':
         u.base = 0;
@@ -480,9 +483,23 @@ function revealCard(g: G, side: Side, pend: Pending) {
       case 'silence_arrive':
         silenceArrive = true;
         break;
+      case 'copy_pres': {
+        // La stessa Influenza della carta che ha messo il segno (se è ancora in gioco).
+        const src = m.source !== undefined ? findUnit(g, m.source) : undefined;
+        if (src && inPlay(g, src)) {
+          u.base = presenceOf(g, src);
+          u.bonus = 0;
+        }
+        break;
+      }
       case 'eliminate':
       case 'bounce':
-        post = m.mode;
+      case 'move_left':
+      case 'move_right':
+      case 'double':
+      case 'devour':
+      case 'give_source':
+        posts.push({ mode: m.mode, m });
         break;
     }
     if (m.uses !== undefined) m.uses--;
@@ -496,10 +513,25 @@ function revealCard(g: G, side: Side, pend: Pending) {
   if (pend.hc.brandBy?.length) brandTriggered(g, u, pend.hc.brandBy);
   if (!silenceArrive && inPlay(g, u)) triggerArrive(g, u);
   emit(g, { type: 'arrive_effect', unit: u, zone: u.zone, side });
-  if (post === 'eliminate') eliminate(g, u, null);
-  else if (post === 'bounce' && inPlay(g, u)) {
-    const z = u.zone;
-    if (returnToHand(g, u, null)) addToken(g, side, z, 'Esca', 0);
+  for (const { mode, m } of posts) {
+    if (!inPlay(g, u)) break;
+    const src = m.source !== undefined ? findUnit(g, m.source) : undefined;
+    const srcIn = !!src && inPlay(g, src);
+    if (mode === 'eliminate') eliminate(g, u, null);
+    else if (mode === 'bounce') {
+      const z = u.zone;
+      if (returnToHand(g, u, null)) addToken(g, side, z, 'Esca', 0);
+    } else if (mode === 'move_left' || mode === 'move_right') {
+      const to = u.zone + (mode === 'move_left' ? -1 : 1);
+      if (canMoveInto(g, u, to, m.side ?? side)) moveUnit(g, u, to, m.side ?? side);
+    } else if (mode === 'double') {
+      const now = presenceOf(g, u);
+      if (now > 0) changePresence(g, u, now, src?.side ?? side);
+    } else if (mode === 'devour' && srcIn) {
+      const gain = Math.max(0, presenceOf(g, u));
+      eliminate(g, u, src!.side);
+      if (gain > 0 && inPlay(g, src!)) changePresence(g, src!, gain, src!.side);
+    } else if (mode === 'give_source' && srcIn) changePresence(g, src!, m.amount ?? 0, src!.side);
   }
   frame(g, `${sideName(side)}: ${c.name} nel ${zoneName(pend.zone)}`);
 }
@@ -635,10 +667,11 @@ export function resolveTurn(
     for (const p of pending[side]) revealCard(g, side, p);
   }
 
-  // A fine turno, dalla più vecchia.
+  // A fine turno, dalla più vecchia; poi le carte in mano e nel mazzo.
   for (const u of s.units.slice()) {
     if (inPlay(g, u)) fxOf(g, u)?.endTurn?.(g, u);
   }
+  deliverHidden(g, { type: 'turn_end' });
 
   handMarks(g);
   checkObjectives(g);
@@ -647,6 +680,7 @@ export function resolveTurn(
     for (const u of s.units.slice()) {
       if (inPlay(g, u)) fxOf(g, u)?.gameEnd?.(g, u);
     }
+    deliverHidden(g, { type: 'game_end' });
     s.result = zoneResult(g);
     s.phase = 'over';
     const r = s.result;

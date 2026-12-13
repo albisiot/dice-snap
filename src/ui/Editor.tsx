@@ -26,7 +26,7 @@ interface EditEffect {
   link: string;
 }
 
-const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'gameEnd'];
+const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'hidden', 'gameEnd'];
 const ACTION_MOMENTS: MomentKey[] = ['arrive', 'endTurn', 'startTurn', 'gameEnd', 'activate', 'react'];
 
 const BANDS: Record<Rarity, { cost: string; table: string; note: string }> = {

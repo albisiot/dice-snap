@@ -3,11 +3,16 @@
 import { CONFIG } from '../config';
 import { findUnit, objDone } from '../core';
 import { W } from '../theme';
-import type { CardDef, Db, EffectSpec, Ev, G, Side, Threat, Unit, ZoneEffect } from '../types';
+import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, Unit, ZoneEffect } from '../types';
 import { FILTER_N, TARGET_FILTERS, cond, evPasses, str, type P } from './helpers';
 import { CARD_CODES, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
+/** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
+export function usesPrev(spec: EffectSpec): boolean {
+  return Object.entries(spec.params ?? {}).some(([k, v]) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|') || (k === 'cond' && v.startsWith('prev_'))));
+}
+
 export const LINKS: { v: 'then' | 'else' | 'or'; label: string; prefix: string }[] = [
   { v: 'then', label: "Se lo fai: solo se l'effetto prima ha fatto qualcosa", prefix: 'Se lo fai, ' },
   { v: 'else', label: "Altrimenti: solo se l'effetto prima non ha fatto niente", prefix: 'Altrimenti, ' },
@@ -67,7 +72,8 @@ export function specText(spec: EffectSpec): SpecText {
     moment,
     label: specLabel(spec),
     color: MOMENTS[moment].color,
-    body: link ? link.prefix + lowerFirst(body) : body,
+    // «Se lo fai, se la carta colpita…»: la condizione dice già che l'effetto prima ha colpito qualcosa.
+    body: link && !(link.v === 'then' && String(spec.params?.cond ?? '').startsWith('prev_')) ? link.prefix + lowerFirst(body) : body,
     after: spec.after === 'objective',
     ...(link ? { link: link.v } : {}),
   };
@@ -149,6 +155,10 @@ export function validateEffects(effects: EffectSpec[]): string | null {
     const prev = effects[i - 1];
     if (!isActionTemplate(e.template) || !isActionTemplate(prev.template)) return "Si possono legare solo due azioni (i modelli «All'arrivo», anche spostati in altri momenti).";
     if (!sameMoment(prev, e)) return `L'effetto ${i + 1} è legato a quello prima: deve scattare nello stesso momento.`;
+  }
+  for (let i = 0; i < effects.length; i++) {
+    if (usesPrev(effects[i]) && effects[i].link !== 'then')
+      return `Effetto ${i + 1}: «la stessa carta» e «se la carta colpita…» valgono solo in un effetto legato con «Se lo fai».`;
   }
   const moments = effects.map(specMoment);
   if (moments.filter((m) => m === 'objective').length > 1) return 'Al massimo un Obiettivo per carta.';
@@ -248,6 +258,10 @@ function gate(part: ZoneEffect): ZoneEffect {
     const f = part.playSelf;
     out.playSelf = (g, side, zone, code) => (okSide(g, side, code) ? f(g, side, zone, code) : true);
   }
+  if (part.hidden) {
+    const f = part.hidden;
+    out.hidden = (g, side, code, where, ev, ref) => (okSide(g, side, code) ? f(g, side, code, where, ev, ref) : undefined);
+  }
   if (part.drawn) {
     const f = part.drawn;
     out.drawn = (g, side, hc) => (okSide(g, side, hc.code) ? f(g, side, hc) : undefined);
@@ -260,6 +274,10 @@ function gate(part: ZoneEffect): ZoneEffect {
     const f = part.gameStart;
     out.gameStart = (g, side, code) => (okSide(g, side, code) ? f(g, side, code) : undefined);
   }
+  if (part.hidden) {
+    const f = part.hidden;
+    out.hidden = (g, side, code, where, ev, ref) => (okSide(g, side, code) ? f(g, side, code, where, ev, ref) : undefined);
+  }
   if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed) out.flagsAfter = true;
   return out;
 }
@@ -268,7 +286,7 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
   const fx: ZoneEffect & { flagsAfter?: boolean } = {};
   const all = <K extends keyof ZoneEffect>(k: K) => parts.map((p) => p[k]).filter((f) => f !== undefined) as NonNullable<ZoneEffect[K]>[];
 
-  const seq = <K extends 'arrive' | 'ongoing' | 'endTurn' | 'startTurn' | 'react' | 'gameStart' | 'drawn' | 'gameEnd' | 'discarded' | 'onObjective' | 'zoneBonus' | 'zoneScale'>(k: K) => {
+  const seq = <K extends 'arrive' | 'ongoing' | 'endTurn' | 'startTurn' | 'react' | 'gameStart' | 'drawn' | 'hidden' | 'gameEnd' | 'discarded' | 'onObjective' | 'zoneBonus' | 'zoneScale'>(k: K) => {
     const fns = all(k) as ((...a: unknown[]) => void)[];
     if (fns.length === 1) (fx as Record<string, unknown>)[k] = fns[0];
     else if (fns.length > 1)
@@ -276,7 +294,7 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
         for (const f of fns) f(...a);
       };
   };
-  (['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'gameStart', 'drawn', 'gameEnd', 'discarded', 'onObjective', 'zoneBonus', 'zoneScale'] as const).forEach(seq);
+  (['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'gameStart', 'drawn', 'hidden', 'gameEnd', 'discarded', 'onObjective', 'zoneBonus', 'zoneScale'] as const).forEach(seq);
 
   const act = parts.find((p) => p.activate);
   if (act) {
@@ -345,8 +363,8 @@ function signature(g: G): string {
   return JSON.stringify([s.units, s.sides, s.marks, s.zones, s.threats, s.lastTurn, s.revealed, s.peeked]);
 }
 
-/** Esegue un'azione e dice se ha cambiato qualcosa e quante carte ha colpito (questa esclusa). */
-function traced(g: G, self: Unit, run: () => void): { did: boolean; hits: number } {
+/** Esegue un'azione e dice se ha cambiato qualcosa e quali carte ha colpito (questa esclusa). */
+function traced(g: G, self: Unit, run: () => void): { did: boolean; hits: number; prev: PrevHit[] } {
   const rt = g.rt;
   const before = signature(g);
   const oldTrace = rt.trace;
@@ -362,13 +380,15 @@ function traced(g: G, self: Unit, run: () => void): { did: boolean; hits: number
   }
   if (oldTrace && oldDepth === rt.depth) oldTrace.push(...trace);
   const units = new Set<number>();
-  let cards = 0;
+  const prev: PrevHit[] = [];
   for (const e of trace) {
     if (e.unit) {
-      if (e.unit.uid !== self.uid) units.add(e.unit.uid);
-    } else if (e.code) cards++;
+      if (e.unit.uid === self.uid || units.has(e.unit.uid)) continue;
+      units.add(e.unit.uid);
+      prev.push({ uid: e.unit.uid, code: e.unit.code ?? '', side: e.unit.side });
+    } else if (e.code) prev.push({ code: e.code, side: e.side });
   }
-  return { did: trace.length > 0 || signature(g) !== before, hits: units.size + cards };
+  return { did: trace.length > 0 || signature(g) !== before, hits: prev.length, prev };
 }
 
 /** L'evento rifatto sulla copia della partita (per le simulazioni del bot): niente oggetti dell'originale. */
@@ -394,6 +414,7 @@ function groupAct(group: EffectSpec[]): ActFn {
   });
   return (g, self, ev) => {
     const saved = g.rt.hits;
+    const savedPrev = g.rt.prev;
     let did = false;
     try {
       for (const seg of segs) {
@@ -415,9 +436,11 @@ function groupAct(group: EffectSpec[]): ActFn {
         const r = traced(g, self, () => acts[pick](g, self, ev));
         did = r.did;
         g.rt.hits = r.hits;
+        g.rt.prev = r.prev;
       }
     } finally {
       g.rt.hits = saved;
+      g.rt.prev = savedPrev;
     }
   };
 }
@@ -455,5 +478,6 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
   // Carte con un testo copiato: il loro testo più quello delle altre (gli «Attiva» e gli Obiettivi restano quelli della prima).
   // Ogni carta tiene i suoi legami: l'effetto copiato non si lega all'ultimo effetto della carta che copia.
   const combo = (codes: string[]) => merge(codes.flatMap((code) => compileParts(map[code]?.effects ?? [])));
-  return { cards: map, fx, threats, combo };
+  const hidden = new Set(Object.keys(fx).filter((code) => fx[code].hidden));
+  return { cards: map, fx, threats, combo, hidden };
 }

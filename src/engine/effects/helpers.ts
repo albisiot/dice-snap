@@ -75,9 +75,13 @@ export const TARGET_LABELS: Record<string, string> = {
   any_weakest_here: 'la carta più debole qui (di chiunque)',
   all_any: 'tutte le altre carte in gioco',
   event_unit: 'quella carta',
+  prev_unit: 'la stessa carta',
 };
+/** Nell'EDITOR alcune scelte hanno un nome più lungo del testo della carta. */
+const TARGET_HINTS: Record<string, string> = { prev_unit: "la stessa carta (colpita dall'effetto prima)" };
 
-const opts = (keys: string[]): Opt[] => keys.map((v) => ({ v, label: TARGET_LABELS[v] }));
+/** Dove c'è «quella carta» c'è anche «la stessa carta» dell'effetto prima (solo negli effetti legati con «Se lo fai»). */
+const opts = (keys: string[]): Opt[] => (keys.includes('event_unit') && !keys.includes('prev_unit') ? [...keys, 'prev_unit'] : keys).map((v) => ({ v, label: TARGET_HINTS[v] ?? TARGET_LABELS[v] }));
 
 export const T_OWN_ONE = [
   'self',
@@ -154,6 +158,8 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
       return s.units.includes(self) ? [self] : [];
     case 'event_unit':
       return ev?.unit && s.units.includes(ev.unit) ? [ev.unit] : [];
+    case 'prev_unit':
+      return s.units.filter((u) => g.rt.prev.some((p) => p.uid === u.uid));
     case 'own_random_here':
     case 'own_weakest_here':
     case 'own_strongest_here':
@@ -547,6 +553,11 @@ export const CONDITIONS: Opt[] = [
   { v: 'created_here', label: 'se qui hai una carta creata' },
   { v: 'discarded_any', label: 'se hai scartato almeno una carta in questa partita' },
   { v: 'own_elim_any', label: 'se una tua carta è stata eliminata in questa partita' },
+  { v: 'prev_foe', label: 'se la carta colpita è avversaria' },
+  { v: 'prev_own', label: 'se la carta colpita è tua' },
+  { v: 'prev_costly', label: 'se la carta colpita costa 4 o più' },
+  { v: 'prev_cheap', label: 'se la carta colpita costa 2 o meno' },
+  { v: 'prev_strong', label: `se la carta colpita ha ${W.pres} scritta 4 o più` },
   { v: 'turn_even', label: 'nei turni pari' },
   { v: 'turn_odd', label: 'nei turni dispari' },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
@@ -659,6 +670,18 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.sides[mine].discarded > 0;
     case 'own_elim_any':
       return s.sides[mine].eliminated.length > 0;
+    case 'prev_foe':
+      return g.rt.prev.some((p) => p.side === foe);
+    case 'prev_own':
+      return g.rt.prev.some((p) => p.side === mine);
+    case 'prev_costly':
+    case 'prev_cheap':
+    case 'prev_strong':
+      return g.rt.prev.some((p) => {
+        const c = p.code ? g.db.cards[p.code] : undefined;
+        if (!c) return false;
+        return key === 'prev_costly' ? c.cost >= 4 : key === 'prev_cheap' ? c.cost <= 2 : c.presence >= 4;
+      });
     case 'turn_even':
       return s.turn % 2 === 0;
     case 'turn_odd':

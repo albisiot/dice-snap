@@ -1,8 +1,9 @@
-// Il catalogo di Alea: 115 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
+// Il catalogo di Alea: 124 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
 // 8 (C21–C23, B21–B23, V21–V22) portano giocate obbligate e segni sulle carte in mano;
 // 29 (C24–C32, B24–B32, V23–V33) mostrano le meccaniche aggiunte dopo (copie, fusione, Orda, linee…);
 // 9 (C33–C35, B33–B35, V34–V36) usano filtri sui bersagli, condizioni, bersagli e destinazioni nuovi;
-// le ultime 9 (C36–C38, B36–B38, V37–V39) usano «per ogni», i mazzi, una carta precisa ed effetti legati.
+// 9 (C36–C38, B36–B38, V37–V39) usano «per ogni», i mazzi, una carta precisa ed effetti legati;
+// le ultime 9 (C39–C41, B39–B41, V40–V42) usano la prossima carta, gli effetti dalla mano o dal mazzo e «la stessa carta».
 // Costo, Influenza ed effetti sono il punto di partenza: si ritoccano dall’EDITOR.
 // Taratura iniziale col simulatore (800 partite, seme 2): Rame +1, Oro +2, Ossidiana +2 di Influenza rispetto alla tabella.
 // Abilità nell'ordine: Forza Velocità Resistenza | Intelletto Volontà Percezione | Fortuna Magia Psiche | Combattimento Tecnologia Furtività
@@ -420,4 +421,34 @@ export const CARDS: CardDef[] = [
   c('V39', 'Copista Minuta', 'Trova sempre il foglio giusto', 'neutral', 1, [2, 4, 3, 7, 5, 7, 5, 3, 4, 2, 5, 4], 1, 1,
     [e('deck_draw', { side: 'own', which: 'cheapest' })],
     'Ha copiato tanti registri che sa a memoria dove sta ogni riga.'),
+  // La prossima carta, effetti dalla mano o dal mazzo, la carta colpita dall'effetto prima.
+  c('C39', 'Maestra di Bottega', 'Insegna con l’esempio', 'hero', 2, [4, 4, 6, 7, 7, 6, 5, 3, 5, 3, 6, 3], 3, 4,
+    [e('next_card', { who: 'own', mode: 'copy_pres', scope: 'here', span: 'next' })],
+    'Non spiega mai due volte. Chi le lavora accanto impara a fare come lei, e in fretta.'),
+  c('C40', 'Riserva Fedele', 'Arriva quando serve', 'hero', 2, [6, 5, 7, 4, 7, 5, 5, 2, 4, 6, 3, 3], 3, 4,
+    [e('x_effect', { when: 'own_elim', where: 'both', what: 'there', arrive: 'no' })],
+    'Aspetta ai margini della piazza. Quando qualcuno cade, il suo posto non resta vuoto a lungo.'),
+  c('C41', 'Archivista Severa', 'Butta via il superfluo', 'hero', 3, [3, 4, 5, 8, 7, 7, 4, 4, 5, 2, 6, 3], 3, 4,
+    [e('deck_remove', { side: 'own', which: 'top', how: 'exile' }), e('give', { target: 'self', amount: 4, cond: 'prev_costly' }, { link: 'then' })],
+    'Ogni registro che archivia è uno in meno da cercare. Quelli importanti, però, li ricorda tutti.'),
+
+  c('B39', 'Divoratore di Pegni', 'Si nutre dei suoi', 'villain', 3, [7, 4, 7, 5, 6, 5, 4, 4, 5, 6, 3, 5], 2, 2,
+    [e('next_card', { who: 'own', mode: 'devour', scope: 'here', span: 'next' })],
+    'Chi gli lascia un pegno non lo rivede più. Lui, intanto, ingrassa.'),
+  c('B40', 'Sorpresa di Mezzanotte', 'Arriva quando nessuno guarda', 'villain', 3, [4, 7, 4, 5, 6, 6, 6, 4, 5, 4, 4, 8], 4, 5,
+    [e('x_effect', { when: 'game_end', where: 'deck', what: 'weakest', arrive: 'no' })],
+    'Il conto è chiuso, le luci spente. Poi qualcuno bussa, e la piazza non è più la stessa.'),
+  c('B41', 'Spintone di Vicolo', 'Via di qui, e senza forze', 'villain', 2, [7, 6, 5, 3, 5, 5, 4, 2, 3, 7, 3, 5], 3, 4,
+    [e('move_foe', { target: 'foe_strongest_here', dest: 'random' }), e('take', { target: 'prev_unit', amount: 2 }, { link: 'then' })],
+    'Una spallata al momento giusto, e il più grosso della banda si ritrova in un altro vicolo, senza fiato.'),
+
+  c('V40', 'Sarta delle Occasioni', 'Cuce su misura', 'neutral', 3, [3, 5, 4, 6, 6, 8, 6, 5, 6, 2, 5, 4], 3, 2,
+    [e('next_card', { who: 'own', mode: 'double', scope: 'anywhere', span: 'next', nf: 'cost_ge', nn: 4 })],
+    'Prende le misure con un’occhiata. L’abito che ti cuce ti fa sembrare il doppio.'),
+  c('V41', 'Apprendista Paziente', 'Cresce in attesa', 'neutral', 1, [4, 4, 6, 5, 7, 5, 5, 3, 4, 3, 4, 3], 2, 2,
+    [e('x_effect', { when: 'turn_end', where: 'hand', what: 'boost', n: 1 })],
+    'Guarda, ascolta e aspetta il suo turno. Quando arriva, sa già tutto.'),
+  c('V42', 'Portalettere del Rione', 'Ogni passo una notizia', 'neutral', 2, [3, 7, 5, 5, 6, 7, 6, 3, 5, 3, 4, 4], 3, 3,
+    [e('next_card', { who: 'own', mode: 'give_source', amount: 1, scope: 'here', span: 'turn' })],
+    'Conosce ogni porta e ogni nome. Chi arriva nel rione passa prima da lei.'),
 ];

@@ -25,7 +25,7 @@ import {
 // ---------- Contesto ----------
 
 export function freshRuntime(quiet = false): Runtime {
-  return { reacting: new Set(), depth: 0, gainDepth: 0, repeating: 0, quiet, frames: null, trace: null, traceDepth: 0, hits: 0 };
+  return { reacting: new Set(), depth: 0, gainDepth: 0, repeating: 0, quiet, frames: null, trace: null, traceDepth: 0, hits: 0, prev: [] };
 }
 
 /** Copia la partita: lo stato si clona, gli effetti compilati e il catalogo no. */
@@ -371,6 +371,7 @@ export function emit(g: G, ev: Ev) {
     ) {
       deliver(g, subject, ev);
     }
+    deliverHidden(g, ev);
   } finally {
     rt.depth--;
     if (isGain) rt.gainDepth--;
@@ -637,6 +638,36 @@ export function silence(g: G, u: Unit, by: Side | null) {
   emit(g, { type: 'silenced', unit: u, zone: u.zone, side: u.side, by });
 }
 
+/** Le carte in mano e nel mazzo con un effetto «Dalla mano o dal mazzo» sentono l'evento. */
+export function deliverHidden(g: G, ev: Ev) {
+  const hs = g.db.hidden;
+  if (!hs || hs.size === 0) return;
+  for (const side of [0, 1] as Side[]) {
+    const sd = g.s.sides[side];
+    for (const hc of sd.hand.slice()) {
+      if (!hs.has(hc.code) || !sd.hand.includes(hc)) continue;
+      g.db.fx[hc.code]?.hidden?.(g, side, hc.code, 'hand', ev, { hc });
+    }
+    for (const code of [...new Set(sd.deck)]) {
+      if (!hs.has(code)) continue;
+      // Dall'ultima copia alla prima: se una esce dal mazzo, le posizioni delle altre non cambiano.
+      const copies = sd.deck.reduce((n, c) => n + (c === code ? 1 : 0), 0);
+      for (let j = copies - 1; j >= 0; j--) {
+        let k = -1;
+        let i = -1;
+        for (let x = 0; x < sd.deck.length; x++) if (sd.deck[x] === code && ++k === j) i = x;
+        if (i >= 0) g.db.fx[code]?.hidden?.(g, side, code, 'deck', ev, { index: i });
+      }
+    }
+  }
+}
+
+/** Una carta toccata da un effetto senza un evento suo (es. nel mazzo): conta per «se lo fai». */
+export function noteTouched(g: G, side: Side, code: string) {
+  const rt = g.rt;
+  if (rt.trace && rt.depth === rt.traceDepth) rt.trace.push({ type: 'touched', side, code });
+}
+
 // ---------- Carte nel mazzo ----------
 
 /** Quante copie dello stesso codice stanno sopra la carta in posizione i (per ritrovare la sua modifica). */
@@ -664,6 +695,7 @@ export function changeDeckCard(g: G, side: Side, i: number, dc: number, dp: numb
   while (list.length <= k) list.push({ c: 0, p: 0 });
   list[k].c += dc;
   list[k].p += dp;
+  noteTouched(g, side, code);
 }
 
 /** Toglie dal mazzo la carta in posizione i e restituisce il codice con la sua modifica. */

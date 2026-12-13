@@ -128,6 +128,9 @@ export interface Mark {
   /** Quante carte colpisce ancora (next_card); undefined = tutte nel periodo. */
   uses?: number;
   source?: number;
+  /** next_card: vale solo per le carte che passano questo filtro (es. 'cost_ge') e il suo N. */
+  filter?: string;
+  fn?: number;
 }
 
 export interface Seen {
@@ -243,7 +246,12 @@ export type EvType =
   | 'shuffled'
   | 'hand_added'
   | 'silenced'
-  | 'drawn';
+  | 'drawn'
+  /** Solo per le carte in mano o nel mazzo: fine del turno e fine della partita. */
+  | 'turn_end'
+  | 'game_end'
+  /** Una carta toccata da un effetto senza altri eventi (es. nel mazzo): conta per «se lo fai». */
+  | 'touched';
 
 export interface Ev {
   type: EvType;
@@ -277,6 +285,8 @@ export interface ZoneEffect {
   react?(g: G, self: Unit, ev: Ev): void;
   gameStart?(g: G, side: Side, code: string): void;
   drawn?(g: G, side: Side, hc: HandCard): void;
+  /** «Dalla mano o dal mazzo»: la carta sente gli eventi mentre è in mano (hc) o nel mazzo (index). */
+  hidden?(g: G, side: Side, code: string, where: 'hand' | 'deck', ev: Ev, ref: { hc?: HandCard; index?: number }): void;
   gameEnd?(g: G, self: Unit): void;
   discarded?(g: G, side: Side, code: string, from: 'hand' | 'deck'): void;
   objective?: {
@@ -337,6 +347,15 @@ export interface Runtime {
   traceDepth: number;
   /** Carte colpite dall'effetto precedente della stessa carta (per «per ogni carta colpita»). */
   hits: number;
+  /** Le carte colpite dall'effetto prima (per «la stessa carta» e «se la carta colpita prima…»). */
+  prev: PrevHit[];
+}
+
+export interface PrevHit {
+  /** La carta in gioco, se lo era. */
+  uid?: number;
+  code: string;
+  side?: Side;
 }
 
 export interface Db {
@@ -345,6 +364,8 @@ export interface Db {
   threats: Threat[];
   /** Compila il testo di più carte insieme (per le carte con un testo copiato). */
   combo?: (codes: string[]) => ZoneEffect;
+  /** Le carte con un effetto «Dalla mano o dal mazzo» (per non guardare tutte le altre a ogni evento). */
+  hidden?: Set<string>;
 }
 
 /** Contesto di una partita: lo stato clonabile + ciò che non si clona. */

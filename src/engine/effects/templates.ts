@@ -13,6 +13,7 @@ import {
   changeDeckCard,
   deckModAt,
   discardDeckAt,
+  noteTouched,
   drawAt,
   takeFromDeck,
   atRandom,
@@ -70,6 +71,7 @@ import {
   condPrefix,
   count,
   countLabel,
+  evPasses,
   filterPhrase,
   forTargets,
   inScope,
@@ -97,6 +99,7 @@ export type MomentKey =
   | 'hand'
   | 'draw'
   | 'gameEnd'
+  | 'hidden'
   | 'none';
 
 export const MOMENTS: Record<MomentKey, { label: string; color: string; help: string }> = {
@@ -112,6 +115,7 @@ export const MOMENTS: Record<MomentKey, { label: string; color: string; help: st
   hand: { label: 'In mano', color: '#ffb98a', help: 'Regole sul suo Costo o su dove e quando si gioca.' },
   draw: { label: 'Alla pesca', color: '#6cb8ff', help: 'Quando questa carta viene pescata.' },
   gameEnd: { label: 'Fine partita', color: '#ff5555', help: "Una volta, alla fine dell'ultimo turno, mentre è in gioco." },
+  hidden: { label: 'Dalla mano o dal mazzo', color: '#7fd1b9', help: 'Agisce mentre la carta è ancora in mano o nel mazzo.' },
   none: { label: 'Nessun effetto', color: '#555b66', help: '' },
 };
 
@@ -170,6 +174,9 @@ function artic(prep: 'di' | 'a', t: string): string {
 }
 const di = (t: string) => artic('di', t);
 const a_ = (t: string) => artic('a', t);
+/** Filtri sulle carte non ancora in gioco (in mano, nel mazzo, la prossima giocata): niente linea né bonus. */
+const CODE_FILTER_KEYS = ['none', 'cost_le', 'cost_ge', 'cost_eq', 'cost_even', 'cost_odd', 'pres_le', 'pres_ge', 'ongoing', 'arrive', 'endturn', 'no_fx', 'created'];
+const NEXT_FILTERS = TARGET_FILTERS.filter((f) => CODE_FILTER_KEYS.includes(f.v));
 /** I due campi del filtro: quale filtro e, se serve, il numero N. */
 const FILTER_PARAMS = (): ParamDef[] => [
   en('tf', 'Solo carte…', TARGET_FILTERS, 'none'),
@@ -720,17 +727,27 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['bounce', "rimandata in mano dopo l'arrivo"],
           ['silence_arrive', "senza «All'arrivo»"],
           ['silence', 'senza effetto'],
+          ['move_left', 'spostata nel rione a sinistra'],
+          ['move_right', 'spostata nel rione a destra'],
+          ['copy_pres', `con la stessa ${W.pres} di questa carta`],
+          ['double', `con l'${W.pres} raddoppiata`],
+          ['devour', `eliminata: questa carta prende la sua ${W.pres}`],
+          ['give_source', `dà +N ${W.pres} a questa carta`],
         ]),
       ),
-      int('amount', 'N (solo per +N)', 1, 6, 2),
+      int('amount', 'N (per +N)', 1, 6, 2),
       en('scope', 'Dove', o([['here', 'qui'], ['anywhere', 'ovunque']])),
       en('span', 'Quanto dura', o([['next', 'solo la prossima carta'], ['turn', 'tutte le carte del prossimo turno']])),
+      en('nf', 'Solo carte…', NEXT_FILTERS, 'none'),
+      { ...int('nn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'nf')) },
     ],
     text: (p) => {
       const who = str(p, 'who') === 'foe' ? "l'avversario gioca" : 'giochi';
       const where = str(p, 'scope') === 'here' ? ' qui' : '';
-      const subj = str(p, 'span') === 'next' ? `La prossima carta che ${who}${where}` : `Nel prossimo turno, le carte che ${who}${where}`;
       const pl = str(p, 'span') !== 'next';
+      const nf = str(p, 'nf');
+      const f = nf && nf !== 'none' ? ` ${filterPhrase(nf, num(p, 'nn'), pl)}` : '';
+      const subj = !pl ? `La prossima carta${f} che ${who}${where}` : `Nel prossimo turno, le carte${f} che ${who}${where}`;
       const what = {
         boost: `${pl ? 'hanno' : 'ha'} +${num(p, 'amount')} ${W.pres}`,
         zero: `${pl ? 'hanno' : 'ha'} ${W.pres} scritta 0`,
@@ -738,6 +755,12 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         bounce: `${pl ? 'tornano' : 'torna'} in mano dopo l'arrivo, lasciando un'Esca da 0`,
         silence_arrive: `non ${pl ? 'attivano' : 'attiva'} l'effetto «All'arrivo»`,
         silence: `${pl ? 'entrano' : 'entra'} senza effetto`,
+        move_left: `${pl ? 'vengono spostate' : 'viene spostata'} nel rione alla sua sinistra dopo l'arrivo`,
+        move_right: `${pl ? 'vengono spostate' : 'viene spostata'} nel rione alla sua destra dopo l'arrivo`,
+        copy_pres: `${pl ? 'entrano' : 'entra'} con la stessa ${W.pres} che ha questa carta in quel momento`,
+        double: `${pl ? 'raddoppiano la loro' : 'raddoppia la sua'} ${W.pres} dopo l'arrivo`,
+        devour: `${pl ? "vengono eliminate dopo l'arrivo e questa carta prende la loro" : "viene eliminata dopo l'arrivo e questa carta prende la sua"} ${W.pres}`,
+        give_source: `${pl ? 'danno' : 'dà'} +${num(p, 'amount')} ${W.pres} a questa carta`,
       }[str(p, 'mode')];
       return `${subj} ${what}.`;
     },
@@ -753,6 +776,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         mode: str(p, 'mode'),
         amount: num(p, 'amount'),
         source: self.uid,
+        ...(str(p, 'nf') && str(p, 'nf') !== 'none' ? { filter: str(p, 'nf'), fn: num(p, 'nn') } : {}),
       });
     },
   },
@@ -2498,8 +2522,7 @@ const DECK_WHICH = o([
   ['random', 'a caso'],
   ['all', 'tutte'],
 ]);
-const DECK_FILTER_KEYS = ['none', 'cost_le', 'cost_ge', 'cost_eq', 'cost_even', 'cost_odd', 'pres_le', 'pres_ge', 'ongoing', 'arrive', 'endturn', 'no_fx', 'created'];
-export const DECK_FILTERS = TARGET_FILTERS.filter((f) => DECK_FILTER_KEYS.includes(f.v));
+export const DECK_FILTERS = NEXT_FILTERS;
 
 function deckParams(all: boolean): ParamDef[] {
   return [
@@ -2694,6 +2717,7 @@ const DECK_TEMPLATES: TemplateDef[] = [
       if (how === 'exile') {
         for (const t of list) {
           sd.exiled.push(t.code);
+          noteTouched(g, side, t.code);
           const ci = sd.createdDeck.indexOf(t.code);
           if (ci >= 0) sd.createdDeck.splice(ci, 1);
         }
@@ -2727,7 +2751,157 @@ const DECK_TEMPLATES: TemplateDef[] = [
   },
 ];
 
-export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION_TEMPLATES, ...DECK_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES, ...MORE_OTHER_TEMPLATES];
+// ---------- Dalla mano o dal mazzo ----------
+
+const HIDDEN_WHEN: Record<string, string> = {
+  own_elim: 'Quando una tua carta in gioco viene eliminata',
+  own_play: 'Quando giochi una carta',
+  foe_play: "Quando l'avversario gioca una carta",
+  own_moved: 'Quando una tua carta viene spostata',
+  own_draw: "Quando peschi un'altra carta",
+  own_discard: 'Quando scarti una carta',
+  turn_end: 'A fine turno',
+  game_end: 'A fine partita, prima del conteggio',
+};
+/** Gli inneschi con una carta in gioco (hanno un rione: «entra in quel rione»). */
+const HIDDEN_UNIT = ['own_elim', 'own_play', 'foe_play', 'own_moved'];
+/** Gli inneschi con una carta da filtrare. */
+const HIDDEN_CARD = [...HIDDEN_UNIT, 'own_draw', 'own_discard'];
+const HIDDEN_WHERE: Record<string, string> = { hand: 'nella tua mano', deck: 'nel tuo mazzo', both: 'nella tua mano o nel tuo mazzo' };
+
+function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' | 'deck', ev: Ev, hc?: HandCard): boolean {
+  const isPlay = ev.type === 'arrived' && !!ev.played;
+  switch (when) {
+    case 'own_elim':
+      return ev.type === 'eliminated' && ev.unit?.side === side;
+    case 'own_play':
+      return isPlay && ev.unit?.side === side;
+    case 'foe_play':
+      return isPlay && ev.unit?.side !== side;
+    case 'own_moved':
+      return ev.type === 'moved' && ev.unit?.side === side;
+    case 'own_draw': {
+      if (ev.type !== 'drawn' || ev.side !== side) return false;
+      const hand = g.s.sides[side].hand;
+      return !(where === 'hand' && ev.code === code && hand[hand.length - 1] === hc);
+    }
+    case 'own_discard':
+      return ev.type === 'discarded' && ev.side === side;
+    case 'turn_end':
+      return ev.type === 'turn_end';
+    case 'game_end':
+      return ev.type === 'game_end';
+  }
+  return false;
+}
+
+/** Il rione dove entra: quello dell'evento (se c'è posto), altrimenti dove hai meno Influenza o uno a caso. */
+function hiddenZone(g: G, side: Side, dest: string, ev: Ev): number | undefined {
+  const free = [0, 1, 2].filter((z) => !g.s.zones[z].destroyed && freeSlots(g, side, z) > 0);
+  if (free.length === 0) return undefined;
+  if (dest === 'there') {
+    const z = ev.type === 'moved' ? ev.to : (ev.zone ?? ev.unit?.zone);
+    if (z !== undefined && free.includes(z)) return z;
+    if (z !== undefined) return undefined;
+  }
+  if (dest === 'random') return free[Math.floor(rand(g) * free.length)];
+  const b = computeBoard(g);
+  return free.reduce((a, z) => (b.totals[z][side] < b.totals[a][side] ? z : a));
+}
+
+const HIDDEN_TEMPLATES: TemplateDef[] = [
+  {
+    id: 'x_effect',
+    moment: 'hidden',
+    label: 'Agisce mentre è in mano o nel mazzo',
+    params: [
+      en('when', 'Quando', o(Object.entries(HIDDEN_WHEN).map(([k, v]) => [k, v.replace(/^Quando /, 'quando ').replace(/^A fine/, 'a fine')] as [string, string]))),
+      en('where', 'Se questa carta è', o([['both', 'in mano o nel mazzo'], ['hand', 'in mano'], ['deck', 'nel mazzo']])),
+      { ...en('xf', 'Solo se quella carta è…', NEXT_FILTERS, 'none'), showIf: (p) => HIDDEN_CARD.includes(str(p, 'when')) },
+      { ...int('xn', 'N del filtro', 0, 12, 3), showIf: (p) => HIDDEN_CARD.includes(str(p, 'when')) && FILTER_N.includes(str(p, 'xf')) },
+      en(
+        'what',
+        'Che cosa fa',
+        o([
+          ['there', 'entra in gioco dove è successo (al posto della carta eliminata)'],
+          ['weakest', `entra in gioco dove hai meno ${W.pres}`],
+          ['random', 'entra in gioco in un rione a caso'],
+          ['boost', `prende +N ${W.pres}`],
+          ['cheaper', 'costa N in meno'],
+          ['draw_self', 'dal mazzo finisce in mano'],
+        ]),
+      ),
+      { ...en('arrive', "Con il suo «All'arrivo»", o([['no', 'no'], ['yes', 'sì']])), showIf: (p) => ['there', 'weakest', 'random'].includes(str(p, 'what')) },
+      { ...int('n', 'N', 1, 4, 1), showIf: (p) => ['boost', 'cheaper'].includes(str(p, 'what')) },
+    ],
+    text: (p) => {
+      const when = str(p, 'when');
+      const xf = str(p, 'xf');
+      let head = HIDDEN_WHEN[when] ?? when;
+      if (HIDDEN_CARD.includes(when) && xf && xf !== 'none') head = head.replace(/\bcarta\b/, `carta ${filterPhrase(xf, num(p, 'xn'), false)}`);
+      let what = str(p, 'what');
+      if (what === 'there' && !HIDDEN_UNIT.includes(when)) what = 'weakest';
+      const where = what === 'draw_self' ? 'deck' : str(p, 'where');
+      const arrive = str(p, 'arrive') === 'yes' ? ", con il suo «All'arrivo»" : " (senza il suo «All'arrivo»)";
+      const body = {
+        there: (when === 'own_elim' ? 'entra in gioco al suo posto' : 'entra in gioco in quel rione') + arrive,
+        weakest: `entra in gioco nel rione dove hai meno ${W.pres}${arrive}`,
+        random: `entra in gioco in un rione a caso${arrive}`,
+        boost: `prende +${num(p, 'n')} ${W.pres}`,
+        cheaper: `costa ${num(p, 'n')} in meno`,
+        draw_self: 'finisce nella tua mano',
+      }[what];
+      return `${head}, se questa carta è ${HIDDEN_WHERE[where]}, ${body}.`;
+    },
+    build: (p) => ({
+      hidden: (g, side, code, where, ev, ref) => {
+        const w = str(p, 'where');
+        const what = str(p, 'what');
+        if (what === 'draw_self' ? where !== 'deck' : w !== 'both' && w !== where) return;
+        const when = str(p, 'when');
+        if (!hiddenTest(when, g, side, code, where, ev, ref.hc)) return;
+        const xf = str(p, 'xf');
+        if (HIDDEN_CARD.includes(when) && xf && xf !== 'none' && !evPasses(g, ev, xf, num(p, 'xn'))) return;
+        const sd = g.s.sides[side];
+        const n = num(p, 'n');
+        if (what === 'boost' || what === 'cheaper') {
+          if (where === 'hand' && ref.hc) {
+            if (what === 'boost') ref.hc.presMod += n;
+            else ref.hc.costMod -= n;
+          } else if (ref.index !== undefined) changeDeckCard(g, side, ref.index, what === 'cheaper' ? -n : 0, what === 'boost' ? n : 0);
+          return;
+        }
+        if (what === 'draw_self') {
+          if (ref.index !== undefined) drawAt(g, side, ref.index);
+          return;
+        }
+        const z = hiddenZone(g, side, what === 'there' && !HIDDEN_UNIT.includes(when) ? 'weakest' : what, ev);
+        if (z === undefined) return;
+        let presMod = 0;
+        let created = false;
+        if (where === 'hand' && ref.hc) {
+          const i = sd.hand.indexOf(ref.hc);
+          if (i < 0) return;
+          sd.hand.splice(i, 1);
+          presMod = ref.hc.presMod;
+          created = !!ref.hc.created;
+        } else if (ref.index !== undefined) {
+          const t = takeFromDeck(g, side, ref.index);
+          presMod = t.p;
+          const ci = sd.createdDeck.indexOf(code);
+          if (ci >= 0) {
+            sd.createdDeck.splice(ci, 1);
+            created = true;
+          }
+        } else return;
+        log(g, `${card(g, code).name} esce ${where === 'hand' ? 'dalla mano' : 'dal mazzo'}.`, undefined, side);
+        putIntoPlay(g, side, z, code, str(p, 'arrive') === 'yes', { presMod, created });
+      },
+    }),
+  },
+];
+
+export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION_TEMPLATES, ...DECK_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES, ...MORE_OTHER_TEMPLATES, ...HIDDEN_TEMPLATES];
 
 // ---------- Filtri e condizione per tutti i modelli ----------
 
@@ -2753,7 +2927,7 @@ function insertFilter(text: string, target: string, kind: string, n: number): st
   const label = TL(target);
   const plural = /^(le|tutte|i|gli) /.test(label);
   let phrase = filterPhrase(kind, n, plural);
-  if (target === 'event_unit') {
+  if (target === 'event_unit' || target === 'prev_unit') {
     // «quella carta, se ha Costo 3 o meno»
     phrase = phrase.startsWith('con ')
       ? `, se ha ${phrase.slice(4)}`
