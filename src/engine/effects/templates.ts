@@ -178,6 +178,12 @@ const a_ = (t: string) => artic('a', t);
 /** Filtri sulle carte non ancora in gioco (in mano, nel mazzo, la prossima giocata): niente linea né bonus. */
 const CODE_FILTER_KEYS = ['none', 'cost_le', 'cost_ge', 'cost_eq', 'cost_even', 'cost_odd', 'pres_le', 'pres_ge', 'ongoing', 'arrive', 'endturn', 'no_fx', 'created'];
 const NEXT_FILTERS = TARGET_FILTERS.filter((f) => CODE_FILTER_KEYS.includes(f.v));
+/** Per le carte in mano e nel mazzo anche «solo Eventi» e «niente Eventi» («la prossima carta» vale solo per i personaggi). */
+const KIND_FILTERS: Opt[] = [
+  { v: 'event', label: 'solo Eventi' },
+  { v: 'character', label: 'niente Eventi' },
+];
+const HAND_FILTERS = [...NEXT_FILTERS, ...KIND_FILTERS];
 /** I due campi del filtro: quale filtro e, se serve, il numero N. */
 const FILTER_PARAMS = (): ParamDef[] => [
   en('tf', 'Solo carte…', TARGET_FILTERS, 'none'),
@@ -341,7 +347,7 @@ const HAND_K = ['random', 'costly', 'cheap', 'strong', 'last'];
 const HAND_PARAMS = (def = 'random'): ParamDef[] => [
   en('which', 'Quali', HAND_WHICH, def),
   { ...int('k', 'Quante', 1, 3, 1), showIf: (p) => HAND_K.includes(str(p, 'which')) },
-  en('hf', 'Solo carte…', NEXT_FILTERS, 'none'),
+  en('hf', 'Solo carte…', HAND_FILTERS, 'none'),
   { ...int('hn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'hf')) },
 ];
 /** La carta della mano passa il filtro? Costo e Influenza contano le modifiche. */
@@ -1575,6 +1581,11 @@ export const GOALS: Goal[] = [
     done: (g, side, _c, _u, n) => (g.s.sides[side].inflicted ?? 0) >= n,
   },
   {
+    v: 'events_n',
+    label: (n) => `avere giocato almeno ${n === 1 ? 'un Evento' : `${n} Eventi`}`,
+    done: (g, side, _c, _u, n) => (g.s.sides[side].eventsPlayed ?? 0) >= n,
+  },
+  {
     v: 'created_cost_n',
     label: (n) => `giocare carte create per un Costo totale di almeno ${n}`,
     done: (g, side, _c, _u, n) => (g.s.sides[side].createdCost ?? 0) >= n,
@@ -2684,7 +2695,7 @@ const DECK_WHICH = o([
   ['random', 'a caso'],
   ['all', 'tutte'],
 ]);
-export const DECK_FILTERS = NEXT_FILTERS;
+export const DECK_FILTERS = HAND_FILTERS;
 
 function deckParams(all: boolean): ParamDef[] {
   return [
@@ -3280,6 +3291,8 @@ export const TRIGGERS: Trigger[] = [
   { v: 'own_play_here', label: "Quando giochi un'altra carta qui", test: (_g, s, e) => isPlay(e) && e.unit!.side === s.side && e.unit!.zone === s.zone && e.unit !== s , filterable: true },
   { v: 'own_play_any', label: "Quando giochi un'altra carta", test: (_g, s, e) => isPlay(e) && e.unit!.side === s.side && e.unit !== s , filterable: true },
   { v: 'foe_play_here', label: "Quando l'avversario gioca una carta qui", test: (_g, s, e) => isPlay(e) && e.unit!.side !== s.side && e.unit!.zone === s.zone , filterable: true },
+  { v: 'own_event', label: 'Quando giochi un Evento', test: (_g, s, e) => e.type === 'event_played' && e.side === s.side, filterable: true },
+  { v: 'foe_event', label: "Quando l'avversario gioca un Evento", test: (_g, s, e) => e.type === 'event_played' && e.side !== s.side, filterable: true },
   { v: 'foe_play_any', label: "Quando l'avversario gioca una carta", test: (_g, s, e) => isPlay(e) && e.unit!.side !== s.side , filterable: true },
   { v: 'self_eliminated', label: 'Quando viene eliminata', test: (_g, s, e) => e.type === 'eliminated' && e.unit?.uid === s.uid },
   { v: 'own_eliminated', label: "Quando un'altra tua carta viene eliminata", test: (_g, s, e) => e.type === 'eliminated' && e.unit!.side === s.side && e.unit!.uid !== s.uid , filterable: true },
@@ -3302,7 +3315,7 @@ export function triggerLabel(on: string, ef?: string, en?: number): string {
   const label = TRIGGERS.find((t) => t.v === on)?.label ?? on;
   if (!ef || ef === 'none') return label;
   const phrase = filterPhrase(ef, en ?? 0, false);
-  const m = /\bcarta\b/.exec(label);
+  const m = /\b(carta|Evento)\b/.exec(label);
   if (!m) return `${label} una carta ${phrase}`;
   const end = m.index + m[0].length;
   return `${label.slice(0, end)} ${phrase}${label.slice(end)}`;

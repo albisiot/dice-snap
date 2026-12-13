@@ -126,7 +126,13 @@ export function HandCard({
     >
       <div className="top">
         <Die n={c} size={20} tone={c < card.cost ? 'down' : c > card.cost ? 'up' : 'gold'} />
-        <span className={`pres ${p > card.presence ? 'up' : p < card.presence ? 'down' : ''}`}>{p}</span>
+        {card.kind === 'event' ? (
+          <span className="evtag" title="Evento: quando lo giochi fa il suo effetto e va negli scarti">
+            Evento
+          </span>
+        ) : (
+          <span className={`pres ${p > card.presence ? 'up' : p < card.presence ? 'down' : ''}`}>{p}</span>
+        )}
       </div>
       <Emblem card={card} />
       <div className="name">{card.name}</div>
@@ -268,6 +274,7 @@ export function EffectLines({ card }: { card: CardDef }) {
 
 export function BigCard({ card, threat, extra }: { card: CardDef; threat?: Threat | null; extra?: ReactNode }) {
   const fam = familyOf(card.stats);
+  const ev = card.kind === 'event';
   const req = new Set(threat?.abilities ?? []);
   return (
     <div className="bigcard">
@@ -285,22 +292,39 @@ export function BigCard({ card, threat, extra }: { card: CardDef; threat?: Threa
             <span className="chip" style={{ borderColor: RARITY_COLOR[card.rarity] }}>
               {RARITY_NAMES[card.rarity]}
             </span>
-            <span className="chip">
-              {FAMILY_GLYPH[fam]} {FAMILY_NAMES[fam]}
-            </span>
+            {ev ? (
+              <span className="chip ev">Evento</span>
+            ) : (
+              <span className="chip">
+                {FAMILY_GLYPH[fam]} {FAMILY_NAMES[fam]}
+              </span>
+            )}
           </div>
         </div>
         <div style={{ textAlign: 'center' }}>
           <Die n={card.cost} size={34} />
-          <div style={{ fontSize: 28, fontWeight: 900, lineHeight: 1.1 }}>{card.presence}</div>
-          <div className="muted small">{W.pres}</div>
+          {ev ? (
+            <div className="muted small" style={{ marginTop: 4 }}>
+              Evento
+            </div>
+          ) : (
+            <>
+              <div style={{ fontSize: 28, fontWeight: 900, lineHeight: 1.1 }}>{card.presence}</div>
+              <div className="muted small">{W.pres}</div>
+            </>
+          )}
         </div>
       </div>
       {extra}
       <div>
         <EffectLines card={card} />
       </div>
-      <div className="stats">
+      {ev && (
+        <div className="small muted">
+          Evento: quando lo giochi fa il suo effetto nel {W.zone} scelto, poi va negli scarti. Non occupa posti e non ha {W.pres}.
+        </div>
+      )}
+      <div className="stats" style={ev ? { display: 'none' } : undefined}>
         {FAMILIES.map((f) => (
           <div key={f} className="fam">
             <b>

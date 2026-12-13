@@ -15,6 +15,8 @@ import {
   freshRuntime,
   frame,
   inPlay,
+  isEventCode,
+  resolveEvent,
   leadCount,
   log,
   makeUnit,
@@ -289,8 +291,11 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
     if (hc.lockedTurn === g.s.turn) return `${card(g, hc.code).name} è bloccata: non si può giocare in questo turno.`;
     const block = zoneBlock(g, side, p.zone, hc.code);
     if (block) return block;
-    perZone[p.zone]++;
-    if (perZone[p.zone] > freeSlots(g, side, p.zone)) return 'Non ci sono più posti in quel rione.';
+    // Gli Eventi non occupano posti.
+    if (!isEventCode(g, hc.code)) {
+      perZone[p.zone]++;
+      if (perZone[p.zone] > freeSlots(g, side, p.zone)) return 'Non ci sono più posti in quel rione.';
+    }
     total += playCost(g, side, hc, p.zone);
   }
   const seenActs = new Set<number>();
@@ -326,7 +331,7 @@ function zonesFor(g: G, side: Side, hc: HandCard, used: number[], budget: number
   if (hc.lockedTurn === g.s.turn) return out;
   for (let z = 0; z < CONFIG.zones; z++) {
     if (zoneBlock(g, side, z, hc.code)) continue;
-    if (used[z] >= freeSlots(g, side, z)) continue;
+    if (!isEventCode(g, hc.code) && used[z] >= freeSlots(g, side, z)) continue;
     if (playCost(g, side, hc, z) > budget) continue;
     out.push(z);
   }
@@ -350,7 +355,7 @@ function randomPlays(g: G, side: Side, budget: number): Play[] {
     const zs = zonesFor(g, side, hc, used, budget);
     if (zs.length === 0) continue;
     const z = zs[randInt(g, zs.length)];
-    used[z]++;
+    if (!isEventCode(g, hc.code)) used[z]++;
     budget -= playCost(g, side, hc, z);
     plays.push({ hid: hc.hid, zone: z });
   }
@@ -453,12 +458,26 @@ function revealCard(g: G, side: Side, pend: Pending) {
   const sd = s.sides[side];
   const code = pend.hc.code;
   const c = card(g, code);
-  const block = zoneBlock(g, side, pend.zone, code) ?? (freeSlots(g, side, pend.zone) <= 0 ? 'nessun posto' : null);
+  const ev = c.kind === 'event';
+  const block = zoneBlock(g, side, pend.zone, code) ?? (!ev && freeSlots(g, side, pend.zone) <= 0 ? 'nessun posto' : null);
   if (block) {
     if (sd.hand.length < CONFIG.handLimit) sd.hand.push(pend.hc);
     else sd.discard.push(code);
     log(g, `${sideName(side)}: ${c.name} non può entrare nel ${zoneName(pend.zone)} e torna in mano.`, undefined, side);
     frame(g, `${c.name} torna in mano`);
+    return;
+  }
+  if (ev) {
+    // Un Evento: niente segni «la prossima carta» (valgono per i personaggi), niente posto occupato.
+    if (pend.hc.created) {
+      sd.createdPlayed++;
+      sd.createdCost = (sd.createdCost ?? 0) + c.cost;
+    }
+    sd.playedTotal = (sd.playedTotal ?? 0) + 1;
+    if (fxCode(g, code)?.arrive) sd.playedArrive = (sd.playedArrive ?? 0) + 1;
+    sd.playedCodes.push(code);
+    const eu = resolveEvent(g, side, pend.zone, code, { cost: pend.cost, created: pend.hc.created });
+    if (eu && pend.hc.brandBy?.length) brandTriggered(g, eu, pend.hc.brandBy);
     return;
   }
   const u = makeUnit(g, side, pend.zone, code, c.name, c.presence + pend.hc.presMod);

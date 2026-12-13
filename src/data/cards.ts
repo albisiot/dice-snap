@@ -1,11 +1,12 @@
-// Il catalogo di Alea: 143 personaggi. I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
+// Il catalogo di Alea: 152 carte (146 personaggi e 6 Eventi). I primi 60 sono 12 per rarità (4 Custodi, 4 Bari, 4 Vagabondi);
 // 8 (C21–C23, B21–B23, V21–V22) portano giocate obbligate e segni sulle carte in mano;
 // 29 (C24–C32, B24–B32, V23–V33) mostrano le meccaniche aggiunte dopo (copie, fusione, Orda, linee…);
 // 9 (C33–C35, B33–B35, V34–V36) usano filtri sui bersagli, condizioni, bersagli e destinazioni nuovi;
 // 9 (C36–C38, B36–B38, V37–V39) usano «per ogni», i mazzi, una carta precisa ed effetti legati;
 // 9 (C39–C41, B39–B41, V40–V42) usano la prossima carta, gli effetti dalla mano o dal mazzo e «la stessa carta»;
 // 10 (C42–C44, B42–B45, V43–V45) usano le regole finché sono in gioco e le azioni sulle carte in mano;
-// le ultime 9 (C45–C47, B46–B48, V46–V48) usano «una volta per turno / per partita» e gli obiettivi nuovi.
+// 9 (C45–C47, B46–B48, V46–V48) usano «una volta per turno / per partita» e gli obiettivi nuovi;
+// le ultime 9: 6 Eventi (C48–C49, B49–B50, V49–V50) e 3 carte con 4 effetti che giocano con gli Eventi (C50, B51, V51).
 // Costo, Influenza ed effetti sono il punto di partenza: si ritoccano dall’EDITOR.
 // Taratura iniziale col simulatore (800 partite, seme 2): Rame +1, Oro +2, Ossidiana +2 di Influenza rispetto alla tabella.
 // Abilità nell'ordine: Forza Velocità Resistenza | Intelletto Volontà Percezione | Fortuna Magia Psiche | Combattimento Tecnologia Furtività
@@ -31,6 +32,9 @@ const e = (template: string, params: Record<string, number | string> = {}, extra
   params,
   ...extra,
 });
+
+/** Un Evento: fa il suo effetto quando lo giochi e va negli scarti (niente Influenza, niente posto). */
+const ev = (d: CardDef): CardDef => ({ ...d, kind: 'event', presence: 0 });
 
 const c = (
   code: string,
@@ -516,4 +520,50 @@ export const CARDS: CardDef[] = [
   c('V48', 'Cerimoniera dei Portici', 'Ogni arrivo una festa', 'neutral', 2, [3, 5, 4, 6, 6, 7, 7, 4, 6, 2, 4, 4], 3, 4,
     [e('objective', { goal: 'played_arrive_n', n: 3, reward: 'draw', amount: 2 })],
     'Annuncia chiunque entri sotto i portici. Dopo il terzo ospite, apre le porte a tutti.'),
+
+  // Eventi: fanno il loro effetto quando li giochi e vanno negli scarti.
+  ev(c('C48', 'Fuochi di Piazza', 'Evento', 'hero', 2, [3, 4, 3, 5, 6, 6, 6, 5, 6, 2, 5, 3], 1, 0,
+    [e('give', { target: 'own_all_here', amount: 2 })],
+    'Un razzo verde sopra i tetti, e tutta la ronda alza la testa.')),
+  ev(c('C49', 'Chiamata alle Armi', 'Evento', 'hero', 3, [6, 5, 6, 4, 7, 5, 4, 2, 4, 7, 4, 3], 2, 0,
+    [e('tokens', { n: 2, pres: 2, where: 'here', side: 'own', name: 'Gregario' }), e('draw', { n: 1, cond: 'losing_here' })],
+    'Le campane suonano a martello. Dalle botteghe esce chi ha due mani e un bastone.')),
+  ev(c('B49', 'Agguato nel Vicolo', 'Evento', 'villain', 2, [5, 6, 4, 4, 4, 6, 6, 3, 4, 6, 3, 8], 2, 0,
+    [e('eliminate', { target: 'foe_weakest_here', maxPres: 4 })],
+    'Un lampione spento, un passo di troppo. Domattina nessuno avrà visto niente.')),
+  ev(c('B50', 'Tassa del Ponte', 'Evento', 'villain', 3, [3, 4, 4, 7, 6, 6, 6, 3, 5, 3, 5, 6], 2, 0,
+    [e('take', { target: 'foe_all_here', amount: 2 }), e('draw', { n: 1 }, { link: 'then' })],
+    'Si paga per passare, si paga per restare. Chi non paga, paga lo stesso.')),
+  ev(c('V49', 'Mercato delle Voci', 'Evento', 'neutral', 2, [2, 5, 3, 7, 5, 7, 7, 4, 6, 2, 4, 5], 1, 0,
+    [e('draw', { n: 1 }), e('deck_add', { what: 'self', n: 1, side: 'own', where: 'shuffle' })],
+    'Una voce ne porta un’altra. Al mercato del giovedì non si compra niente: si ascolta.')),
+  ev(c('V50', 'Marea di Foschia', 'Evento', 'neutral', 4, [3, 6, 4, 6, 7, 8, 7, 6, 7, 3, 4, 7], 3, 0,
+    [e('take', { target: 'foe_all_here', amount: 1 }), e('move_foe', { target: 'foe_all_here', dest: 'emptiest' })],
+    'La nebbia sale dal molo e nessuno ritrova la strada. Quando si alza, ognuno è altrove.')),
+
+  // Carte con 4 effetti che giocano con gli Eventi.
+  c('C50', 'Banditrice delle Feste', 'Ogni sera una festa', 'hero', 4, [4, 6, 4, 7, 7, 7, 7, 4, 6, 3, 5, 4], 4, 8,
+    [
+      e('deck_draw', { side: 'own', which: 'random', df: 'event', k: 1 }),
+      e('hand_cost', { which: 'all', hf: 'event', delta: -1, side: 'own' }),
+      e('give', { target: 'self', amount: 2 }, { on: 'own_event' }),
+      e('give', { target: 'own_all_here', amount: 1, cond: 'event_turn' }, { on: 'endTurn' }),
+    ],
+    'Annuncia le feste prima che qualcuno le abbia decise. Poi, chissà come, le feste arrivano.'),
+  c('B51', 'Impresario del Caos', 'Lo spettacolo sei tu', 'villain', 3, [4, 6, 4, 7, 6, 6, 6, 5, 6, 3, 5, 6], 3, 5,
+    [
+      e('deck_draw', { side: 'own', which: 'random', df: 'event', k: 1 }),
+      e('take', { target: 'foe_strongest_here', amount: 2 }, { on: 'foe_event' }),
+      e('objective', { goal: 'events_n', n: 2, reward: 'charge_perm', amount: 1 }),
+      e('give', { target: 'self', amount: 2 }, { on: 'endTurn', after: 'objective' }),
+    ],
+    'Vende biglietti per i disastri degli altri. I suoi, li regala.'),
+  c('V51', 'Giocoliera dei Quattro Venti', 'Quattro palle, quattro venti', 'neutral', 2, [4, 8, 4, 5, 5, 7, 7, 4, 5, 3, 3, 5], 2, 3,
+    [
+      e('give', { target: 'own_all_here', amount: 1, cond: 'event_turn' }),
+      e('give', { target: 'self', amount: 1 }, { on: 'own_event' }),
+      e('give', { target: 'self', amount: 1 }, { on: 'foe_event' }),
+      e('give', { target: 'self', amount: 1, cond: 'event_turn' }, { on: 'endTurn' }),
+    ],
+    'Ne tiene sempre una in aria in più di quante ne abbia. Quando qualcosa succede, ne aggiunge un’altra.'),
 ];

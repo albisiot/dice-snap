@@ -73,11 +73,13 @@ export function Match({
   // Animazione dello svelamento.
   useEffect(() => {
     if (phase !== 'reveal') return;
+    // Un Evento appena giocato resta sul tabellone il doppio: subito dopo sparisce.
+    const slow = frames[frameIdx]?.state.showEvent ? 2 : 1;
     if (frameIdx >= frames.length - 1) {
-      const t = setTimeout(() => finishReveal(), 650 / speed);
+      const t = setTimeout(() => finishReveal(), (650 * slow) / speed);
       return () => clearTimeout(t);
     }
-    const t = setTimeout(() => setFrameIdx((i) => i + 1), 750 / speed);
+    const t = setTimeout(() => setFrameIdx((i) => i + 1), (750 * slow) / speed);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, frameIdx, frames.length, speed]);
@@ -227,12 +229,43 @@ export function Match({
   // ---------- disegno ----------
 
   const pendingByZone = (z: number) => pending.filter((p) => p.zone === z);
+  const isEventHid = (hid: number) => {
+    const h = handById.get(hid);
+    return !!h && card(h.code).kind === 'event';
+  };
+  /** Gli Eventi non occupano posti: da svelare (i tuoi) o appena giocati, si mostrano come una striscia nel rione. */
+  const renderEvents = (z: number, side: 0 | 1) => {
+    const zv = view.zones[z];
+    const items: ReactNode[] = [];
+    if (zv.event && zv.event.side === side)
+      items.push(
+        <span key="shown" className="zevent shown">
+          ↯ Evento: {card(zv.event.code).name}
+        </span>,
+      );
+    if (side === HUMAN && phase !== 'reveal')
+      for (const p of pendingByZone(z).filter((x) => isEventHid(x.hid)))
+        items.push(
+          <span
+            key={`p${p.hid}`}
+            className="zevent pending"
+            title="Tocca per riprenderlo"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (phase === 'plan' && sel === null) setPending(pending.filter((x) => x.hid !== p.hid));
+            }}
+          >
+            ↯ Evento da svelare: {card(handById.get(p.hid)!.code).name}
+          </span>,
+        );
+    return items.length ? <div className="zevents">{items}</div> : null;
+  };
   const logLines = useMemo(() => renderLog(g, HUMAN), [g]);
 
   const renderSlots = (z: number, side: 0 | 1) => {
     const zv = view.zones[z];
     const units = zv.units[side];
-    const extra = side === HUMAN && phase !== 'reveal' ? pendingByZone(z) : [];
+    const extra = side === HUMAN && phase !== 'reveal' ? pendingByZone(z).filter((p) => !isEventHid(p.hid)) : [];
     const cells: ReactNode[] = [];
     for (const u of units) {
       const c = u.code ? card(u.code) : undefined;
@@ -319,6 +352,7 @@ export function Match({
               onClick={() => valid && clickZone(zv.idx)}
             >
               {renderSlots(zv.idx, 1)}
+              {renderEvents(zv.idx, 1)}
               <div className="zcenter">
                 <div className={`total foe ${lead === 1 ? 'lead' : ''}`}>
                   {zv.totals[1]}
@@ -350,6 +384,7 @@ export function Match({
                 </div>
                 <div className={`total me ${lead === 0 ? 'lead' : ''}`}>{zv.totals[0]}</div>
               </div>
+              {renderEvents(zv.idx, 0)}
               {renderSlots(zv.idx, 0)}
             </div>
           );
@@ -478,7 +513,7 @@ export function Match({
                 card={c}
                 extra={
                   <>
-                    {hc.presMod !== 0 && (
+                    {hc.presMod !== 0 && c.kind !== 'event' && (
                       <div className="small">
                         {W.pres} ora: <b>{Math.max(0, c.presence + hc.presMod)}</b> (scritta {c.presence})
                       </div>

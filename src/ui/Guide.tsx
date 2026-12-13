@@ -187,6 +187,12 @@ export function Guide({ compact }: { compact?: boolean }) {
             carta giocata, la fine del turno o della partita) e può entrare in gioco, crescere o costare meno. Entra senza il suo
             «All'arrivo», se non dice il contrario.
           </span>
+          <b>Evento</b>
+          <span>
+            Una carta che non resta in gioco: la giochi in un rione pagando il suo Costo, fa il suo effetto «Quando la giochi» e va negli
+            scarti. Non occupa posti (si gioca anche in un rione pieno) e non ha Influenza. «La prossima carta…» non vale per gli
+            Eventi; alcune carte reagiscono quando tu o l'avversario giocate un Evento.
+          </span>
           <b>Una volta per turno / per partita</b>
           <span>
             La reazione scatta solo la prima volta in quel turno (o in tutta la partita) mentre la carta è in gioco; le altre volte non fa

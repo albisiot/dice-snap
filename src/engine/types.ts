@@ -60,6 +60,8 @@ export interface CardDef {
   presence: number;
   effects: EffectSpec[];
   lore: string;
+  /** «event»: un Evento. Quando lo giochi fa il suo effetto nel rione scelto e va negli scarti: niente posto, niente Influenza. */
+  kind?: 'event';
 }
 
 export interface Threat {
@@ -175,6 +177,8 @@ export interface SideState {
   spentAllTurns?: number;
   /** Influenza tolta in tutto alle carte avversarie. */
   inflicted?: number;
+  /** Eventi giocati in tutta la partita. */
+  eventsPlayed?: number;
   /**
    * Modifiche alle carte ancora nel mazzo (Costo e Influenza), per codice: la k-esima copia dall'alto
    * ha la k-esima modifica. Quando la carta esce dal mazzo la modifica va con lei.
@@ -227,6 +231,8 @@ export interface State {
   phase: 'plan' | 'over';
   result: Result | null;
   firstThisTurn: Side | null;
+  /** Solo per lo svelamento: l'Evento appena giocato, da mostrare nel suo rione. */
+  showEvent?: { side: Side; zone: number; code: string };
 }
 
 export interface Play {
@@ -264,7 +270,9 @@ export type EvType =
   | 'turn_end'
   | 'game_end'
   /** Una carta toccata da un effetto senza altri eventi (es. nel mazzo): conta per «se lo fai». */
-  | 'touched';
+  | 'touched'
+  /** Un Evento giocato (o messo in gioco da un effetto), dopo il suo effetto. */
+  | 'event_played';
 
 export interface Ev {
   type: EvType;
@@ -366,6 +374,8 @@ export interface Runtime {
   hits: number;
   /** Le carte colpite dall'effetto prima (per «la stessa carta» e «se la carta colpita prima…»). */
   prev: PrevHit[];
+  /** Eventi dentro altri Eventi (un Evento che ne mette in gioco un altro): al massimo 3 di fila. */
+  eventDepth?: number;
 }
 
 export interface PrevHit {

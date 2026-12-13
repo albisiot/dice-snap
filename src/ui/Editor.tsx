@@ -1,10 +1,10 @@
-// EDITOR: per ogni carta, Costo, Influenza e fino a 3 effetti scelti da una lista di modelli.
+// EDITOR: per ogni carta, Costo, Influenza e fino a 4 effetti scelti da una lista di modelli.
 // Ogni modello ha parametri con limiti e genera da solo il testo. Il motore ricontrolla tutto:
 // un valore fuori limite viene rifiutato e la carta tiene il suo effetto.
 import { useMemo, useRef, useState } from 'react';
 import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type Overrides } from '../data/catalog';
 import { CONFIG } from '../engine/config';
-import { LINKS, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
+import { EVENT_ARRIVE, EVENT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
 import { FILTER_N, TARGET_FILTERS, type P } from '../engine/effects/helpers';
 import { MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { RARITY_NAMES, W } from '../engine/theme';
@@ -182,7 +182,7 @@ export function Editor({ overrides, onChange, onBack }: { overrides: Overrides; 
                       {c.name} {overrides[c.code] && <span className="mod">● modificata</span>}
                     </div>
                     <div className="muted small">
-                      {c.code} · {RARITY_NAMES[c.rarity]} · Costo {c.cost} · {W.pres} {c.presence}
+                      {c.code} · {RARITY_NAMES[c.rarity]} · Costo {c.cost} · {c.kind === 'event' ? 'Evento' : `${W.pres} ${c.presence}`}
                     </div>
                   </div>
                 </button>
@@ -221,15 +221,25 @@ function CardForm({
   card: CardDef;
   original: CardDef;
   modified: boolean;
-  onSave: (o: { cost: number; presence: number; effects: EffectSpec[] }) => void;
+  onSave: (o: { cost: number; presence: number; effects: EffectSpec[]; kind?: 'event' | 'character' }) => void;
   onReset: () => void;
 }) {
   const [cost, setCost] = useState(card.cost);
   const [presence, setPresence] = useState(card.presence);
+  const [isEvent, setIsEvent] = useState(card.kind === 'event');
   const [effects, setEffects] = useState<EditEffect[]>(card.effects.filter((e) => e.template !== 'none').map(fromSpec));
   const specs = toSpecs(effects);
-  const error = validateCardNumbers(cost, presence) ?? validateEffects(specs);
-  const preview: CardDef = { ...card, cost, presence, effects: specs };
+  const kind = isEvent ? ('event' as const) : undefined;
+  const pres = isEvent ? 0 : presence;
+  const error = validateCardNumbers(cost, pres, kind) ?? validateEffects(specs, kind);
+  const { kind: _k, ...plain } = card;
+  const preview: CardDef = isEvent ? { ...plain, kind: 'event', cost, presence: 0, effects: specs } : { ...plain, cost, presence, effects: specs };
+  const save = () => {
+    const o: { cost: number; presence: number; effects: EffectSpec[]; kind?: 'event' | 'character' } = { cost, presence: pres, effects: specs };
+    if (isEvent !== (original.kind === 'event')) o.kind = isEvent ? 'event' : 'character';
+    onSave(o);
+  };
+  const moments = isEvent ? MOMENT_ORDER.filter((m) => EVENT_MOMENTS.includes(m)) : MOMENT_ORDER;
   const band = BANDS[card.rarity];
   const hasObjective = effects.some((e) => e.moment === 'objective');
 
@@ -261,7 +271,7 @@ function CardForm({
             Ripristina originale
           </button>
         )}
-        <button className="btn primary small" disabled={!!error} onClick={() => onSave({ cost, presence, effects: specs })}>
+        <button className="btn primary small" disabled={!!error} onClick={save}>
           Salva
         </button>
       </div>
@@ -274,13 +284,29 @@ function CardForm({
           </div>
         </label>
         <label className="field">
-          <span>{W.pres} (0–30)</span>
-          <input type="number" min={0} max={30} value={presence} onChange={(e) => setPresence(Number(e.target.value))} style={{ width: 80 }} />
+          <span>Tipo</span>
+          <select value={isEvent ? 'event' : 'character'} onChange={(e) => setIsEvent(e.target.value === 'event')}>
+            <option value="character">Personaggio</option>
+            <option value="event">Evento</option>
+          </select>
         </label>
+        {!isEvent && (
+          <label className="field">
+            <span>{W.pres} (0–30)</span>
+            <input type="number" min={0} max={30} value={presence} onChange={(e) => setPresence(Number(e.target.value))} style={{ width: 80 }} />
+          </label>
+        )}
         <div className="small muted grow" style={{ minWidth: 200 }}>
           <b style={{ color: RARITY_COLOR[card.rarity] }}>{RARITY_NAMES[card.rarity]}</b>: Costo {band.cost}; {W.pres} per Costo {band.table}; {band.note}.
+          {isEvent && (
+            <>
+              <br />
+              Evento: quando lo giochi fa il suo effetto e va negli scarti; non occupa posti e non ha {W.pres}, quindi l'effetto deve valere
+              da solo quanto l'{W.pres} di una carta di quel Costo. Niente «Sempre», reazioni, «Attiva» né Obiettivi.
+            </>
+          )}
           <br />
-          Originale: Costo {original.cost}, {W.pres} {original.presence}.
+          Originale: Costo {original.cost}, {original.kind === 'event' ? 'Evento' : `${W.pres} ${original.presence}`}.
         </div>
       </div>
 
@@ -321,9 +347,9 @@ function CardForm({
               <label className="field">
                 <span>Momento</span>
                 <select value={ed.moment} onChange={(e) => setMoment(i, e.target.value as MomentKey)}>
-                  {MOMENT_ORDER.map((m) => (
+                  {(moments.includes(ed.moment) ? moments : [ed.moment, ...moments]).map((m) => (
                     <option key={m} value={m}>
-                      {MOMENTS[m].label}
+                      {isEvent && m === 'arrive' ? EVENT_ARRIVE : MOMENTS[m].label}
                     </option>
                   ))}
                 </select>
@@ -437,9 +463,9 @@ function CardForm({
             <div className="preview">
               {txt.after && <span className="tag" style={{ background: '#f4f4f4' }}>Dopo l'obiettivo</span>}
               <span className="tag" style={{ background: txt.color }}>
-                {txt.label}
+                {isEvent && txt.label === MOMENTS.arrive.label ? EVENT_ARRIVE : txt.label}
               </span>
-              {txt.body}
+              {isEvent && txt.moment === 'arrive' ? eventWording(txt.body) : txt.body}
             </div>
           </div>
         );

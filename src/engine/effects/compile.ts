@@ -88,6 +88,11 @@ export function cardTexts(c: CardDef): SpecText[] {
   list.forEach((e, i) => {
     const txt = specText(e);
     const prev = out[out.length - 1];
+    // Negli Eventi l'«All'arrivo» si legge «Quando la giochi», e le «altre» carte sono semplicemente le tue carte.
+    if (c.kind === 'event' && txt.moment === 'arrive') {
+      if (txt.label === MOMENTS.arrive.label) txt.label = EVENT_ARRIVE;
+      txt.body = eventWording(txt.body);
+    }
     if (!txt.link || i === 0 || !prev) {
       out.push({ ...txt, link: undefined });
       return;
@@ -147,8 +152,9 @@ export function validateSpec(spec: EffectSpec): string | null {
   return null;
 }
 
-export function validateEffects(effects: EffectSpec[]): string | null {
+export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind']): string | null {
   if (!Array.isArray(effects)) return 'Gli effetti devono essere una lista.';
+  if (kind !== undefined && kind !== 'event') return `Tipo di carta sconosciuto: ${kind}.`;
   if (effects.length > CONFIG.maxEffects) return `Al massimo ${CONFIG.maxEffects} effetti per carta.`;
   for (const e of effects) {
     const err = validateSpec(e);
@@ -171,6 +177,7 @@ export function validateEffects(effects: EffectSpec[]): string | null {
   if (moments.filter((m, i) => m === 'activate' && !effects[i].link).length > 1) return 'Al massimo un «Attiva» per carta.';
   if (effects.some((e) => e.after === 'objective') && !moments.includes('objective')) return '«Solo dopo l\'obiettivo» richiede un Obiettivo fra gli effetti della carta.';
   if (effects.some((e) => e.after === 'objective' && specMoment(e) === 'objective')) return "L'Obiettivo non può dipendere da sé stesso.";
+  if (kind === 'event') return validateEvent(effects);
   return null;
 }
 
@@ -188,9 +195,38 @@ export function sameMoment(a: EffectSpec, b: EffectSpec): boolean {
   );
 }
 
-export function validateCardNumbers(cost: number, presence: number): string | null {
+export function validateCardNumbers(cost: number, presence: number, kind?: CardDef['kind']): string | null {
   if (!Number.isInteger(cost) || cost < 0 || cost > 9) return 'Il Costo va da 0 a 9.';
   if (!Number.isInteger(presence) || presence < 0 || presence > 30) return `L'${W.pres} va da 0 a 30.`;
+  if (kind === 'event' && presence !== 0) return `Un Evento non ha ${W.pres}: deve essere 0.`;
+  return null;
+}
+
+/** Un Evento non è in gioco: «le tue altre carte» sono tutte le tue carte. */
+export function eventWording(t: string): string {
+  return t
+    .replace(/\b(tue|sue) altre carte\b/g, '$1 carte')
+    .replace(/\b(tua|sua) altra carta\b/g, '$1 carta')
+    .replace(/\bun'altra tua carta\b/g, 'una tua carta')
+    .replace(/\bUn'altra tua carta\b/g, 'Una tua carta');
+}
+
+/** «Quando la giochi»: l'etichetta dell'«All'arrivo» negli Eventi. */
+export const EVENT_ARRIVE = 'Quando la giochi';
+/** I momenti che un Evento può avere: agisce quando lo giochi, oppure mentre è in mano o nel mazzo. */
+export const EVENT_MOMENTS: MomentKey[] = ['arrive', 'hand', 'draw', 'discard', 'hidden', 'gameStart'];
+/** Gli effetti «su questa carta» che hanno senso anche in un Evento (le copie). */
+const EVENT_SELF_OK = ['copy_self', 'deck_add'];
+
+/** I limiti in più per un Evento: non resta in gioco, quindi niente «Sempre», reazioni, Obiettivi… */
+function validateEvent(effects: EffectSpec[]): string | null {
+  for (let i = 0; i < effects.length; i++) {
+    const m = specMoment(effects[i]);
+    if (!EVENT_MOMENTS.includes(m)) return `Effetto ${i + 1}: un Evento non resta in gioco, quindi non può avere «${MOMENTS[m].label}».`;
+    if (m === 'arrive' && !EVENT_SELF_OK.includes(effects[i].template) && specText(effects[i]).body.includes('questa carta'))
+      return `Effetto ${i + 1}: un Evento va negli scarti subito dopo il suo effetto, quindi non può agire su «questa carta».`;
+  }
+  if (!effects.some((e) => specMoment(e) === 'arrive')) return `Un Evento ha bisogno di almeno un effetto «${EVENT_ARRIVE}».`;
   return null;
 }
 

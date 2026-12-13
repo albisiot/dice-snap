@@ -11,7 +11,7 @@ restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 143 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 152 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -51,7 +51,11 @@ restano salvati sul dispositivo (localStorage).
   (Costo 4 o più, senza effetto…), valori diversi di Influenza, prima linea piena, questa carta con N Influenza, carte
   giocate in tutta la partita o con un «All'arrivo», esattamente N carte in un turno, Dadi avanzati per N turni di fila o
   spesi tutti, Influenza tolta all'avversario, Costo totale delle carte create giocate.
-- **EDITOR**: per ogni carta Costo, Influenza e fino a 3 effetti scelti da una lista di modelli con parametri;
+- **Eventi e quarto effetto**: gli Eventi fanno il loro effetto «Quando la giochi» nel rione scelto e vanno negli scarti
+  (niente posto, niente Influenza); inneschi «Quando giochi un Evento» e «Quando l'avversario gioca un Evento», filtro
+  «solo Eventi / niente Eventi» per mano e mazzo, condizione «se in questo turno hai giocato un Evento», obiettivo «avere
+  giocato N Eventi». Ogni carta può avere fino a 4 effetti.
+- **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 
 ## Comandi

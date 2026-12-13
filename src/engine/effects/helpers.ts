@@ -365,6 +365,10 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return 'con un effetto «A fine turno»';
     case 'no_fx':
       return 'senza effetto';
+    case 'event':
+      return plural ? 'che sono Eventi' : 'che è un Evento';
+    case 'character':
+      return plural ? 'che non sono Eventi' : 'che non è un Evento';
     case 'created':
       return plural ? 'create da un effetto' : 'creata da un effetto';
     case 'token':
@@ -480,6 +484,10 @@ export function codePasses(g: G, code: string, kind: string, n: number): boolean
       return fxHas(g.db.fx[code] ?? null, kind);
     case 'no_fx':
       return !c.effects.some((e) => e.template !== 'none');
+    case 'event':
+      return c.kind === 'event';
+    case 'character':
+      return c.kind !== 'event';
     case 'card':
       return true;
   }
@@ -549,6 +557,7 @@ export const CONDITIONS: Opt[] = [
   { v: 'spent_all', label: `se in questo turno hai speso tutti i ${W.dice}` },
   { v: 'played_alone', label: 'se in questo turno hai giocato una sola carta' },
   { v: 'played_3', label: 'se in questo turno hai giocato almeno 3 carte' },
+  { v: 'event_turn', label: 'se in questo turno hai giocato un Evento' },
   { v: 'empty_zone', label: 'se hai un rione senza carte tue' },
   { v: 'both_full', label: 'se questo rione è pieno da entrambe le parti' },
   { v: 'foe_more_here', label: "se qui l'avversario ha più carte di te" },
@@ -660,6 +669,8 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.sides[mine].playedZones.length === 1;
     case 'played_3':
       return s.sides[mine].playedZones.length >= 3;
+    case 'event_turn':
+      return s.sides[mine].playedCodes.some((c) => g.db.cards[c]?.kind === 'event');
     case 'empty_zone':
       return Array.from({ length: CONFIG.zones }, (_, i) => i).some((i) => unitsIn(g, i, mine).length === 0);
     case 'both_full':

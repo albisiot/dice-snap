@@ -44,6 +44,8 @@ export interface ZoneView {
   hiddenFoe: boolean;
   leader: Side | null | '?';
   units: [UnitView[], UnitView[]];
+  /** Durante lo svelamento: l'Evento appena giocato in questo rione. */
+  event: { side: Side; code: string } | null;
 }
 
 export interface HandView {
@@ -147,6 +149,7 @@ export function buildView(g: G, viewer: Side): SideView {
       peeked: !s.revealed[z] && s.peeked[viewer][z],
       destroyed: s.zones[z].destroyed,
       silenced: s.zones[z].silenced,
+      event: s.showEvent && s.showEvent.zone === z ? { side: s.showEvent.side, code: s.showEvent.code } : null,
       totals,
       hiddenFoe,
       leader: hiddenFoe ? '?' : b.leader[z],

@@ -411,8 +411,9 @@ describe('controllo dei limiti', () => {
     expect(validateSpec(e('give', {}, { on: 'boh' }))).toMatch(/sconosciuto/);
     expect(validateSpec(e('give', {}, { on: 'activate', onCost: 9 }))).toMatch(/0 a 6/);
   });
-  it('al massimo 3 effetti, un Obiettivo, e «dopo l’obiettivo» solo con un Obiettivo', () => {
-    expect(validateEffects([e('give'), e('give'), e('give'), e('give')])).toMatch(/3/);
+  it('al massimo 4 effetti, un Obiettivo, e «dopo l’obiettivo» solo con un Obiettivo', () => {
+    expect(validateEffects([e('give'), e('give'), e('give'), e('give')])).toBeNull();
+    expect(validateEffects([e('give'), e('give'), e('give'), e('give'), e('give')])).toMatch(/4/);
     expect(validateEffects([e('objective'), e('objective')])).toMatch(/Obiettivo/);
     expect(validateEffects([e('give', {}, { after: 'objective' })])).toMatch(/richiede/);
     expect(validateEffects([e('objective'), e('give', {}, { after: 'objective' })])).toBeNull();

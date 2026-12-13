@@ -563,6 +563,16 @@ export function putIntoPlay(
   runArrive: boolean,
   opts: { created?: boolean; presMod?: number } = {},
 ): Unit | null {
+  if (isEventCode(g, code)) {
+    // Un Evento non resta in gioco: fa il suo effetto (se l'effetto che lo mette in gioco lo permette) e va negli scarti.
+    if (zone < 0 || zone >= CONFIG.zones || g.s.zones[zone].destroyed) return null;
+    if (runArrive) resolveEvent(g, side, zone, code, { created: opts.created });
+    else {
+      g.s.sides[side].discard.push(code);
+      log(g, `${card(g, code).name} è un Evento: senza il suo effetto va subito negli scarti.`, undefined, side);
+    }
+    return null;
+  }
   if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0 || enterBlocked(g, side, zone)) return null;
   const c = card(g, code);
   const u = makeUnit(g, side, zone, code, c.name, c.presence + (opts.presMod ?? 0));
@@ -586,15 +596,58 @@ export function triggerArrive(g: G, u: Unit) {
   if (!fx?.arrive) return;
   fx.arrive(g, u);
   if (!inPlay(g, u)) return;
-  const twice = g.s.units.some((o) => {
+  if (arriveTwice(g, u)) {
+    log(g, "L'«All'arrivo» di {0} scatta una seconda volta.", [u]);
+    fxOf(g, u)?.arrive?.(g, u);
+  }
+}
+
+/** Un'altra tua carta nel rione fa scattare due volte gli «All'arrivo» qui? */
+function arriveTwice(g: G, u: Unit): boolean {
+  return g.s.units.some((o) => {
     if (o === u || o.side !== u.side || o.zone !== u.zone) return false;
     const ofx = fxOf(g, o);
     return !!ofx?.doublesArrive && flagsOn(g, o, ofx);
   });
-  if (twice) {
-    log(g, "L'«All'arrivo» di {0} scatta una seconda volta.", [u]);
-    fxOf(g, u)?.arrive?.(g, u);
+}
+
+export const isEventCode = (g: G, code: string | null | undefined): boolean => !!code && g.db.cards[code]?.kind === 'event';
+
+/**
+ * Un Evento: fa il suo «Quando la giochi» dal rione scelto, poi va negli scarti. Non occupa posti, non ha Influenza
+ * e non resta in gioco: per i suoi effetti è una carta «fuori dal tabellone» (non si colpisce da sola).
+ * Restituisce la carta (fuori gioco) che ha agito, o null se non ha potuto.
+ */
+export function resolveEvent(g: G, side: Side, zone: number, code: string, opts: { cost?: number; created?: boolean } = {}): Unit | null {
+  if ((g.rt.eventDepth ?? 0) >= 3) return null;
+  const s = g.s;
+  const sd = s.sides[side];
+  const c = card(g, code);
+  const u = makeUnit(g, side, zone, code, c.name, 0);
+  u.data.event = 1;
+  u.data.cost = opts.cost ?? c.cost;
+  if (opts.created) u.data.created = 1;
+  sd.eventsPlayed = (sd.eventsPlayed ?? 0) + 1;
+  log(g, `${sideName(side)}: Evento {0} nel ${zoneName(zone)}.`, [u], side);
+  g.rt.eventDepth = (g.rt.eventDepth ?? 0) + 1;
+  try {
+    const fx = fxOf(g, u);
+    if (fx?.arrive) {
+      fx.arrive(g, u);
+      if (arriveTwice(g, u)) {
+        log(g, "L'Evento {0} scatta una seconda volta.", [u]);
+        fx.arrive(g, u);
+      }
+    }
+  } finally {
+    g.rt.eventDepth = (g.rt.eventDepth ?? 1) - 1;
   }
+  sd.discard.push(code);
+  s.showEvent = { side, zone, code };
+  frame(g, `${sideName(side)}: Evento ${c.name} nel ${zoneName(zone)}`);
+  delete s.showEvent;
+  emit(g, { type: 'event_played', unit: u, zone, side });
+  return u;
 }
 
 /** Mette carte create nel mazzo: mescolate, in cima o in fondo. */

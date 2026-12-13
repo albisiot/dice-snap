@@ -11,6 +11,8 @@ export interface CardOverride {
   cost?: number;
   presence?: number;
   effects?: EffectSpec[];
+  /** «event» per farne un Evento, «character» per tornare personaggio. */
+  kind?: 'event' | 'character';
 }
 
 export type Overrides = Record<string, CardOverride>;
@@ -25,13 +27,24 @@ export function applyOverrides(base: CardDef[], ...layers: Overrides[]): { cards
     for (const layer of layers) {
       const o = layer?.[c.code];
       if (!o) continue;
+      // Il tipo (personaggio o Evento) vale solo se anche gli effetti che avrà la carta vanno bene per quel tipo.
+      if (o.kind !== undefined) {
+        const kind = o.kind === 'event' ? ('event' as const) : o.kind === 'character' ? undefined : null;
+        const effErr = kind === null ? `Tipo di carta sconosciuto: ${String(o.kind)}.` : validateEffects(o.effects ?? out.effects, kind);
+        if (effErr) {
+          errors.push(`${c.code}: ${effErr}`);
+          continue;
+        }
+        const { kind: _old, ...rest } = out;
+        out = kind ? { ...rest, kind, presence: 0 } : { ...rest, presence: out.kind === 'event' ? (o.presence ?? c.presence) : out.presence };
+      }
       const cost = o.cost ?? out.cost;
-      const presence = o.presence ?? out.presence;
-      const numErr = validateCardNumbers(cost, presence);
+      const presence = out.kind === 'event' ? 0 : (o.presence ?? out.presence);
+      const numErr = validateCardNumbers(cost, presence, out.kind);
       if (numErr) errors.push(`${c.code}: ${numErr}`);
       else out = { ...out, cost, presence };
       if (o.effects) {
-        const effErr = validateEffects(o.effects);
+        const effErr = validateEffects(o.effects, out.kind);
         if (effErr) errors.push(`${c.code}: ${effErr}`);
         else out = { ...out, effects: structuredClone(o.effects) };
       }
