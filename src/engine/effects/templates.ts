@@ -1000,7 +1000,15 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       int('costMod', 'Modifica al Costo', -2, 0, 0),
     ],
     text: (p) =>
-      `Riporta in mano ${num(p, 'n') === 1 ? "l'ultima" : `le ultime ${num(p, 'n')}`} ${num(p, 'n') === 1 ? 'carta' : 'carte'} ${str(p, 'from') === 'discard' ? 'dei tuoi scarti' : 'tue eliminate'}${num(p, 'costMod') < 0 ? ` (costa ${-num(p, 'costMod')} in meno)` : ''}.`,
+      `Riporta in mano ${
+        str(p, 'from') === 'discard'
+          ? num(p, 'n') === 1
+            ? "l'ultima carta dei tuoi scarti"
+            : `le ultime ${num(p, 'n')} carte dei tuoi scarti`
+          : num(p, 'n') === 1
+            ? "l'ultima tua carta eliminata"
+            : `le ultime ${num(p, 'n')} tue carte eliminate`
+      }${num(p, 'costMod') < 0 ? ` (${num(p, 'n') === 1 ? 'costa' : 'costano'} ${-num(p, 'costMod')} in meno)` : ''}.`,
     act: (p) => (g, self) => {
       const sd = g.s.sides[self.side];
       const pile = str(p, 'from') === 'discard' ? sd.discard : sd.eliminated;

@@ -251,16 +251,19 @@ export function computeBoard(g: G): BoardInfo {
 
   // Contributi «Sempre»: leggono solo le Presenze base.
   const contrib = new Map<number, number>();
-  for (const src of s.units) {
-    const fx = fxOf(g, src);
-    if (!fx?.ongoing) continue;
+  // Raddoppiati da una carta vicina con «raddoppia i Sempre», oppure dal segno «doppio» (mai ×4).
+  const ongoingMult = (src: Unit) => {
     const doubled = s.units.some((o) => {
       if (o === src || o.side !== src.side || o.zone !== src.zone) return false;
       const ofx = fxOf(g, o);
       return !!ofx?.doublesOngoing && flagsOn(g, o, ofx);
     });
-    // Raddoppiati da una carta vicina con «raddoppia i Sempre», oppure dal segno «doppio» (mai ×4).
-    const mult = doubled || src.data.doubled ? 2 : 1;
+    return doubled || src.data.doubled ? 2 : 1;
+  };
+  for (const src of s.units) {
+    const fx = fxOf(g, src);
+    if (!fx?.ongoing) continue;
+    const mult = ongoingMult(src);
     fx.ongoing(g, src, (t, delta) => {
       let d = delta * mult;
       if (d < 0) d = applyLossGuards(g, t, d, src.side);
@@ -293,8 +296,11 @@ export function computeBoard(g: G): BoardInfo {
 
   for (const src of s.units) {
     const fx = fxOf(g, src);
-    fx?.zoneBonus?.(g, src, (z, side, d) => {
-      if (z >= 0 && z < CONFIG.zones) totals[z][side] += d;
+    if (!fx?.zoneBonus) continue;
+    // Anche i «Sempre» sul totale di un rione contano doppio (i raddoppi del totale no: mai ×4).
+    const mult = ongoingMult(src);
+    fx.zoneBonus(g, src, (z, side, d) => {
+      if (z >= 0 && z < CONFIG.zones) totals[z][side] += d * mult;
     });
   }
   const factors = Array.from({ length: CONFIG.zones }, () => [1, 1]);

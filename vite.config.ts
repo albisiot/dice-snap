@@ -7,6 +7,9 @@ export default defineConfig({
   base: './',
   // serviceWorker: genera sw.js alla build, per giocare anche senza rete.
   plugins: [react(), serviceWorker()],
+  // Un solo file JS (motore, catalogo e schermate): il service worker lo salva tutto per giocare offline.
+  // Supera di poco i 500 kB dell'avviso predefinito; sopra gli 800 kB conviene dividerlo.
+  build: { chunkSizeWarningLimit: 800 },
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
