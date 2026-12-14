@@ -95,7 +95,7 @@ export function Home({
             Come si gioca <span className="muted small">regole e momenti</span>
           </button>
           <button className="btn" onClick={() => onGo('editor')}>
-            EDITOR <span className="muted small">modifica le carte</span>
+            EDITOR <span className="muted small">modifica e crea carte</span>
           </button>
         </div>
 

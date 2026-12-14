@@ -1,9 +1,10 @@
 // Catalogo effettivo = carte di base + modifiche ufficiali (overrides.json, nel repository)
-// + modifiche locali dell'EDITOR (salvate nel browser). Le modifiche si ricontrollano sempre:
+// + modifiche locali dell'EDITOR (salvate nel browser) + carte create con l'EDITOR (vedi custom.ts). Le modifiche si ricontrollano sempre:
 // un valore fuori limite viene scartato e la carta tiene il suo effetto.
 import { validateCardNumbers, validateEffects } from '../engine/effects/compile';
 import type { CardDef, EffectSpec } from '../engine/types';
 import { CARDS } from './cards';
+import { loadCustomCards } from './custom';
 import official from './overrides.json';
 import { THREATS } from './threats';
 
@@ -21,6 +22,11 @@ export const OFFICIAL_OVERRIDES = official as Overrides;
 
 /** Applica le modifiche valide; restituisce anche gli errori trovati. */
 export function applyOverrides(base: CardDef[], ...layers: Overrides[]): { cards: CardDef[]; errors: string[] } {
+  return applyOverridesWith(undefined, base, ...layers);
+}
+
+/** Come applyOverrides; known: le carte create che gli effetti possono indicare (senza: quelle registrate). */
+export function applyOverridesWith(known: ReadonlySet<string> | undefined, base: CardDef[], ...layers: Overrides[]): { cards: CardDef[]; errors: string[] } {
   const errors: string[] = [];
   const cards = base.map((c) => {
     let out: CardDef = { ...c, effects: c.effects.map((e) => ({ ...e, params: { ...e.params } })) };
@@ -34,7 +40,7 @@ export function applyOverrides(base: CardDef[], ...layers: Overrides[]): { cards
       // Il tipo (personaggio o Evento) vale solo se anche gli effetti che avrà la carta vanno bene per quel tipo.
       if (o.kind !== undefined) {
         const kind = o.kind === 'event' ? ('event' as const) : o.kind === 'character' ? undefined : null;
-        const effErr = kind === null ? `Tipo di carta sconosciuto: ${String(o.kind)}.` : validateEffects(o.effects ?? out.effects, kind);
+        const effErr = kind === null ? `Tipo di carta sconosciuto: ${String(o.kind)}.` : validateEffects(o.effects ?? out.effects, kind, known);
         if (effErr) {
           errors.push(`${c.code}: ${effErr}`);
           continue;
@@ -48,7 +54,7 @@ export function applyOverrides(base: CardDef[], ...layers: Overrides[]): { cards
       if (numErr) errors.push(`${c.code}: ${numErr}`);
       else out = { ...out, cost, presence };
       if (o.effects) {
-        const effErr = validateEffects(o.effects, out.kind);
+        const effErr = validateEffects(o.effects, out.kind, known);
         if (effErr) errors.push(`${c.code}: ${effErr}`);
         else out = { ...out, effects: structuredClone(o.effects) };
       }
@@ -60,6 +66,16 @@ export function applyOverrides(base: CardDef[], ...layers: Overrides[]): { cards
 
 export function catalogWith(local: Overrides = {}): { cards: CardDef[]; errors: string[] } {
   return applyOverrides(CARDS, OFFICIAL_OVERRIDES, local);
+}
+
+/**
+ * Il catalogo intero: carte ufficiali con le modifiche, più le carte create con l'EDITOR.
+ * Le carte create si registrano prima, così le modifiche e gli effetti possono indicarle.
+ */
+export function fullCatalog(local: Overrides, customRaw: unknown): { cards: CardDef[]; custom: CardDef[]; errors: string[]; customErrors: string[] } {
+  const custom = loadCustomCards(customRaw);
+  const base = applyOverrides(CARDS, OFFICIAL_OVERRIDES, local);
+  return { cards: [...base.cards, ...custom.cards], custom: custom.cards, errors: base.errors, customErrors: custom.errors };
 }
 
 export { CARDS, THREATS };

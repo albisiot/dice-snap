@@ -1,12 +1,16 @@
-// Condividere mazzi e carte modificate con un link (o il solo codice), senza
+// Condividere mazzi, carte modificate e carte create con un link (o il solo codice), senza
 // server: tutto il contenuto sta nel link, dopo «#alea=». Il codice è il JSON
 // compresso (deflate) e scritto in base64 adatto agli URL.
-import { applyOverrides, CARDS, OFFICIAL_OVERRIDES, type CardOverride, type Overrides } from '../data/catalog';
+import { applyOverridesWith, CARDS, OFFICIAL_OVERRIDES, type CardOverride, type Overrides } from '../data/catalog';
+import { cleanIncoming, remapCardRefs } from '../data/custom';
+import type { CardDef } from '../engine/types';
 
 export interface SharePayload {
   v: 1;
   deck?: { name: string; cards: string[] };
   cards?: Overrides;
+  /** Carte create con l'EDITOR (intere: chi le riceve non le ha). */
+  custom?: CardDef[];
 }
 
 const MAX_CODE = 200_000; // caratteri: ben oltre qualsiasi set di carte reale
@@ -44,7 +48,7 @@ const CODE_RE = /^[A-Z][0-9]{2}$/;
  *  e leggibile); altrimenti «z» + deflate in base64url, oppure «j» + JSON in
  *  base64url se il browser non sa comprimere. */
 export async function encodeShare(p: SharePayload): Promise<string> {
-  if (p.deck && !p.cards && p.deck.cards.every((c) => CODE_RE.test(c))) {
+  if (p.deck && !p.cards && !p.custom?.length && p.deck.cards.every((c) => CODE_RE.test(c))) {
     return 'm' + p.deck.cards.join('') + '.' + toB64url(new TextEncoder().encode(p.deck.name));
   }
   const json = new TextEncoder().encode(JSON.stringify(p));
@@ -139,6 +143,15 @@ export function cleanPayload(raw: unknown): { payload: SharePayload; discarded: 
     payload.deck = { name: name || 'Mazzo ricevuto', cards: deck.cards.slice() };
   }
 
+  // Prima le carte create: le modifiche alle carte del catalogo possono indicarle.
+  if (r.custom !== undefined) {
+    if (!Array.isArray(r.custom)) fail('Le carte create nel codice non sono valide.');
+    const { cards, discarded: bad } = cleanIncoming(r.custom);
+    discarded.push(...bad);
+    if (cards.length) payload.custom = cards;
+  }
+  const known = new Set((payload.custom ?? []).map((c) => c.code));
+
   if (r.cards !== undefined) {
     if (!isObj(r.cards)) fail('Le carte nel codice non sono valide.');
     const cards: Overrides = {};
@@ -154,7 +167,7 @@ export function cleanPayload(raw: unknown): { payload: SharePayload; discarded: 
       }
       let errors: string[];
       try {
-        errors = applyOverrides(CARDS, OFFICIAL_OVERRIDES, { [code]: ov }).errors;
+        errors = applyOverridesWith(known, CARDS, OFFICIAL_OVERRIDES, { [code]: ov }).errors;
       } catch {
         errors = [`${code}: modifica non valida.`];
       }
@@ -164,7 +177,7 @@ export function cleanPayload(raw: unknown): { payload: SharePayload; discarded: 
     payload.cards = cards;
   }
 
-  if (!payload.deck && !payload.cards) fail('Il codice è vuoto.');
+  if (!payload.deck && !payload.cards && !payload.custom) fail('Il codice è vuoto.');
   return { payload, discarded };
 }
 
@@ -195,5 +208,12 @@ function pickOverride(o: unknown): CardOverride | null {
 export function overridesFor(cards: string[], overrides: Overrides): Overrides {
   const out: Overrides = {};
   for (const c of cards) if (Object.hasOwn(overrides, c)) out[c] = overrides[c];
+  return out;
+}
+
+/** Le modifiche ricevute, con i codici delle carte create cambiati come nelle tue (vedi mergeCustom). */
+export function remapOverrides(cards: Overrides, map: Record<string, string>): Overrides {
+  const out: Overrides = {};
+  for (const [code, o] of Object.entries(cards)) out[code] = o.effects ? { ...o, effects: remapCardRefs(o.effects, map) } : o;
   return out;
 }

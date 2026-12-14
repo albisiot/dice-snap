@@ -95,6 +95,7 @@ export function HandCard({
   doubled,
   created,
   lockedTurn,
+  mine,
   onClick,
 }: {
   card: CardDef;
@@ -109,13 +110,15 @@ export function HandCard({
   doubled?: boolean;
   created?: boolean;
   lockedTurn?: number | null;
+  /** Una carta creata da te con l'EDITOR (nel catalogo e nei mazzi). */
+  mine?: boolean;
   onClick?: () => void;
 }) {
   const c = cost ?? card.cost;
   const p = presence ?? card.presence;
   const branded = !!brandedBy?.length;
   const locked = lockedTurn !== undefined && lockedTurn !== null;
-  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created || locked;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created || locked || !!mine;
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
@@ -162,6 +165,11 @@ export function HandCard({
           {created && (
             <span className="hmark made" title="Carta creata durante la partita">
               ✦ creata
+            </span>
+          )}
+          {mine && (
+            <span className="hmark mine" title="Carta creata da te con l'EDITOR">
+              ✎ tua
             </span>
           )}
           {locked && (

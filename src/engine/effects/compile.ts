@@ -5,7 +5,7 @@ import { findUnit, objDone } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, Unit, ZoneEffect } from '../types';
 import { FILTER_N, TARGET_FILTERS, cond, evPasses, str, type P } from './helpers';
-import { CARD_CODES, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { isCardCode, rememberCardNames, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
@@ -114,7 +114,8 @@ export function cardPlainText(c: CardDef): string {
 
 // ---------- Controllo dei limiti ----------
 
-export function validateSpec(spec: EffectSpec): string | null {
+/** known: i codici delle carte create che si possono indicare (senza: quelle registrate con setExtraCards). */
+export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): string | null {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return 'Effetto non valido.';
   // Object.hasOwn: «constructor», «toString»… non sono modelli (le modifiche possono arrivare da un link).
   if (typeof spec.template !== 'string' || !Object.hasOwn(TEMPLATES, spec.template)) return `Modello sconosciuto: ${String(spec.template)}.`;
@@ -131,7 +132,7 @@ export function validateSpec(spec: EffectSpec): string | null {
       if (typeof v !== 'number' || !Number.isInteger(v)) return `«${d.label}» deve essere un numero intero.`;
       if (v < (d.min ?? -Infinity) || v > (d.max ?? Infinity)) return `«${d.label}» deve stare fra ${d.min} e ${d.max}.`;
     } else if (d.type === 'card') {
-      if (typeof v !== 'string' || !CARD_CODES.has(v)) return `Carta sconosciuta per «${d.label}»: ${v}.`;
+      if (typeof v !== 'string' || !isCardCode(v, known)) return `Carta sconosciuta per «${d.label}»: ${v}.`;
     } else if (!d.options!.some((o) => o.v === v)) return `Valore non ammesso per «${d.label}»: ${v}.`;
   }
   if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
@@ -155,12 +156,12 @@ export function validateSpec(spec: EffectSpec): string | null {
   return null;
 }
 
-export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind']): string | null {
+export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], known?: ReadonlySet<string>): string | null {
   if (!Array.isArray(effects)) return 'Gli effetti devono essere una lista.';
   if (kind !== undefined && kind !== 'event') return `Tipo di carta sconosciuto: ${kind}.`;
   if (effects.length > CONFIG.maxEffects) return `Al massimo ${CONFIG.maxEffects} effetti per carta.`;
   for (const e of effects) {
-    const err = validateSpec(e);
+    const err = validateSpec(e, known);
     if (err) return err;
   }
   for (let i = 0; i < effects.length; i++) {
@@ -536,6 +537,7 @@ export function compileEffects(effects: EffectSpec[]): ZoneEffect {
 /** Il database di una partita: catalogo (copiato) + effetti compilati. */
 export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Threat[]): Db {
   const list = Array.isArray(cards) ? cards : Object.values(cards);
+  rememberCardNames(list);
   const map: Record<string, CardDef> = {};
   const fx: Record<string, ZoneEffect> = {};
   for (const c of list) {

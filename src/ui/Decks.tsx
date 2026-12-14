@@ -8,7 +8,9 @@ import { FAMILIES, type CardDef, type Faction, type Family, type Rarity } from '
 import { BigCard, Die, HandCard, Modal, RARITY_COLOR } from './common';
 import { newId, type Deck } from './store';
 
-export function CardBrowser({ cards, picked, onPick }: { cards: CardDef[]; picked?: Set<string>; onPick?: (c: CardDef) => void }) {
+export function CardBrowser({ cards, picked, onPick, mine = [] }: { cards: CardDef[]; picked?: Set<string>; onPick?: (c: CardDef) => void; mine?: CardDef[] }) {
+  const mineSet = useMemo(() => new Set(mine.map((c) => c.code)), [mine]);
+  const [onlyMine, setOnlyMine] = useState(false);
   const [rar, setRar] = useState<Rarity | 0>(0);
   const [fac, setFac] = useState<Faction | ''>('');
   const [fam, setFam] = useState<Family | ''>('');
@@ -18,10 +20,10 @@ export function CardBrowser({ cards, picked, onPick }: { cards: CardDef[]; picke
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return cards
-      .filter((c) => (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || familyOf(c.stats) === fam) && (cost < 0 || c.cost === cost))
+      .filter((c) => (!onlyMine || mineSet.has(c.code)) && (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || familyOf(c.stats) === fam) && (cost < 0 || c.cost === cost))
       .filter((c) => !needle || c.name.toLowerCase().includes(needle) || cardPlainText(c).toLowerCase().includes(needle))
       .sort((a, b) => a.rarity - b.rarity || a.cost - b.cost || a.name.localeCompare(b.name));
-  }, [cards, rar, fac, fam, cost, q]);
+  }, [cards, rar, fac, fam, cost, q, onlyMine, mineSet]);
 
   return (
     <div className="page" style={{ padding: 0 }}>
@@ -54,6 +56,11 @@ export function CardBrowser({ cards, picked, onPick }: { cards: CardDef[]; picke
             {FAMILY_NAMES[f]}
           </button>
         ))}
+        {mineSet.size > 0 && (
+          <button className={`chip ${onlyMine ? 'on' : ''}`} onClick={() => setOnlyMine(!onlyMine)} title="Solo le carte che hai creato con l'EDITOR">
+            ✎ Create da te ({mineSet.size})
+          </button>
+        )}
       </div>
       <div className="muted small">
         {list.length} carte{onPick ? ' · tocca per aggiungere o togliere, tieni premuto o usa ⓘ per i dettagli' : ' · tocca per i dettagli'}
@@ -61,7 +68,7 @@ export function CardBrowser({ cards, picked, onPick }: { cards: CardDef[]; picke
       <div className="grid-cards">
         {list.map((c) => (
           <div key={c.code} style={{ position: 'relative' }}>
-            <HandCard card={c} inDeck={picked?.has(c.code)} onClick={() => (onPick ? onPick(c) : setInfo(c))} />
+            <HandCard card={c} inDeck={picked?.has(c.code)} mine={mineSet.has(c.code)} onClick={() => (onPick ? onPick(c) : setInfo(c))} />
             {onPick && (
               <button
                 className="icon-btn"
@@ -76,7 +83,7 @@ export function CardBrowser({ cards, picked, onPick }: { cards: CardDef[]; picke
         ))}
       </div>
       {info && (
-        <Modal onClose={() => setInfo(null)} title={info.code}>
+        <Modal onClose={() => setInfo(null)} title={mineSet.has(info.code) ? `${info.code} · creata da te` : info.code}>
           <BigCard card={info} />
           {onPick && (
             <div className="page" style={{ paddingTop: 0 }}>
@@ -111,7 +118,7 @@ function Curve({ cards }: { cards: CardDef[] }) {
   );
 }
 
-export function DeckEditor({ deck, cards, onSave, onCancel }: { deck: Deck; cards: CardDef[]; onSave: (d: Deck) => void; onCancel: () => void }) {
+export function DeckEditor({ deck, cards, mine, onSave, onCancel }: { deck: Deck; cards: CardDef[]; mine?: CardDef[]; onSave: (d: Deck) => void; onCancel: () => void }) {
   const [name, setName] = useState(deck.name);
   const [list, setList] = useState<string[]>(deck.cards.filter((c) => cards.some((x) => x.code === c)));
   const byCode = new Map(cards.map((c) => [c.code, c]));
@@ -166,7 +173,7 @@ export function DeckEditor({ deck, cards, onSave, onCancel }: { deck: Deck; card
             {list.length === 0 && <span className="muted small">Scegli {CONFIG.deckSize} personaggi diversi qui sotto.</span>}
           </div>
         </div>
-        <CardBrowser cards={cards} picked={picked} onPick={toggle} />
+        <CardBrowser cards={cards} picked={picked} onPick={toggle} mine={mine} />
       </div>
     </div>
   );
@@ -176,6 +183,7 @@ export function DeckList({
   decks,
   activeId,
   cards,
+  mine,
   onChange,
   onSelect,
   onShare,
@@ -185,6 +193,7 @@ export function DeckList({
   decks: Deck[];
   activeId: string;
   cards: CardDef[];
+  mine?: CardDef[];
   onChange: (d: Deck[]) => void;
   onSelect: (id: string) => void;
   onShare: (d: Deck) => void;
@@ -198,6 +207,7 @@ export function DeckList({
       <DeckEditor
         deck={editing}
         cards={cards}
+        mine={mine}
         onCancel={() => setEditing(null)}
         onSave={(d) => {
           const exists = decks.some((x) => x.id === d.id);
@@ -272,7 +282,7 @@ export function DeckList({
   );
 }
 
-export function CardsScreen({ cards, onBack }: { cards: CardDef[]; onBack: () => void }) {
+export function CardsScreen({ cards, mine, onBack }: { cards: CardDef[]; mine?: CardDef[]; onBack: () => void }) {
   return (
     <div className="app">
       <div className="topbar">
@@ -282,7 +292,7 @@ export function CardsScreen({ cards, onBack }: { cards: CardDef[]; onBack: () =>
         <h2>Carte</h2>
       </div>
       <div className="page">
-        <CardBrowser cards={cards} />
+        <CardBrowser cards={cards} mine={mine} />
       </div>
     </div>
   );

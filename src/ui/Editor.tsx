@@ -1,15 +1,19 @@
-// EDITOR: per ogni carta, Costo, Influenza e fino a 4 effetti scelti da una lista di modelli.
+// EDITOR: per ogni carta, Costo, Influenza e fino a 4 effetti scelti da una lista di modelli;
+// in più si creano carte nuove (nome, banda, rarità, abilità e storia compresi).
 // Ogni modello ha parametri con limiti e genera da solo il testo. Il motore ricontrolla tutto:
 // un valore fuori limite viene rifiutato e la carta tiene il suo effetto.
 import { useMemo, useRef, useState } from 'react';
-import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type Overrides } from '../data/catalog';
+import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type CardOverride, type Overrides } from '../data/catalog';
+import { CUSTOM_LIMITS, MAX_CUSTOM, blankCard, checkCustomCard, cleanIncoming, customFor, customRefs, nextCustomCode, uniqueName, usersOf, type MergeResult } from '../data/custom';
 import { CONFIG } from '../engine/config';
 import { EVENT_ARRIVE, EVENT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
 import { FILTER_N, TARGET_FILTERS, type P } from '../engine/effects/helpers';
 import { MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
-import { RARITY_NAMES, W } from '../engine/theme';
-import type { CardDef, EffectSpec, Rarity } from '../engine/types';
+import { familyOf } from '../engine/core';
+import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
+import { FAMILIES, FAMILY_ABILITIES, type CardDef, type EffectSpec, type Faction, type Rarity, type Stats } from '../engine/types';
 import { BigCard, Die, Emblem, RARITY_COLOR } from './common';
+import type { ShareRequest } from './ShareDialogs';
 
 interface EditEffect {
   moment: MomentKey;
@@ -107,33 +111,75 @@ function newEffect(): EditEffect {
 export function Editor({
   overrides,
   onChange,
+  custom,
+  customErrors,
+  onCustomChange,
+  onAddCustom,
   onShare,
   onImport,
   onBack,
 }: {
   overrides: Overrides;
   onChange: (o: Overrides) => void;
-  onShare: (title: string, cards: Overrides) => void;
+  /** Le carte create da te (già ricontrollate). */
+  custom: CardDef[];
+  /** Problemi trovati nelle carte create salvate. */
+  customErrors: string[];
+  onCustomChange: (list: CardDef[], removed?: string) => void;
+  onAddCustom: (incoming: CardDef[]) => MergeResult;
+  onShare: (req: ShareRequest) => void;
   onImport: () => void;
   onBack: () => void;
 }) {
   const base = useMemo(() => applyOverrides(CARDS, OFFICIAL_OVERRIDES).cards, []);
   const effective = useMemo(() => applyOverrides(CARDS, OFFICIAL_OVERRIDES, overrides).cards, [overrides]);
+  const allCards = useMemo(() => [...effective, ...custom], [effective, custom]);
+  const customSet = useMemo(() => new Set(custom.map((c) => c.code)), [custom]);
   const [q, setQ] = useState('');
   const [rar, setRar] = useState<Rarity | 0>(0);
+  const [onlyMine, setOnlyMine] = useState(false);
   const [code, setCode] = useState<string>(effective[0].code);
   const [msg, setMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const list = effective.filter((c) => (!rar || c.rarity === rar) && (!q.trim() || c.name.toLowerCase().includes(q.trim().toLowerCase()) || c.code.toLowerCase().includes(q.trim().toLowerCase())));
-  const current = effective.find((c) => c.code === code)!;
+  const needle = q.trim().toLowerCase();
+  const list = allCards.filter(
+    (c) => (!onlyMine || customSet.has(c.code)) && (!rar || c.rarity === rar) && (!needle || c.name.toLowerCase().includes(needle) || c.code.toLowerCase().includes(needle)),
+  );
+  const current = allCards.find((c) => c.code === code) ?? effective[0];
+  const isCustom = customSet.has(current.code);
   const nMod = Object.keys(overrides).length;
+  const nMine = custom.length;
 
-  function exportJson() {
-    const blob = new Blob([JSON.stringify(overrides, null, 2)], { type: 'application/json' });
+  /** Aggiunge una carta creata (nuova o copiata) e la apre. */
+  function addCard(from: CardDef | null) {
+    const newCode = nextCustomCode(allCards.map((c) => c.code));
+    if (!newCode) {
+      setMsg(`Hai già ${MAX_CUSTOM} carte create: per farne un'altra cancellane una.`);
+      return;
+    }
+    const names = allCards.map((c) => c.name);
+    const card = from ? { ...structuredClone(from), code: newCode, name: uniqueName(`${from.name} (copia)`, names) } : blankCard(newCode, uniqueName('Nuova carta', names));
+    onCustomChange([...custom, card]);
+    setCode(newCode);
+    setOnlyMine(false);
+    setMsg(
+      from
+        ? `Creata «${card.name}», copia di «${from.name}»: ora è una carta tua, cambiala come vuoi e salva.`
+        : `Creata «${card.name}»: scegli nome, banda, rarità, abilità, numeri ed effetti, poi salva.`,
+    );
+  }
+
+  function shareAll() {
+    const parts = [nMod ? (nMod === 1 ? '1 carta modificata' : `${nMod} carte modificate`) : '', nMine ? (nMine === 1 ? '1 carta creata' : `${nMine} carte create`) : ''].filter(Boolean);
+    onShare({ title: `le tue carte (${parts.join(' e ')})`, cards: nMod ? overrides : undefined, custom: nMine ? custom : undefined });
+  }
+
+  function download(name: string, data: unknown) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'overrides.json';
+    a.download = name;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -141,10 +187,25 @@ export function Editor({
   function importJson(file: File) {
     file.text().then((txt) => {
       try {
-        const data = JSON.parse(txt) as Overrides;
-        const { errors } = applyOverrides(CARDS, data);
+        const data = JSON.parse(txt) as unknown;
+        // Una lista: carte create (Esporta le mie carte). Un oggetto: modifiche (overrides.json).
+        if (Array.isArray(data)) {
+          const { cards, discarded } = cleanIncoming(data, MAX_CUSTOM);
+          const m = onAddCustom(cards);
+          const said = [
+            m.added.length ? (m.added.length === 1 ? 'Aggiunta 1 carta creata.' : `Aggiunte ${m.added.length} carte create.`) : 'Nessuna carta nuova.',
+            m.same.length ? `Avevi già: ${m.same.map((c) => c.name).join(', ')}.` : '',
+            m.renamed.length ? `Nome già usato, cambiato: ${m.renamed.join(', ')}.` : '',
+            m.full.length ? `Non c'era posto per: ${m.full.join(', ')}.` : '',
+            discarded.length ? `Scartate: ${discarded.join(' ')}` : '',
+          ];
+          setMsg(said.filter(Boolean).join(' '));
+          return;
+        }
+        const over = data as Overrides;
+        const { errors } = applyOverrides(CARDS, over);
         const clean: Overrides = {};
-        for (const [k, v] of Object.entries(data)) if (CARDS.some((c) => c.code === k)) clean[k] = v;
+        for (const [k, v] of Object.entries(over)) if (CARDS.some((c) => c.code === k)) clean[k] = v;
         onChange({ ...overrides, ...clean });
         setMsg(errors.length ? `Importato, ma con valori scartati: ${errors.join('; ')}` : `Importate ${Object.keys(clean).length} carte.`);
       } catch {
@@ -162,9 +223,9 @@ export function Editor({
         <h2>EDITOR delle carte</h2>
         <button
           className="btn small"
-          disabled={!nMod}
-          onClick={() => onShare(nMod === 1 ? 'la carta modificata' : `le ${nMod} carte modificate`, overrides)}
-          title={nMod ? 'Manda tutte le tue modifiche con un link' : 'Non hai ancora modificato carte'}
+          disabled={!nMod && !nMine}
+          onClick={shareAll}
+          title={nMod || nMine ? 'Manda con un link tutte le carte che hai modificato o creato' : 'Non hai ancora modificato o creato carte'}
         >
           Condividi
         </button>
@@ -174,21 +235,31 @@ export function Editor({
       </div>
       <div className="page">
         <p className="muted small" style={{ margin: 0 }}>
-          Le modifiche si salvano in questo browser e valgono per le partite nuove (una partita già cominciata non cambia). Per renderle ufficiali per tutti,
-          esporta il JSON e mettilo nel repository in <code>src/data/overrides.json</code>. Per mandarle a un amico usa «Condividi»: riceve un link.
+          Modifica le carte del catalogo o <b>creane di nuove</b>: si salvano in questo browser e valgono per le partite nuove (una partita già cominciata
+          non cambia). Le carte create si usano nei mazzi come le altre, e anche il bot può pescarle. Per mandarle a un amico usa «Condividi»: riceve un
+          link. Per rendere ufficiali le modifiche esporta il JSON e mettilo nel repository in <code>src/data/overrides.json</code>.
         </p>
         <div className="row wrap" style={{ gap: 8 }}>
-          <button className="btn small" onClick={exportJson}>
+          <button className="btn small" onClick={() => download('overrides.json', overrides)}>
             Esporta JSON
           </button>
-          <button className="btn small" onClick={() => fileRef.current?.click()}>
+          {nMine > 0 && (
+            <button className="btn small" onClick={() => download('alea-carte-create.json', custom)} title="Una copia delle tue carte create, da tenere o da importare altrove">
+              Esporta le mie carte
+            </button>
+          )}
+          <button className="btn small" onClick={() => fileRef.current?.click()} title="Modifiche (overrides.json) o carte create (alea-carte-create.json)">
             Importa JSON
           </button>
           <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
         </div>
         {msg && <div className="panel small">{msg}</div>}
+        {customErrors.length > 0 && <div className="error small">Problemi nelle carte create: {customErrors.join(' ')}</div>}
         <div className="editor-layout">
           <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button className="btn primary" onClick={() => addCard(null)}>
+              + Nuova carta
+            </button>
             <input placeholder="Cerca…" value={q} onChange={(e) => setQ(e.target.value)} />
             <div className="filters">
               {([1, 2, 3, 4, 5] as Rarity[]).map((r) => (
@@ -196,16 +267,22 @@ export function Editor({
                   {RARITY_NAMES[r]}
                 </button>
               ))}
+              {nMine > 0 && (
+                <button className={`chip ${onlyMine ? 'on' : ''}`} onClick={() => setOnlyMine(!onlyMine)}>
+                  ✎ Create da te ({nMine})
+                </button>
+              )}
             </div>
             <div className="ed-list">
               {list.map((c) => (
-                <button key={c.code} className={`ed-item ${c.code === code ? 'on' : ''}`} onClick={() => setCode(c.code)}>
+                <button key={c.code} className={`ed-item ${c.code === current.code ? 'on' : ''}`} onClick={() => setCode(c.code)}>
                   <div className="card" style={{ border: 0, background: 'transparent', overflow: 'visible' }}>
                     <Emblem card={c} size={28} />
                   </div>
                   <div className="grow">
                     <div>
                       {c.name} {overrides[c.code] && <span className="mod">● modificata</span>}
+                      {customSet.has(c.code) && <span className="mine">✎ tua</span>}
                     </div>
                     <div className="muted small">
                       {c.code} · {RARITY_NAMES[c.rarity]} · Costo {c.cost} · {c.kind === 'event' ? 'Evento' : `${W.pres} ${c.presence}`}
@@ -213,24 +290,47 @@ export function Editor({
                   </div>
                 </button>
               ))}
+              {list.length === 0 && <div className="muted small">Nessuna carta.</div>}
             </div>
           </div>
           <CardForm
-            key={code + JSON.stringify(overrides[code] ?? null)}
+            key={current.code + JSON.stringify(isCustom ? current : (overrides[current.code] ?? null))}
             card={current}
-            original={base.find((c) => c.code === code)!}
-            modified={!!overrides[code]}
-            onShare={() => onShare(`«${current.name}»`, { [code]: overrides[code] })}
+            original={isCustom ? undefined : base.find((c) => c.code === current.code)}
+            modified={!isCustom && !!overrides[current.code]}
+            allCards={allCards}
+            onShare={() =>
+              isCustom
+                ? onShare({ title: `«${current.name}»`, custom: customFor([current.code], custom) })
+                : onShare({
+                    title: `«${current.name}»`,
+                    cards: { [current.code]: overrides[current.code] },
+                    custom: customFor(customRefs(overrides[current.code]?.effects), custom),
+                  })
+            }
             onSave={(o) => {
-              onChange({ ...overrides, [code]: o });
+              onChange({ ...overrides, [current.code]: o });
               setMsg(`Salvata: ${current.name}.`);
+            }}
+            onSaveCustom={(c) => {
+              onCustomChange(custom.map((x) => (x.code === c.code ? c : x)));
+              setMsg(`Salvata: ${c.name}.`);
             }}
             onReset={() => {
               const next = { ...overrides };
-              delete next[code];
+              delete next[current.code];
               onChange(next);
               setMsg(`Ripristinata: ${current.name}.`);
             }}
+            onDelete={() => {
+              onCustomChange(
+                custom.filter((x) => x.code !== current.code),
+                current.code,
+              );
+              setCode(effective[0].code);
+              setMsg(`Eliminata «${current.name}». Se era in un mazzo, ne è stata tolta.`);
+            }}
+            onDuplicate={(c) => addCard(c)}
           />
         </div>
       </div>
@@ -238,21 +338,41 @@ export function Editor({
   );
 }
 
+const FACTIONS: Faction[] = ['hero', 'villain', 'neutral'];
+
 function CardForm({
   card,
   original,
   modified,
+  allCards,
   onShare,
   onSave,
+  onSaveCustom,
   onReset,
+  onDelete,
+  onDuplicate,
 }: {
   card: CardDef;
-  original: CardDef;
+  /** La carta del catalogo senza le tue modifiche; assente per le carte create. */
+  original?: CardDef;
   modified: boolean;
+  /** Tutte le carte (per «una carta precisa» e per i nomi già usati). */
+  allCards: CardDef[];
   onShare: () => void;
-  onSave: (o: { cost: number; presence: number; effects: EffectSpec[]; kind?: 'event' | 'character' }) => void;
+  onSave: (o: CardOverride) => void;
+  onSaveCustom: (c: CardDef) => void;
   onReset: () => void;
+  onDelete: () => void;
+  onDuplicate: (c: CardDef) => void;
 }) {
+  const isCustom = !original;
+  const [name, setName] = useState(card.name);
+  const [epithet, setEpithet] = useState(card.epithet);
+  const [faction, setFaction] = useState<Faction>(card.faction);
+  const [rarity, setRarity] = useState<Rarity>(card.rarity);
+  const [stats, setStats] = useState<Stats>({ ...card.stats });
+  const [lore, setLore] = useState(card.lore);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [cost, setCost] = useState(card.cost);
   const [presence, setPresence] = useState(card.presence);
   const [isEvent, setIsEvent] = useState(card.kind === 'event');
@@ -260,16 +380,24 @@ function CardForm({
   const specs = toSpecs(effects);
   const kind = isEvent ? ('event' as const) : undefined;
   const pres = isEvent ? 0 : presence;
-  const error = validateCardNumbers(cost, pres, kind) ?? validateEffects(specs, kind);
   const { kind: _k, ...plain } = card;
-  const preview: CardDef = isEvent ? { ...plain, kind: 'event', cost, presence: 0, effects: specs } : { ...plain, cost, presence, effects: specs };
+  const identity = isCustom ? { name: name.trim(), epithet: epithet.trim(), faction, rarity, stats, lore: lore.trim() } : {};
+  const preview: CardDef = isEvent ? { ...plain, ...identity, kind: 'event', cost, presence: 0, effects: specs } : { ...plain, ...identity, cost, presence, effects: specs };
+  const otherNames = useMemo(() => allCards.filter((c) => c.code !== card.code).map((c) => c.name), [allCards, card.code]);
+  const usedBy = useMemo(() => (isCustom ? usersOf(card.code, allCards) : []), [isCustom, allCards, card.code]);
+  const error = isCustom ? checkCustomCard(preview, { names: otherNames }).error : (validateCardNumbers(cost, pres, kind) ?? validateEffects(specs, kind));
   const save = () => {
-    const o: { cost: number; presence: number; effects: EffectSpec[]; kind?: 'event' | 'character' } = { cost, presence: pres, effects: specs };
+    if (isCustom) {
+      const r = checkCustomCard(preview, { names: otherNames });
+      if (r.card) onSaveCustom(r.card);
+      return;
+    }
+    const o: CardOverride = { cost, presence: pres, effects: specs };
     if (isEvent !== (original.kind === 'event')) o.kind = isEvent ? 'event' : 'character';
     onSave(o);
   };
   const moments = isEvent ? MOMENT_ORDER.filter((m) => EVENT_MOMENTS.includes(m)) : MOMENT_ORDER;
-  const band = BANDS[card.rarity];
+  const band = BANDS[isCustom ? rarity : card.rarity];
   const hasObjective = effects.some((e) => e.moment === 'objective');
 
   const update = (i: number, patch: Partial<EditEffect>) => {
@@ -294,9 +422,10 @@ function CardForm({
       <div className="row wrap">
         <h3 style={{ margin: 0 }} className="grow">
           {card.name} <span className="muted small">{card.code}</span>
+          {isCustom && <span className="mine">✎ creata da te</span>}
         </h3>
-        {modified && (
-          <button className="btn small" onClick={onShare} title="Manda questa carta modificata con un link">
+        {(modified || isCustom) && (
+          <button className="btn small" onClick={onShare} title={isCustom ? 'Manda questa carta con un link' : 'Manda questa carta modificata con un link'}>
             Condividi
           </button>
         )}
@@ -305,10 +434,94 @@ function CardForm({
             Ripristina originale
           </button>
         )}
+        <button className="btn small" disabled={!!error} onClick={() => onDuplicate(preview)} title="Crea una carta nuova, tua, partendo da questa (con le modifiche che vedi)">
+          Copia come nuova
+        </button>
+        {isCustom && !confirmDelete && (
+          <button className="btn small danger" onClick={() => setConfirmDelete(true)}>
+            Elimina
+          </button>
+        )}
         <button className="btn primary small" disabled={!!error} onClick={save}>
           Salva
         </button>
       </div>
+      {confirmDelete && (
+        <div className="row wrap confirm-box">
+          <span className="grow small">
+            Eliminare per sempre «{card.name}»? Sparisce anche dai mazzi che la contengono (le partite già cominciate non cambiano).
+            {usedBy.length > 0 && (
+              <>
+                {' '}
+                <b>Attenzione:</b> {usedBy.map((n) => `«${n}»`).join(', ')} {usedBy.length === 1 ? 'la indica nei suoi effetti e perde' : 'la indicano nei loro effetti e perdono'}{' '}
+                quell'effetto.
+              </>
+            )}
+          </span>
+          <button className="btn small" onClick={() => setConfirmDelete(false)}>
+            No
+          </button>
+          <button className="btn small danger" onClick={onDelete}>
+            Sì, elimina
+          </button>
+        </div>
+      )}
+      {isCustom && (
+        <div className="effect-box" style={{ borderLeftColor: RARITY_COLOR[rarity] }}>
+          <b>La carta</b>
+          <div className="params">
+            <label className="field">
+              <span>Nome (fino a {CUSTOM_LIMITS.name} lettere)</span>
+              <input value={name} maxLength={CUSTOM_LIMITS.name} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Soprannome (facoltativo)</span>
+              <input value={epithet} maxLength={CUSTOM_LIMITS.epithet} onChange={(e) => setEpithet(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Banda</span>
+              <select value={faction} onChange={(e) => setFaction(e.target.value as Faction)}>
+                {FACTIONS.map((f) => (
+                  <option key={f} value={f}>
+                    {FACTION_NAMES[f]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Rarità</span>
+              <select value={rarity} onChange={(e) => setRarity(Number(e.target.value) as Rarity)}>
+                {([1, 2, 3, 4, 5] as Rarity[]).map((r) => (
+                  <option key={r} value={r}>
+                    {RARITY_NAMES[r]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="small muted">
+            Abilità (1–10). Famiglia: <b>{FAMILY_NAMES[familyOf(stats)]}</b>, quella con la somma più alta. Un Imprevisto dà +{CONFIG.affinity.perAbility}{' '}
+            {W.pres} per ogni abilità che chiede in cui la carta ha {CONFIG.affinity.min} o più (al massimo +{CONFIG.affinity.max}).
+          </div>
+          <div className="stats-edit">
+            {FAMILIES.map((f) => (
+              <div key={f} className="stats-fam">
+                <b className="small">{FAMILY_NAMES[f]}</b>
+                {FAMILY_ABILITIES[f].map((a) => (
+                  <label key={a} className="stat-row small">
+                    <span className="grow">{ABILITY_NAMES[a]}</span>
+                    <input type="number" min={1} max={10} value={stats[a]} onChange={(e) => setStats({ ...stats, [a]: Number(e.target.value) })} />
+                  </label>
+                ))}
+              </div>
+            ))}
+          </div>
+          <label className="field">
+            <span>Storia (facoltativa, fino a {CUSTOM_LIMITS.lore} lettere)</span>
+            <textarea rows={2} value={lore} maxLength={CUSTOM_LIMITS.lore} onChange={(e) => setLore(e.target.value)} />
+          </label>
+        </div>
+      )}
       <div className="row wrap" style={{ gap: 14 }}>
         <label className="field">
           <span>Costo (0–9)</span>
@@ -331,7 +544,8 @@ function CardForm({
           </label>
         )}
         <div className="small muted grow" style={{ minWidth: 200 }}>
-          <b style={{ color: RARITY_COLOR[card.rarity] }}>{RARITY_NAMES[card.rarity]}</b>: Costo {band.cost}; {W.pres} per Costo {band.table}; {band.note}.
+          <b style={{ color: RARITY_COLOR[isCustom ? rarity : card.rarity] }}>{RARITY_NAMES[isCustom ? rarity : card.rarity]}</b>: Costo {band.cost}; {W.pres} per Costo{' '}
+          {band.table}; {band.note}.
           {isEvent && (
             <>
               <br />
@@ -339,8 +553,12 @@ function CardForm({
               da solo quanto l'{W.pres} di una carta di quel Costo. Niente «Sempre», reazioni, «Attiva» né Obiettivi.
             </>
           )}
-          <br />
-          Originale: Costo {original.cost}, {original.kind === 'event' ? 'Evento' : `${W.pres} ${original.presence}`}.
+          {original && (
+            <>
+              <br />
+              Originale: Costo {original.cost}, {original.kind === 'event' ? 'Evento' : `${W.pres} ${original.presence}`}.
+            </>
+          )}
         </div>
       </div>
 
@@ -470,7 +688,7 @@ function CardForm({
                     />
                   ) : d.type === 'card' ? (
                     <select value={String(ed.params[d.key])} onChange={(e) => update(i, { params: { ...ed.params, [d.key]: e.target.value } })}>
-                      {CARDS.map((c) => (
+                      {allCards.map((c) => (
                         <option key={c.code} value={c.code}>
                           {c.name} ({c.code})
                         </option>

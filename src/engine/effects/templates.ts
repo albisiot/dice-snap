@@ -157,9 +157,22 @@ const en = (key: string, label: string, options: Opt[], def?: string): ParamDef 
 const o = (pairs: [string, string][]): Opt[] => pairs.map(([v, label]) => ({ v, label }));
 /** Una carta precisa del catalogo, scelta per codice. */
 export const CARD_CODES = new Set(CARDS.map((c) => c.code));
+/** Le carte create con l'EDITOR (codice → nome): si possono indicare anche loro come «una carta precisa». */
+const EXTRA_CARDS = new Map<string, string>();
+export function setExtraCards(cards: readonly { code: string; name: string }[]) {
+  EXTRA_CARDS.clear();
+  for (const c of cards) if (!CARD_CODES.has(c.code)) EXTRA_CARDS.set(c.code, c.name);
+}
+/** Una carta che si può indicare per codice: del catalogo, o fra quelle create (o fra `known`, se indicato). */
+export const isCardCode = (code: string, known?: ReadonlySet<string>) => CARD_CODES.has(code) || (known ? known.has(code) : EXTRA_CARDS.has(code));
 const DEFAULT_CARD = CARDS[0]?.code ?? '';
 const cardParam = (showIf: (p: P) => boolean): ParamDef => ({ key: 'code', label: 'Quale carta', type: 'card', def: DEFAULT_CARD, showIf });
-export const cardName = (code: string) => `«${CARDS.find((c) => c.code === code)?.name ?? code}»`;
+/** Nomi delle carte viste in una partita (anche create e poi cancellate): servono solo per i testi. */
+const SEEN_NAMES = new Map<string, string>();
+export function rememberCardNames(cards: readonly { code: string; name: string }[]) {
+  for (const c of cards) if (!CARD_CODES.has(c.code)) SEEN_NAMES.set(c.code, c.name);
+}
+export const cardName = (code: string) => `«${CARDS.find((c) => c.code === code)?.name ?? EXTRA_CARDS.get(code) ?? SEEN_NAMES.get(code) ?? code}»`;
 const copiesOf = (n: number, code: string) => (n === 1 ? cardName(code) : `${n} copie di ${cardName(code)}`);
 const COND = (def = 'always') => en('cond', 'Condizione', CONDITIONS, def);
 const TL = (k: string | number) => TARGET_LABELS[String(k).split('|')[0]] ?? String(k);

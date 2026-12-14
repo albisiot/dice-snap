@@ -1,13 +1,15 @@
-// Salvataggi nel browser (localStorage): mazzi, modifiche dell'EDITOR, partita in corso, impostazioni.
+// Salvataggi nel browser (localStorage): mazzi, modifiche e carte create dell'EDITOR, partita in corso, impostazioni.
 import { STARTER_DECK, type Overrides } from '../data/catalog';
 import type { BotLevel } from '../engine/bot';
 import type { MatchRecord } from '../engine/match';
+import type { CardDef } from '../engine/types';
 
 const KEYS = {
   decks: 'alea.decks.v1',
   overrides: 'alea.overrides.v1',
   match: 'alea.match.v1',
   settings: 'alea.settings.v1',
+  custom: 'alea.custom.v1',
 } as const;
 
 export interface Deck {
@@ -50,6 +52,10 @@ export const saveDecks = (d: Deck[]) => save(KEYS.decks, d);
 
 export const loadOverrides = () => load<Overrides>(KEYS.overrides, {});
 export const saveOverrides = (o: Overrides) => save(KEYS.overrides, o);
+
+/** Le carte create con l'EDITOR, così come sono salvate (si ricontrollano in fullCatalog). */
+export const loadCustom = () => load<unknown>(KEYS.custom, []);
+export const saveCustom = (c: CardDef[]) => save(KEYS.custom, c.length ? c : null);
 
 export const loadMatch = () => load<MatchRecord | null>(KEYS.match, null);
 export const saveMatch = (m: MatchRecord | null) => save(KEYS.match, m);

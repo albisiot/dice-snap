@@ -224,11 +224,17 @@ export function Guide({ compact }: { compact?: boolean }) {
             anche offline; gli aggiornamenti arrivano da soli quando c'è rete.
           </li>
           <li>
-            <b>Condividere</b>: in Mazzi ogni mazzo ha «Condividi», nell'EDITOR si condividono tutte le carte modificate o una sola. Si ottiene un
-            link (o un codice da copiare): chi lo apre vede cosa riceve e sceglie se aggiungerlo. Con «Importa» si incolla un link o un codice
-            ricevuto.
+            <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
+            Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
+            mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.
           </li>
-          <li>Mazzi, carte modificate e partita in corso restano salvati su questo dispositivo.</li>
+          <li>
+            <b>Condividere</b>: in Mazzi ogni mazzo ha «Condividi», nell'EDITOR si condividono tutte le carte modificate o create, oppure una sola.
+            Si ottiene un link (o un codice da copiare): chi lo apre vede cosa riceve e sceglie se aggiungerlo. Un mazzo porta con sé le carte
+            create che contiene. Le carte ricevute si aggiungono alle tue senza sostituirne nessuna (se un nome è già usato, prende un numero). Con
+            «Importa» si incolla un link o un codice ricevuto.
+          </li>
+          <li>Mazzi, carte modificate e create e partita in corso restano salvati su questo dispositivo.</li>
         </ul>
       </section>
       <section>

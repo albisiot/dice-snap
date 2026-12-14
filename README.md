@@ -5,8 +5,8 @@ Ad ALEA, la città che si gioca ai dadi, due bande si contendono **tre rioni** i
 entrambi giocate carte in segreto spendendo **Dadi** (tanti quanti il numero del turno), poi le carte si svelano
 e i loro effetti scattano. Vince chi ha più **Influenza** in 2 rioni su 3.
 
-Tutto gira nel browser: niente server, niente account. Mazzi, modifiche dell'EDITOR e partita in corso
-restano salvati sul dispositivo (localStorage).
+Tutto gira nel browser: niente server, niente account. Mazzi, modifiche e carte create con l'EDITOR e partita
+in corso restano salvati sul dispositivo (localStorage).
 
 ## Cosa c'è
 
@@ -57,6 +57,11 @@ restano salvati sul dispositivo (localStorage).
   giocato N Eventi». Ogni carta può avere fino a 4 effetti.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
+- **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,
+  storia, Costo, Influenza, tipo, effetti); «Copia come nuova» parte da una carta esistente. Hanno codici propri
+  (X00–X99, poi Y00…, mai uguali a quelli del catalogo), si usano nei mazzi e in partita come le altre, anche dal bot,
+  e gli effetti «una carta precisa» possono indicarle. Si salvano nel browser (`alea.custom.v1`), si esportano in JSON
+  e viaggiano nei link: un mazzo porta con sé le carte create che contiene.
 - **App installabile e gioco senza rete**: manifest, icone e un service worker generato dalla build; dopo la prima
   visita si gioca offline, e su telefono si installa come app («Installa l'app», o Condividi → Aggiungi alla schermata
   Home su iPhone).
@@ -112,7 +117,7 @@ src/engine/   motore delle regole, puro e deterministico (nessun Date.now o Math
   bot.ts          bot: goloso (prova le giocate su una copia), e il Difficile che gioca i piani fino in fondo
   match.ts        registro della partita e "replay": la partita si ricostruisce da seme + scelte
   view.ts         ciò che un giocatore può vedere (carte coperte escluse)
-src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json)
+src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json), carte create (custom.ts)
 src/ui/       schermate React; share.ts (link di condivisione), pwa.ts (app installabile)
 tests/        test (Vitest)
 scripts/      simulatore, icone, service worker
@@ -133,6 +138,12 @@ Le modifiche dell'EDITOR valgono solo nel browser in cui sono fatte. Per renderl
 Per mandare le modifiche a un'altra persona basta «Condividi» (tutte le carte modificate o una sola): riceve un link.
 
 Il motore ricontrolla sempre le modifiche: un valore fuori limite viene scartato e la carta tiene il suo effetto.
+
+Le carte create restano del browser che le ha create (o di chi le riceve con un link): non stanno in
+`overrides.json`. Si ricontrollano a ogni caricamento con le stesse regole delle carte del catalogo; ricevute,
+non sostituiscono mai le tue: se il codice è occupato ne prendono uno libero (i mazzi e gli effetti che le
+indicano seguono il codice nuovo), se il nome è già usato prendono un numero. «Esporta le mie carte» ne salva
+una copia (`alea-carte-create.json`) che «Importa JSON» rilegge.
 
 ## Simulatore di bilanciamento
 
