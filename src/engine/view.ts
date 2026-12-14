@@ -3,8 +3,8 @@
 import { CONFIG } from './config';
 import { card, computeBoard, findUnit, fxOf, isFrontLine, other } from './core';
 import { isHiddenFor } from './deciders';
-import { canActivateNow, canMoveNow, activationCost, forcedModes, handCostAnywhere } from './game';
-import type { ForceMode, G, LogLine, Result, Seen, Side, Threat } from './types';
+import { canActivateNow, canMoveNow, activationCost, forcedModes, handCostAnywhere, seesFirst, zoneClosing } from './game';
+import type { ForceMode, G, LogLine, Move, Play, Result, Seen, Side, Threat, Unit } from './types';
 
 export interface UnitView {
   uid: number;
@@ -46,7 +46,12 @@ export interface ZoneView {
   units: [UnitView[], UnitView[]];
   /** Durante lo svelamento: l'Evento appena giocato in questo rione. */
   event: { side: Side; code: string } | null;
+  /** Chiusure lasciate dagli effetti, per chi guarda e per l'avversario (vedi zoneClosing). */
+  closingMe: Closing;
+  closingFoe: Closing;
 }
+
+export type Closing = 'now' | 'next' | 'last' | null;
 
 export interface HandView {
   hid: number;
@@ -89,6 +94,10 @@ export interface SideView {
   /** Giocate obbligate di questo turno, per chi guarda e per l'avversario. */
   forced: ForceMode[];
   foeForced: ForceMode[];
+  /** In questo turno chi guarda vede la giocata avversaria prima di scegliere la sua. */
+  seeFirst: boolean;
+  /** In questo turno l'avversario vede la giocata di chi guarda prima di scegliere la sua. */
+  foeSeesFirst: boolean;
 }
 
 /** Le carte avversarie ancora in gioco che hanno marchiato una carta della mano (coperte se l'avversario le copre). */
@@ -154,6 +163,8 @@ export function buildView(g: G, viewer: Side): SideView {
       hiddenFoe,
       leader: hiddenFoe ? '?' : b.leader[z],
       units,
+      closingMe: s.phase === 'plan' && !s.zones[z].destroyed ? zoneClosing(g, viewer, z) : null,
+      closingFoe: s.phase === 'plan' && !s.zones[z].destroyed ? zoneClosing(g, foe, z) : null,
     });
   }
   const sd = s.sides[viewer];
@@ -189,6 +200,64 @@ export function buildView(g: G, viewer: Side): SideView {
     first: s.firstThisTurn,
     forced: s.phase === 'plan' ? forcedModes(g, viewer) : [],
     foeForced: s.phase === 'plan' ? forcedModes(g, foe) : [],
+    seeFirst: seesFirst(g, viewer),
+    foeSeesFirst: seesFirst(g, foe),
+  };
+}
+
+export interface PeekCard {
+  hid: number;
+  zone: number;
+  /** null: la carta resterà coperta per chi guarda, quindi non si vede nemmeno prima. */
+  code: string | null;
+  event: boolean;
+}
+
+/** La giocata avversaria vista prima della propria (effetto «Vedi la giocata avversaria prima della tua»). */
+export interface PeekView {
+  cards: PeekCard[];
+  /** Nomi delle carte che attiverà. */
+  acts: string[];
+  moves: { name: string; zone: number }[];
+  /** Le sue carte le sceglie il caso allo svelamento: non si vedono prima. */
+  random: boolean;
+}
+
+/** Una carta avversaria giocata in quel rione resterebbe coperta per chi guarda? */
+function wouldBeCovered(g: G, foe: Side, zone: number, code: string): boolean {
+  const t = g.s.turn;
+  const cover = g.s.marks.some(
+    (m) => m.kind === 'next_card' && m.mode === 'cover' && m.side === foe && m.from <= t && t <= m.until && (m.zone === undefined || m.zone === zone),
+  );
+  if (cover) return true;
+  const probe: Unit = { uid: -1, code, name: '', owner: foe, side: foe, zone, base: 0, bonus: 0, order: Infinity, arrivedTurn: t, silenced: false, costMod: 0, data: {} };
+  try {
+    return g.s.units.some((p) => !!fxOf(g, p)?.hides?.(g, p, probe));
+  } catch {
+    return false;
+  }
+}
+
+export function peekPlan(g: G, viewer: Side, plan: { plays: Play[]; acts: number[]; moves?: Move[] }): PeekView {
+  const foe = other(viewer);
+  if (forcedModes(g, foe).includes('random')) return { cards: [], acts: [], moves: [], random: true };
+  const hand = g.s.sides[foe].hand;
+  const unitName = (uid: number) => {
+    const u = findUnit(g, uid);
+    return !u ? '' : isHiddenFor(g, u, viewer) ? 'una carta coperta' : u.name;
+  };
+  const cards: PeekCard[] = [];
+  for (const p of plan.plays) {
+    const hc = hand.find((h) => h.hid === p.hid);
+    if (!hc) continue;
+    const event = card(g, hc.code).kind === 'event';
+    cards.push({ hid: p.hid, zone: p.zone, event, code: !event && wouldBeCovered(g, foe, p.zone, hc.code) ? null : hc.code });
+  }
+  return {
+    cards,
+    acts: plan.acts.map(unitName).filter(Boolean),
+    moves: (plan.moves ?? []).map((m) => ({ name: unitName(m.uid), zone: m.zone })).filter((m) => m.name),
+    random: false,
   };
 }
 

@@ -68,6 +68,11 @@ in corso restano salvati sul dispositivo (localStorage).
   giocatore pesca una carta», «Le carte qui non possono essere spostate»). Nella scheda «Imprevisti» dell'EDITOR si
   cambiano le abilità richieste (1–3) e le regole (fino a 2, fra 14 modelli in `src/engine/effects/threats.ts`); le
   modifiche si salvano nel browser (`alea.threats.v1`), si esportano in JSON (`alea-imprevisti.json`) e viaggiano nei link.
+- **Vedere prima e ultimo turno per giocare**: «Vedi la giocata avversaria prima della tua» (nel prossimo turno o in
+  ogni turno successivo): le carte che l'avversario giocherà compaiono già sul tabellone, tratteggiate, e il bot che ha
+  l'effetto sceglie sapendo la tua giocata; se ce l'hanno tutti e due si annulla. «Il prossimo turno è l'ultimo per
+  giocare in un rione» (qui, nei rioni vicini o negli altri; per tutti o solo per l'avversario). Sotto il nome del rione
+  compaiono «🔒 chiuso», «🔒 chiuso al prossimo turno» e «⏳ ultimo turno qui».
 - **App installabile e gioco senza rete**: manifest, icone e un service worker generato dalla build; dopo la prima
   visita si gioca offline, e su telefono si installa come app («Installa l'app», o Condividi → Aggiungi alla schermata
   Home su iPhone).

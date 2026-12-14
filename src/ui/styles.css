@@ -447,6 +447,22 @@ select {
   font-size: 13px;
 }
 
+.see-note {
+  border-color: #6cb8ff;
+  font-size: 13px;
+}
+
+.ucard.pending.peek {
+  border-color: #6cb8ff;
+  opacity: 0.8;
+}
+
+.zevent.peek {
+  border-color: #6cb8ff;
+  color: #b9dcff;
+  background: rgba(108, 184, 255, 0.08);
+}
+
 .foe-info .forced {
   color: var(--warn);
 }
@@ -907,6 +923,12 @@ select {
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.08em;
+}
+
+.zclose {
+  font-size: 9px;
+  color: var(--warn);
+  line-height: 1.2;
 }
 
 .caption {

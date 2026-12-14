@@ -900,6 +900,36 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     },
   },
   {
+    id: 'last_play',
+    moment: 'arrive',
+    label: "Il prossimo turno è l'ultimo per giocare in un rione",
+    params: [
+      en('zone', 'Dove', o([['here', 'qui'], ['neighbors', 'nei rioni vicini'], ['others', 'negli altri rioni']])),
+      en('who', 'A chi', o([['all', 'a tutti'], ['foe', "all'avversario"]])),
+    ],
+    text: (p) => {
+      const who = str(p, 'who') === 'foe' ? "l'avversario può" : 'si possono';
+      const where = { here: 'qui', neighbors: 'nei rioni vicini', others: 'negli altri rioni' }[str(p, 'zone')];
+      return `Il prossimo turno è l'ultimo in cui ${who} giocare carte ${where}.`;
+    },
+    act: (p) => (g, self) => {
+      const zones = [0, 1, 2].filter((z) => inScope(self, z, str(p, 'zone')));
+      for (const z of zones) {
+        addMark(g, { kind: 'no_play', side: str(p, 'who') === 'foe' ? other(self.side) : null, zone: z, from: g.s.turn + 2, until: 99 });
+      }
+    },
+  },
+  {
+    id: 'see_first',
+    moment: 'arrive',
+    label: 'Vedi la giocata avversaria prima della tua',
+    params: [en('when', 'Quando', o([['next', 'nel prossimo turno'], ['perm', 'in ogni turno successivo']]))],
+    text: (p) =>
+      `${str(p, 'when') === 'perm' ? 'In ogni turno successivo' : 'Nel prossimo turno'} vedi le carte che gioca l'avversario, e dove, prima di scegliere le tue.`,
+    act: (p) => (g, self) =>
+      addMark(g, { kind: 'see_first', side: self.side, from: g.s.turn + 1, until: str(p, 'when') === 'perm' ? 99 : g.s.turn + 1 }),
+  },
+  {
     id: 'force_play',
     moment: 'arrive',
     label: 'Obbliga le giocate avversarie del prossimo turno',

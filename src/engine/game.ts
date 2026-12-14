@@ -189,6 +189,35 @@ function markActive(g: G, m: { from: number; until: number }) {
   return m.from <= g.s.turn && g.s.turn <= m.until;
 }
 
+function hasSeeFirst(g: G, side: Side) {
+  return g.s.marks.some((m) => m.kind === 'see_first' && m.side === side && markActive(g, m));
+}
+
+/** Vede la giocata avversaria prima di scegliere la sua (segno «see_first»). Se ce l'hanno tutti e due, si annulla. */
+export function seesFirst(g: G, side: Side): boolean {
+  return g.s.phase === 'plan' && hasSeeFirst(g, side) && !hasSeeFirst(g, other(side));
+}
+
+/**
+ * Le chiusure di un rione lasciate dagli effetti delle carte, per un lato: 'now' chiuso in questo turno, 'next' chiuso nel prossimo,
+ * 'last' questo è l'ultimo turno in cui si gioca qui. Contano solo le chiusure per tutte le carte (non «fino al Costo N»);
+ * le regole degli Imprevisti si leggono nella loro scheda.
+ */
+export function zoneClosing(g: G, side: Side, zone: number): 'now' | 'next' | 'last' | null {
+  const s = g.s;
+  const ms = s.marks.filter(
+    (m) => m.kind === 'no_play' && m.maxCost === undefined && (m.side === null || m.side === side) && (m.zone === undefined || m.zone === zone),
+  );
+  const closedAt = (t: number) => ms.some((m) => m.from <= t && t <= m.until);
+  if (closedAt(s.turn)) return 'now';
+  // Una carta in gioco che chiude il rione finché resta («qui nessuno può più giocare carte»): vale anche per la carta più cara.
+  const probe = Object.values(g.db.cards).reduce((a, c) => (c.cost > a.cost ? c : a)).code;
+  if (s.units.some((p) => fxOf(g, p)?.playRule?.(g, p, side, zone, probe)?.blocked)) return 'now';
+  if (s.turn >= s.lastTurn || !closedAt(s.turn + 1)) return null;
+  for (let t = s.turn + 2; t <= s.lastTurn; t++) if (!closedAt(t)) return 'next';
+  return 'last';
+}
+
 /** Costo effettivo di una carta della mano giocata in un rione. Mai sotto 0. */
 export function playCost(g: G, side: Side, hc: HandCard, zone: number): number {
   const c = card(g, hc.code);

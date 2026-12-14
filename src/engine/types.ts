@@ -147,7 +147,7 @@ export interface HandCard {
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
 export type ForceMode = 'random' | 'must' | 'elsewhere';
 
-export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first' | 'force';
+export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first' | 'force' | 'see_first';
 
 export interface Mark {
   kind: MarkKind;

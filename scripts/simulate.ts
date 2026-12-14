@@ -8,7 +8,7 @@
 // Rapporti: rarity | cards | mixed | repeat | duel | all (duel solo se chiesto)
 import { CARDS, OFFICIAL_OVERRIDES, applyOverrides } from '../src/data/catalog';
 import { THREATS } from '../src/data/threats';
-import { HARD, botDeckFor, chooseBotPlays, type BotLevel } from '../src/engine/bot';
+import { HARD, botDeckFor, chooseBotPlays, chooseBothPlans, type BotLevel, type BotPlan } from '../src/engine/bot';
 import { buildDb } from '../src/engine/effects/compile';
 import { createGame, playTurn } from '../src/engine/game';
 import { makeRng } from '../src/engine/rng';
@@ -159,9 +159,9 @@ function duelReport() {
   console.log(`\n== duel: bot ${level} contro bot ${vs} (${matches} coppie di mazzi, ${matches * 2} partite) ==`);
   console.log(`   impostazioni Difficile: ${JSON.stringify(HARD)}`);
   const time: Record<string, { ms: number; n: number; max: number }> = {};
-  const think = (g: ReturnType<typeof createGame>, side: 0 | 1, lv: BotLevel, tag: string) => {
+  const think = (g: ReturnType<typeof createGame>, side: 0 | 1, lv: BotLevel, tag: string, known?: BotPlan) => {
     const t = performance.now();
-    const p = chooseBotPlays(g, side, lv);
+    const p = chooseBotPlays(g, side, lv, known);
     const dt = performance.now() - t;
     const st = (time[tag] ??= { ms: 0, n: 0, max: 0 });
     st.ms += dt;
@@ -179,8 +179,8 @@ function duelReport() {
       g.rt.quiet = true;
       let guard = 0;
       while (g.s.phase !== 'over' && guard++ < 20) {
-        const p0 = think(g, 0, lv[0], swap ? 'B' : 'A');
-        const p1 = think(g, 1, lv[1], swap ? 'A' : 'B');
+        const tags = swap ? ['B', 'A'] : ['A', 'B'];
+        const [p0, p1] = chooseBothPlans(g, lv, (gg, side, l, known) => think(gg, side, l, tags[side], known));
         playTurn(g, [p0.plays, p1.plays], [p0.acts, p1.acts], [p0.moves ?? [], p1.moves ?? []]);
       }
       score += scoreOf(g.s.result!.winner, swap ? 1 : 0);

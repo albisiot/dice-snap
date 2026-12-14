@@ -58,8 +58,9 @@ export function replay(rec: MatchRecord): G {
   return g;
 }
 
-export function botPlan(g: G, level: BotLevel): BotPlan {
-  return chooseBotPlays(g, BOT, level);
+/** known: la tua giocata, se il bot la vede prima di scegliere la sua (effetto «Vedi la giocata avversaria prima della tua»). */
+export function botPlan(g: G, level: BotLevel, known?: BotPlan): BotPlan {
+  return chooseBotPlays(g, BOT, level, known);
 }
 
 export type TryResult =

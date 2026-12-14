@@ -3,7 +3,7 @@
 import { CONFIG } from './config';
 import { canMoveInto, card, cloneG, computeBoard, other } from './core';
 import { botDecider, scoreFor } from './deciders';
-import { canActivateNow, canMoveNow, playTurn, resolveTurn, validatePlays } from './game';
+import { canActivateNow, canMoveNow, playTurn, resolveTurn, seesFirst, validatePlays } from './game';
 import { hashSeed, makeRng } from './rng';
 import type { Db, G, Move, Play, Rarity, Side } from './types';
 
@@ -24,6 +24,10 @@ export interface BotPlan {
   acts: number[];
   moves?: Move[];
 }
+
+/** Quello che il bot si aspetta (o sa, se vede prima la giocata) dall'avversario. */
+type FoePlan = { plays: Play[]; acts?: number[]; moves?: Move[] };
+const NO_FOE: FoePlan = { plays: [] };
 
 /** Le giocate che il bot si aspetta dall'avversario: solo le carte della sua mano che ha visto. */
 function expectedFoePlays(g: G, side: Side): Play[] {
@@ -47,11 +51,13 @@ function expectedFoePlays(g: G, side: Side): Play[] {
   return plays;
 }
 
-function simulate(g: G, side: Side, plays: Play[], acts: number[], foePlays: Play[], moves: Move[] = []): number {
+function simulate(g: G, side: Side, plays: Play[], acts: number[], foe: FoePlan, moves: Move[] = []): number {
   const g2 = cloneG(g, { quiet: true, deciders: [botDecider, botDecider] });
-  const both: [Play[], Play[]] = side === 0 ? [plays, foePlays] : [foePlays, plays];
-  const bothActs: [number[], number[]] = side === 0 ? [acts, []] : [[], acts];
-  const bothMoves: [Move[], Move[]] = side === 0 ? [moves, []] : [[], moves];
+  const fa = foe.acts ?? [];
+  const fm = foe.moves ?? [];
+  const both: [Play[], Play[]] = side === 0 ? [plays, foe.plays] : [foe.plays, plays];
+  const bothActs: [number[], number[]] = side === 0 ? [acts, fa] : [fa, acts];
+  const bothMoves: [Move[], Move[]] = side === 0 ? [moves, fm] : [fm, moves];
   try {
     resolveTurn(g2, both, bothActs, bothMoves);
   } catch {
@@ -68,7 +74,7 @@ function simulate(g: G, side: Side, plays: Play[], acts: number[], foePlays: Pla
   return scoreFor(g2, side) + 0.02 * g2.s.sides[side].spent + marked;
 }
 
-function greedy(g: G, side: Side, foePlays: Play[]): BotPlan {
+function greedy(g: G, side: Side, foePlays: FoePlan): BotPlan {
   const plays: Play[] = [];
   const acts: number[] = [];
   const moves: Move[] = [];
@@ -171,13 +177,13 @@ function shuffleIn<T>(a: T[], rnd: () => number) {
   }
 }
 
-/** Un mondo possibile, visto da side: mano avversaria non vista e mazzi rimescolati. */
-function determinize(g: G, side: Side, w: number): G {
+/** Un mondo possibile, visto da side: mano avversaria non vista e mazzi rimescolati. keep: carte avversarie viste (per hid). */
+function determinize(g: G, side: Side, w: number, keep: ReadonlySet<number> = new Set()): G {
   const g2 = cloneG(g, { quiet: true, deciders: [botDecider, botDecider] });
   const rnd = makeRng(hashSeed(g.s.rng, side, g.s.turn, 'world', w));
   const seen = new Set(g.s.sides[side].seen.flatMap((x) => x.codes ?? []));
   const fs = g2.s.sides[other(side)];
-  const hidden = fs.hand.filter((h) => !seen.has(h.code));
+  const hidden = fs.hand.filter((h) => !seen.has(h.code) && !keep.has(h.hid));
   // In ordine alfabetico prima di mescolare: il mondo dipende solo da quali carte
   // l'avversario ha fra mano e mazzo, non da quali ha davvero in mano.
   const pool = [...hidden.map((h) => h.code), ...fs.deck].sort();
@@ -226,7 +232,7 @@ const playsKey = (plays: Play[]) => plays.map((p) => `${p.hid}@${p.zone}`).sort(
 const planKey = (p: BotPlan) => `${playsKey(p.plays)}|${p.acts.slice().sort().join(',')}|${(p.moves ?? []).map((m) => `${m.uid}@${m.zone}`).sort().join(',')}`;
 
 /** Ricerca a fascio sulle carte da giocare (attivazioni e spostamenti presi dal piano goloso). */
-function beamPlans(g: G, side: Side, foePlays: Play[], base: BotPlan, width: number): BotPlan[] {
+function beamPlans(g: G, side: Side, foePlays: FoePlan, base: BotPlan, width: number): BotPlan[] {
   const { acts } = base;
   const moves = base.moves ?? [];
   const hand = g.s.sides[side].hand;
@@ -256,23 +262,24 @@ function beamPlans(g: G, side: Side, foePlays: Play[], base: BotPlan, width: num
   return all.map((n) => (moves.length ? { plays: n.plays, acts, moves } : { plays: n.plays, acts }));
 }
 
-function hardPlan(g: G, side: Side): BotPlan {
+function hardPlan(g: G, side: Side, known?: BotPlan): BotPlan {
   const foe = other(side);
-  const expected = expectedFoePlays(g, side);
+  const expected: FoePlan = known ?? { plays: expectedFoePlays(g, side) };
   const base = greedy(g, side, expected);
   const cands = new Map<string, BotPlan>([[planKey(base), base]]);
   const add = (p: BotPlan) => {
     if (cands.size < HARD.cands && !cands.has(planKey(p))) cands.set(planKey(p), p);
   };
-  add(greedy(g, side, []));
+  add(greedy(g, side, NO_FOE));
   for (const p of beamPlans(g, side, expected, base, HARD.beam)) add(p);
   const list = [...cands.values()];
   if (list.length === 1) return base;
 
   const value = list.map(() => 0);
   for (let w = 0; w < HARD.worlds; w++) {
-    const gw = determinize(g, side, w);
-    const fp = greedy(gw, foe, expectedFoePlays(gw, foe));
+    // La giocata vista resta quella in ogni mondo; cambia solo il resto della mano.
+    const gw = determinize(g, side, w, new Set(known?.plays.map((p) => p.hid)));
+    const fp = known ?? greedy(gw, foe, { plays: expectedFoePlays(gw, foe) });
     list.forEach((p, i) => {
       const g3 = cloneG(gw, { quiet: true, deciders: [botDecider, botDecider] });
       const [a, b] = side === 0 ? [p, fp] : [fp, p];
@@ -289,11 +296,25 @@ function hardPlan(g: G, side: Side): BotPlan {
   return list[best];
 }
 
-export function chooseBotPlays(g: G, side: Side, level: BotLevel = 'normal'): BotPlan {
+/**
+ * La giocata del bot. known: la giocata dell'avversario, se il bot la vede prima di scegliere
+ * (effetto «Vedi la giocata avversaria prima della tua»); il Facile la ignora e gioca a caso.
+ */
+export function chooseBotPlays(g: G, side: Side, level: BotLevel = 'normal', known?: BotPlan): BotPlan {
   if (g.s.phase !== 'plan') return { plays: [], acts: [] };
   if (level === 'easy') return randomPlan(g, side);
-  if (level === 'hard') return hardPlan(g, side);
-  return greedy(g, side, []);
+  if (level === 'hard') return hardPlan(g, side, known);
+  return greedy(g, side, known ?? NO_FOE);
+}
+
+/** Le giocate di due bot in un turno: chi vede prima la giocata avversaria sceglie per secondo, sapendola. */
+type Pick = (g: G, side: Side, level: BotLevel, known?: BotPlan) => BotPlan;
+export function chooseBothPlans(g: G, levels: [BotLevel, BotLevel], pick: Pick = chooseBotPlays): [BotPlan, BotPlan] {
+  const sf = ([0, 1] as Side[]).find((sd) => seesFirst(g, sd));
+  if (sf === undefined) return [pick(g, 0, levels[0]), pick(g, 1, levels[1])];
+  const first = pick(g, other(sf), levels[other(sf)]);
+  const second = pick(g, sf, levels[sf], first);
+  return sf === 0 ? [second, first] : [first, second];
 }
 
 /** Mazzo del bot: per ogni carta del giocatore, un personaggio diverso della stessa rarità. */

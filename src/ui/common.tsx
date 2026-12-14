@@ -199,6 +199,7 @@ export function UnitCard({
   u,
   card,
   pending,
+  peek,
   act,
   move,
   flash,
@@ -207,6 +208,8 @@ export function UnitCard({
   u?: UnitView;
   card?: CardDef;
   pending?: boolean;
+  /** Carta avversaria non ancora svelata che vedi in anticipo: tratteggiata ma col suo nome. */
+  peek?: boolean;
   act?: 'can' | 'on' | null;
   /** «can»: si può spostare; un numero: rione dove la sposterai. */
   move?: 'can' | number | null;
@@ -233,10 +236,10 @@ export function UnitCard({
   const pres = u ? (u.pres ?? 0) : card.presence;
   return (
     <div
-      className={`card ucard ${pending ? 'pending' : ''} ${flash ? 'flash' : ''}`}
-      style={{ borderColor: pending ? undefined : RARITY_COLOR[card.rarity] }}
+      className={`card ucard ${pending || peek ? 'pending' : ''} ${peek ? 'peek' : ''} ${flash ? 'flash' : ''}`}
+      style={{ borderColor: pending || peek ? undefined : RARITY_COLOR[card.rarity] }}
       onClick={onClick}
-      title={card.name}
+      title={peek ? `${card.name}: l'avversario la giocherà qui` : card.name}
     >
       {act && <span className={`act ${act === 'on' ? 'on' : ''}`}>{act === 'on' ? 'ON' : 'A'}</span>}
       {u?.doubled && (
@@ -255,7 +258,7 @@ export function UnitCard({
         </span>
       )}
       <Emblem card={card} />
-      <span className={`pres ${u && pres > card.presence ? 'up' : u && pres < card.presence ? 'down' : ''}`}>{pending ? card.presence : pres}</span>
+      <span className={`pres ${u && pres > card.presence ? 'up' : u && pres < card.presence ? 'down' : ''}`}>{pending || peek ? card.presence : pres}</span>
       <div className="name">{pending ? 'da svelare' : card.name}</div>
       <MomentBar card={card} silenced={u?.silenced} />
     </div>

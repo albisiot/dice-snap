@@ -109,6 +109,17 @@ export function Guide({ compact }: { compact?: boolean }) {
             Alcuni effetti decidono il turno dopo al posto tuo: le carte le gioca il caso (carte e {W.zones} a sorte), oppure devi giocare almeno
             una carta (se non lo fai, ne gioca una il caso), oppure la tua prima carta va in un altro {W.zone}. Un avviso sopra la mano te lo dice.
           </span>
+          <b>👁 Vedere prima</b>
+          <span>
+            Con certi effetti, in un turno vedi la giocata dell'avversario prima di fare la tua: le sue carte compaiono già sul tabellone,
+            tratteggiate (tocca per leggerle), con le carte che attiverà o sposterà. Le carte che resteranno coperte si vedono come «?». Poi si
+            svela tutto come sempre. Se l'effetto ce l'ha l'avversario, è lui a vedere la tua giocata; se ce l'avete tutti e due, si annulla.
+          </span>
+          <b>🔒 Rioni chiusi</b>
+          <span>
+            Alcuni effetti chiudono un {W.zone}: per un turno, da un certo turno in poi o finché la carta resta in gioco. Sotto il nome del{' '}
+            {W.zone} compare «🔒 chiuso», «🔒 chiuso al prossimo turno» o «⏳ ultimo turno qui» (con «tu» o «avv.» se vale per uno solo).
+          </span>
           <b>☠ Veleno</b>
           <span>Su una carta in mano: perde {W.pres} a ogni fine turno finché non la giochi (mai sotto 0).</span>
           <b>⌛ Condanna</b>

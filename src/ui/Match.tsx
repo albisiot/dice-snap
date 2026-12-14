@@ -2,13 +2,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BOT_LEVELS, type BotPlan } from '../engine/bot';
 import { affinityOf, findUnit, freshRuntime } from '../engine/core';
-import { activationCost, playCost, validatePlays } from '../engine/game';
-import { HUMAN, botPlan, replay, tryResolve, type MatchRecord } from '../engine/match';
+import { activationCost, playCost, seesFirst, validatePlays } from '../engine/game';
+import { BOT, HUMAN, botPlan, replay, tryResolve, type MatchRecord } from '../engine/match';
 import { CONFIG } from '../engine/config';
 import { threatTexts } from '../engine/effects/threats';
 import { ABILITY_NAMES, ABILITY_SHORT, W } from '../engine/theme';
 import type { CardDef, Choice, ForceMode, Frame, G, Move, Play } from '../engine/types';
-import { buildView, renderLog, type SideView, type UnitView } from '../engine/view';
+import { buildView, peekPlan, renderLog, type Closing, type SideView, type UnitView } from '../engine/view';
 import { BigCard, Die, EffectLines, HandCard, Modal, UnitCard, handMarkLines } from './common';
 import { Guide } from './Guide';
 import { saveMatch } from './store';
@@ -25,7 +25,22 @@ const FORCED_FOE: Record<ForceMode, string> = {
   elsewhere: `prima carta in un altro ${W.zone}`,
 };
 
-type Detail = { kind: 'hand'; hid: number } | { kind: 'unit'; uid: number } | { kind: 'threat'; zone: number } | null;
+type Detail = { kind: 'hand'; hid: number } | { kind: 'unit'; uid: number } | { kind: 'threat'; zone: number } | { kind: 'peek'; code: string; zone: number } | null;
+
+const CLOSE_SHORT: Record<NonNullable<Closing>, string> = { now: '🔒 chiuso', next: '🔒 chiuso al prossimo turno', last: '⏳ ultimo turno qui' };
+const CLOSE_LONG: Record<NonNullable<Closing>, string> = {
+  now: 'in questo turno non si possono giocare carte qui',
+  next: 'nel prossimo turno non si potranno giocare carte qui',
+  last: "questo è l'ultimo turno in cui si possono giocare carte qui",
+};
+/** Le chiusure di un rione lasciate dagli effetti: una riga corta e la frase intera per il suggerimento. */
+function closingLines(me: Closing, foe: Closing): { short: string; long: string }[] {
+  if (me && me === foe) return [{ short: CLOSE_SHORT[me], long: `Per tutti: ${CLOSE_LONG[me]}.` }];
+  const out: { short: string; long: string }[] = [];
+  if (me) out.push({ short: `${CLOSE_SHORT[me]} (tu)`, long: `Per te: ${CLOSE_LONG[me]}.` });
+  if (foe) out.push({ short: `${CLOSE_SHORT[foe]} (avv.)`, long: `Per l'avversario: ${CLOSE_LONG[foe]}.` });
+  return out;
+}
 
 export function Match({
   record,
@@ -50,6 +65,8 @@ export function Match({
   const [choice, setChoice] = useState<Choice | null>(null);
   const [answers, setAnswers] = useState<number[]>([]);
   const [botCache, setBotCache] = useState<BotPlan | null>(null);
+  /** La giocata del bot scelta prima della tua, quando la vedi in anticipo (vale solo per quel turno). */
+  const [foeFirst, setFoeFirst] = useState<{ turn: number; plan: BotPlan } | null>(null);
   const [frames, setFrames] = useState<Frame[]>([]);
   const [frameIdx, setFrameIdx] = useState(0);
   const nextG = useRef<G | null>(null);
@@ -98,9 +115,20 @@ export function Match({
     setMoves([]);
     setMoveSel(null);
     setSel(null);
+    setFoeFirst(null);
     setShowResult(true);
     setPhase(ng.s.phase === 'over' ? 'over' : 'plan');
   }
+
+  // Se vedi prima la giocata avversaria, il bot sceglie subito, senza sapere la tua: le sue carte compaiono sul tabellone.
+  const iSeeFirst = phase === 'plan' && seesFirst(g, HUMAN);
+  const peekReady = foeFirst !== null && foeFirst.turn === g.s.turn;
+  useEffect(() => {
+    if (!iSeeFirst || peekReady) return;
+    const t = setTimeout(() => setFoeFirst({ turn: g.s.turn, plan: botPlan(g, rec.level) }), 40);
+    return () => clearTimeout(t);
+  }, [g, iSeeFirst, peekReady, rec.level]);
+  const peek = useMemo(() => (peekReady && phase !== 'reveal' ? peekPlan(g, HUMAN, foeFirst!.plan) : null), [g, foeFirst, peekReady, phase]);
 
   // ---------- pianificazione ----------
 
@@ -193,7 +221,8 @@ export function Match({
     setError(null);
     setPhase('thinking');
     setTimeout(() => {
-      const bot = botPlan(g, rec.level);
+      // Chi vede prima: tu (il bot ha già scelto) oppure il bot (sceglie sapendo la tua giocata).
+      const bot = peekReady ? foeFirst!.plan : botPlan(g, rec.level, seesFirst(g, BOT) ? { plays: pending, acts, moves } : undefined);
       resolveWith(bot, []);
     }, 40);
   }
@@ -245,6 +274,21 @@ export function Match({
           ↯ Evento: {card(zv.event.code).name}
         </span>,
       );
+    if (side === BOT && peek)
+      for (const pc of peek.cards.filter((x) => x.event && x.zone === z))
+        items.push(
+          <span
+            key={`k${pc.hid}`}
+            className="zevent pending peek"
+            title="L'avversario lo giocherà qui: si svela con le altre carte"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (pc.code) setDetail({ kind: 'peek', code: pc.code, zone: z });
+            }}
+          >
+            ↯ Evento in arrivo: {card(pc.code!).name}
+          </span>,
+        );
     if (side === HUMAN && phase !== 'reveal')
       for (const p of pendingByZone(z).filter((x) => isEventHid(x.hid)))
         items.push(
@@ -296,6 +340,19 @@ export function Match({
         </div>,
       );
     }
+    if (side === BOT && peek)
+      for (const pc of peek.cards.filter((x) => !x.event && x.zone === z))
+        cells.push(
+          <div className="slot" key={`k${pc.hid}`} style={{ border: 0, background: 'transparent' }}>
+            {pc.code ? (
+              <UnitCard card={card(pc.code)} peek onClick={() => sel === null && moveSel === null && setDetail({ kind: 'peek', code: pc.code!, zone: z })} />
+            ) : (
+              <div className="card ucard hidden pending" title="L'avversario giocherà qui una carta che resterà coperta">
+                <span className="q">?</span>
+              </div>
+            )}
+          </div>,
+        );
     while (cells.length < 4) cells.push(<div className="slot" key={`e${cells.length}`} />);
     // L'avversario riempie dall'alto verso il centro, tu dal centro verso il basso.
     const ordered = side === HUMAN ? cells : [cells[2], cells[3], cells[0], cells[1]];
@@ -365,6 +422,11 @@ export function Match({
                     {W.Zone} {zv.idx + 1}
                     {zv.peeked ? ' · sbirciato' : ''}
                   </div>
+                  {closingLines(zv.closingMe, zv.closingFoe).map((l) => (
+                    <div key={l.short} className="zclose" title={l.long}>
+                      {l.short}
+                    </div>
+                  ))}
                   {zv.destroyed ? (
                     <div className="tname">Distrutto</div>
                   ) : zv.threat ? (
@@ -461,6 +523,34 @@ export function Match({
                   {FORCED_ME[m]}
                 </div>
               ))}
+            {iSeeFirst && (
+              <div className="panel see-note">
+                {!peek ? (
+                  "👁 Vedi la giocata dell'avversario prima della tua: sta scegliendo…"
+                ) : peek.random ? (
+                  "👁 Vedi la giocata dell'avversario prima della tua, ma questo turno le sue carte le sceglie il caso allo svelamento: non si possono vedere prima."
+                ) : (
+                  <>
+                    👁 Vedi la giocata dell'avversario prima della tua:{' '}
+                    {peek.cards.length || peek.acts.length || peek.moves.length
+                      ? 'le sue carte sono già sul tabellone, tratteggiate. Si svelano come sempre.'
+                      : 'questo turno non gioca niente.'}
+                    {peek.acts.length > 0 && <> Attiverà: {peek.acts.join(', ')}.</>}
+                    {peek.moves.map((m, i) => (
+                      <span key={i}>
+                        {' '}
+                        Sposterà {m.name} nel {W.zone} {m.zone + 1}.
+                      </span>
+                    ))}
+                    {view.foeForced.includes('elsewhere') && peek.cards.length > 0 && <> La sua prima carta andrà però in un altro {W.zone}, a sorte.</>}
+                    {view.foeForced.includes('must') && peek.cards.length === 0 && <> Deve giocare almeno una carta: ne giocherà una il caso.</>}
+                  </>
+                )}
+              </div>
+            )}
+            {phase === 'plan' && view.foeSeesFirst && (
+              <div className="panel see-note">👁 Questo turno l'avversario vede la tua giocata prima di scegliere la sua.</div>
+            )}
             <div className="dock-row">
               <div className="charge" title={`${W.dice} rimasti in questo turno`}>
                 <Die n={Math.max(0, phase === 'plan' ? left : sd.charge)} size={30} tone={left < 0 ? 'up' : 'gold'} />
@@ -540,6 +630,19 @@ export function Match({
               />
             );
           })()}
+        </Modal>
+      )}
+      {detail?.kind === 'peek' && (
+        <Modal onClose={() => setDetail(null)} title="Giocata dell'avversario">
+          <BigCard
+            card={card(detail.code)}
+            threat={view.zones[detail.zone].threat}
+            extra={
+              <div className="small muted">
+                L'avversario la giocherà nel {W.zone} {detail.zone + 1}. La vedi prima perché hai l'effetto «Vedi la giocata avversaria prima della tua»: si svela con le altre carte.
+              </div>
+            }
+          />
         </Modal>
       )}
       {detail?.kind === 'threat' && view.zones[detail.zone]?.threat && (() => {
