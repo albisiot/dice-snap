@@ -69,6 +69,37 @@ export interface Threat {
   name: string;
   place: string;
   abilities: Ability[];
+  /** Regole del rione, attive da quando l'Imprevisto si scopre (vedi effects/threats.ts). */
+  effects?: ThreatEffectSpec[];
+}
+
+/** Un effetto di un Imprevisto come lo salva l'EDITOR: modello + parametri. */
+export interface ThreatEffectSpec {
+  template: string;
+  params: Record<string, number | string>;
+}
+
+/** Gli effetti di un Imprevisto compilati: valgono per tutti e due i giocatori, nel suo rione. */
+export interface ThreatFx {
+  /** Influenza in più o in meno per una carta del rione (come un «Sempre»). */
+  pres?(g: G, zone: number, u: Unit): number;
+  /** In più sul totale del rione di un giocatore. */
+  total?(g: G, zone: number, side: Side): number;
+  /** Chi vince il rione in caso di parità (null: nessuno). */
+  tie?(g: G, zone: number): Side | null;
+  /** L'affinità qui vale ×N (0: non conta). */
+  affinityMult?: number;
+  /** Costo in più o in meno per giocare qui una carta. */
+  cost?(g: G, zone: number, side: Side, code: string): number;
+  /** Non si può giocare qui questa carta. */
+  blocked?(g: G, zone: number, side: Side, code: string): boolean;
+  /** Le carte qui non si spostano, né entrano spostate. */
+  pins?: boolean;
+  /** Quando si scopre (al suo turno). */
+  revealed?(g: G, zone: number): void;
+  endTurn?(g: G, zone: number): void;
+  /** Una carta arriva qui (played: giocata dalla mano). */
+  arrive?(g: G, zone: number, u: Unit, played: boolean): void;
 }
 
 export interface Unit {
@@ -202,6 +233,8 @@ export interface LogLine {
 export interface ZoneSlot {
   destroyed: boolean;
   silenced: boolean;
+  /** Effetti dell'Imprevisto già usati («una volta per turno»): «turno:lato». */
+  used?: string[];
 }
 
 export interface Result {
@@ -389,6 +422,8 @@ export interface Db {
   cards: Record<string, CardDef>;
   fx: Record<string, ZoneEffect>;
   threats: Threat[];
+  /** Gli effetti compilati degli Imprevisti, per id. */
+  threatFx?: Record<string, ThreatFx>;
   /** Compila il testo di più carte insieme (per le carte con un testo copiato). */
   combo?: (codes: string[]) => ZoneEffect;
   /** Le carte con un effetto «Dalla mano o dal mazzo» (per non guardare tutte le altre a ogni evento). */

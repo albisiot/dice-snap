@@ -9,11 +9,14 @@ import { CONFIG } from '../engine/config';
 import { EVENT_ARRIVE, EVENT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
 import { FILTER_N, TARGET_FILTERS, type P } from '../engine/effects/helpers';
 import { MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
+import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
 import { familyOf } from '../engine/core';
 import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
-import { FAMILIES, FAMILY_ABILITIES, type CardDef, type EffectSpec, type Faction, type Rarity, type Stats } from '../engine/types';
+import { FAMILIES, FAMILY_ABILITIES, type CardDef, type EffectSpec, type Faction, type Rarity, type Stats, type Threat } from '../engine/types';
 import { BigCard, Die, Emblem, RARITY_COLOR } from './common';
 import type { ShareRequest } from './ShareDialogs';
+import { ThreatEditor } from './ThreatEditor';
+import { cleanThreatMods, type ThreatOverrides } from '../data/threatMods';
 
 interface EditEffect {
   moment: MomentKey;
@@ -111,16 +114,23 @@ function newEffect(): EditEffect {
 }
 
 export function Editor({
+  initialTab = 'cards',
   overrides,
   onChange,
   custom,
   customErrors,
   onCustomChange,
   onAddCustom,
+  threats,
+  threatMods,
+  threatErrors,
+  onThreatChange,
   onShare,
   onImport,
   onBack,
 }: {
+  /** La scheda da aprire: carte o Imprevisti. */
+  initialTab?: 'cards' | 'threats';
   overrides: Overrides;
   onChange: (o: Overrides) => void;
   /** Le carte create da te (già ricontrollate). */
@@ -129,6 +139,11 @@ export function Editor({
   customErrors: string[];
   onCustomChange: (list: CardDef[], removed?: string) => void;
   onAddCustom: (incoming: CardDef[]) => MergeResult;
+  /** Gli Imprevisti con le modifiche valide, le modifiche salvate e i problemi trovati. */
+  threats: Threat[];
+  threatMods: ThreatOverrides;
+  threatErrors: string[];
+  onThreatChange: (m: ThreatOverrides) => void;
   onShare: (req: ShareRequest) => void;
   onImport: () => void;
   onBack: () => void;
@@ -142,6 +157,9 @@ export function Editor({
   const [onlyMine, setOnlyMine] = useState(false);
   const [code, setCode] = useState<string>(effective[0].code);
   const [msg, setMsg] = useState<string | null>(null);
+  const [tab, setTab] = useState<'cards' | 'threats'>(initialTab);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const nThreats = Object.keys(threatMods).length;
   const fileRef = useRef<HTMLInputElement>(null);
 
   const needle = q.trim().toLowerCase();
@@ -173,6 +191,10 @@ export function Editor({
   }
 
   function shareAll() {
+    if (tab === 'threats') {
+      onShare({ title: nThreats === 1 ? `il tuo ${W.threat} modificato` : `i tuoi ${nThreats} ${W.threats} modificati`, threats: threatMods });
+      return;
+    }
     const parts = [nMod ? (nMod === 1 ? '1 carta modificata' : `${nMod} carte modificate`) : '', nMine ? (nMine === 1 ? '1 carta creata' : `${nMine} carte create`) : ''].filter(Boolean);
     onShare({ title: `le tue carte (${parts.join(' e ')})`, cards: nMod ? overrides : undefined, custom: nMine ? custom : undefined });
   }
@@ -204,6 +226,16 @@ export function Editor({
           setMsg(said.filter(Boolean).join(' '));
           return;
         }
+        // Un oggetto con solo chiavi T01…T18: modifiche agli Imprevisti (alea-imprevisti.json).
+        const keys = data && typeof data === 'object' ? Object.keys(data) : [];
+        if (keys.length && keys.every((k) => /^T\d{2}$/.test(k))) {
+          const { mods, discarded } = cleanThreatMods(data);
+          onThreatChange({ ...threatMods, ...mods });
+          const n = Object.keys(mods).length;
+          setTab('threats');
+          setMsg(`${n === 0 ? `Nessun ${W.threat} importato.` : n === 1 ? `Importato 1 ${W.threat}.` : `Importati ${n} ${W.threats}.`}${discarded.length ? ` Scartati: ${discarded.join(' ')}` : ''}`);
+          return;
+        }
         const over = data as Overrides;
         const { errors } = applyOverrides(CARDS, over);
         const clean: Overrides = {};
@@ -222,12 +254,20 @@ export function Editor({
         <button className="icon-btn" onClick={onBack} aria-label="Indietro">
           ←
         </button>
-        <h2>EDITOR delle carte</h2>
+        <h2>EDITOR</h2>
         <button
           className="btn small"
-          disabled={!nMod && !nMine}
+          disabled={tab === 'threats' ? !nThreats : !nMod && !nMine}
           onClick={shareAll}
-          title={nMod || nMine ? 'Manda con un link tutte le carte che hai modificato o creato' : 'Non hai ancora modificato o creato carte'}
+          title={
+            tab === 'threats'
+              ? nThreats
+                ? `Manda con un link tutti gli ${W.threats} che hai modificato`
+                : `Non hai ancora modificato ${W.threats}`
+              : nMod || nMine
+                ? 'Manda con un link tutte le carte che hai modificato o creato'
+                : 'Non hai ancora modificato o creato carte'
+          }
         >
           Condividi
         </button>
@@ -236,6 +276,60 @@ export function Editor({
         </button>
       </div>
       <div className="page">
+        <div className="ed-tabs" role="tablist">
+          <button role="tab" aria-selected={tab === 'cards'} className={`chip ${tab === 'cards' ? 'on' : ''}`} onClick={() => setTab('cards')}>
+            Carte
+          </button>
+          <button role="tab" aria-selected={tab === 'threats'} className={`chip ${tab === 'threats' ? 'on' : ''}`} onClick={() => setTab('threats')}>
+            {W.threats}
+            {nThreats > 0 ? ` (${nThreats === 1 ? '1 modificato' : `${nThreats} modificati`})` : ''}
+          </button>
+        </div>
+        {tab === 'threats' ? (
+          <>
+            <p className="muted small" style={{ margin: 0 }}>
+              Ogni {W.threat} chiede alcune abilità (le carte adatte prendono l'affinità) e può avere fino a {MAX_THREAT_EFFECTS} regole per il suo {W.zone}. Le
+              modifiche si salvano in questo browser e valgono per le partite nuove. Per mandarle a un amico usa «Condividi».
+            </p>
+            <div className="row wrap" style={{ gap: 8 }}>
+              <button className="btn small" disabled={!nThreats} onClick={() => download('alea-imprevisti.json', threatMods)}>
+                Esporta JSON
+              </button>
+              <button className="btn small" onClick={() => fileRef.current?.click()} title="Modifiche agli Imprevisti (alea-imprevisti.json)">
+                Importa JSON
+              </button>
+              {nThreats > 0 && (
+                <button className="btn small danger" onClick={() => setConfirmReset(true)}>
+                  Ripristina tutti
+                </button>
+              )}
+            </div>
+            {confirmReset && nThreats > 0 && (
+              <div className="confirm-box">
+                <span className="grow">
+                  Ripristinare tutti gli {W.threats} com'erano? Le tue modifiche a {nThreats === 1 ? '1 Imprevisto' : `${nThreats} ${W.threats}`} si perdono.
+                </span>
+                <button className="btn small" onClick={() => setConfirmReset(false)}>
+                  Annulla
+                </button>
+                <button
+                  className="btn small danger"
+                  onClick={() => {
+                    onThreatChange({});
+                    setConfirmReset(false);
+                    setMsg(`${W.threats} ripristinati.`);
+                  }}
+                >
+                  Sì, ripristina
+                </button>
+              </div>
+            )}
+            {msg && <div className="panel small">{msg}</div>}
+            {threatErrors.length > 0 && <div className="error small">Modifiche agli {W.threats} ignorate: {threatErrors.join(' ')}</div>}
+            <ThreatEditor threats={threats} threatMods={threatMods} onChange={onThreatChange} onShare={onShare} onMsg={setMsg} />
+          </>
+        ) : (
+          <>
         <p className="muted small" style={{ margin: 0 }}>
           Modifica le carte del catalogo o <b>creane di nuove</b>: si salvano in questo browser e valgono per le partite nuove (una partita già cominciata
           non cambia). Le carte create si usano nei mazzi come le altre, e anche il bot può pescarle. Per mandarle a un amico usa «Condividi»: riceve un
@@ -335,6 +429,8 @@ export function Editor({
             onDuplicate={(c) => addCard(c)}
           />
         </div>
+          </>
+        )}
       </div>
     </div>
   );

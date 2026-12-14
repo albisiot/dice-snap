@@ -63,6 +63,11 @@ in corso restano salvati sul dispositivo (localStorage).
   (X00–X99, poi Y00…, mai uguali a quelli del catalogo), si usano nei mazzi e in partita come le altre, anche dal bot,
   e gli effetti «una carta precisa» possono indicarle. Si salvano nel browser (`alea.custom.v1`), si esportano in JSON
   e viaggiano nei link: un mazzo porta con sé le carte create che contiene.
+- **Regole degli Imprevisti**: quasi ogni Imprevisto ha una regola per il suo rione, uguale per i due giocatori
+  e attiva da quando si scopre (es. «Qui le carte con Costo 2 o meno hanno +1 Influenza», «Quando si scopre, ogni
+  giocatore pesca una carta», «Le carte qui non possono essere spostate»). Nella scheda «Imprevisti» dell'EDITOR si
+  cambiano le abilità richieste (1–3) e le regole (fino a 2, fra 14 modelli in `src/engine/effects/threats.ts`); le
+  modifiche si salvano nel browser (`alea.threats.v1`), si esportano in JSON (`alea-imprevisti.json`) e viaggiano nei link.
 - **App installabile e gioco senza rete**: manifest, icone e un service worker generato dalla build; dopo la prima
   visita si gioca offline, e su telefono si installa come app («Installa l'app», o Condividi → Aggiungi alla schermata
   Home su iPhone).
@@ -114,11 +119,13 @@ src/engine/   motore delle regole, puro e deterministico (nessun Date.now o Math
   theme.ts        nomi dell'ambientazione (Influenza, Dadi, rioni, Imprevisti…)
   core.ts         stato, calcolo del tabellone, eventi e azioni di base
   game.ts         creazione della partita, turno, svelamento, fine partita
-  effects/        modelli d'effetto (templates.ts), condizioni e bersagli (helpers.ts), testo e controlli (compile.ts)
+  effects/        modelli d'effetto (templates.ts), condizioni e bersagli (helpers.ts), testo e controlli (compile.ts),
+                  regole degli Imprevisti (threats.ts)
   bot.ts          bot: goloso (prova le giocate su una copia), e il Difficile che gioca i piani fino in fondo
   match.ts        registro della partita e "replay": la partita si ricostruisce da seme + scelte
   view.ts         ciò che un giocatore può vedere (carte coperte escluse)
-src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json), carte create (custom.ts)
+src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json), carte create (custom.ts),
+              modifiche agli Imprevisti (threatMods.ts)
 src/ui/       schermate React; share.ts (link di condivisione), pwa.ts (app installabile)
 tests/        test (Vitest)
 scripts/      simulatore, icone, service worker
@@ -146,6 +153,10 @@ non sostituiscono mai le tue: se il codice è occupato ne prendono uno libero (i
 indicano seguono il codice nuovo), se il nome è già usato prendono un numero. «Esporta le mie carte» ne salva
 una copia (`alea-carte-create.json`) che «Importa JSON» rilegge.
 
+Anche le modifiche agli Imprevisti restano nel browser. Per renderle ufficiali si cambiano direttamente in
+`src/data/threats.ts` (campo `effects`, con gli stessi modelli e parametri dell'EDITOR); il motore le ricontrolla
+e ignora quelle non valide.
+
 ## Simulatore di bilanciamento
 
 ```powershell
@@ -154,7 +165,8 @@ npm run sim -- --report all --matches 400 --seed 1
 
 Rapporti: `rarity` (scala delle rarità), `mixed` (vittorie per rarità in mazzi misti), `cards` (vittorie per carta,
 segnala con ⚠ quelle fuori dal 40–60%), `repeat` (stessa partita, stesso risultato), `all`.
-Opzioni: `--level easy|normal|hard`, `--bonus legno=1,rame=1` (Influenza in più per rarità), `--cost …`.
+Opzioni: `--level easy|normal|hard`, `--bonus legno=1,rame=1` (Influenza in più per rarità), `--cost …`,
+`--imprevisti off` (Imprevisti senza le loro regole, per confrontare).
 
 `--report duel --level hard --vs normal` mette due livelli di bot uno contro l'altro (ogni coppia di mazzi due volte,
 scambiando i lati) e misura anche quanto pensa ciascuno; `--hard worlds=6,cands=6,beam=3` prova altre impostazioni del Difficile.
@@ -163,4 +175,5 @@ scambiando i lati) e misura anche quanto pensa ciascuno; `--hard worlds=6,cands=
 
 - Nessun gioco in rete: si gioca solo contro il computer.
 - Il timer del turno non si applica contro il bot (si gioca con calma).
-- Nuovi effetti si aggiungono come modelli in `src/engine/effects/templates.ts`: compaiono da soli nell'EDITOR.
+- Nuovi effetti si aggiungono come modelli in `src/engine/effects/templates.ts` (per le carte) o in
+  `src/engine/effects/threats.ts` (per gli Imprevisti): compaiono da soli nell'EDITOR.

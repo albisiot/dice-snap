@@ -3,8 +3,9 @@
 import { CONFIG } from '../config';
 import { findUnit, objDone } from '../core';
 import { W } from '../theme';
-import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, Unit, ZoneEffect } from '../types';
+import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { FILTER_N, TARGET_FILTERS, cond, condConflict, evPasses, joinCond, str, type P } from './helpers';
+import { compileThreat } from './threats';
 import { isCardCode, rememberCardNames, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
@@ -551,6 +552,11 @@ export function compileEffects(effects: EffectSpec[]): ZoneEffect {
 export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Threat[]): Db {
   const list = Array.isArray(cards) ? cards : Object.values(cards);
   rememberCardNames(list);
+  const threatFx: Record<string, ThreatFx> = {};
+  for (const t of threats) {
+    const tf = compileThreat(t);
+    if (tf) threatFx[t.id] = tf;
+  }
   const map: Record<string, CardDef> = {};
   const fx: Record<string, ZoneEffect> = {};
   for (const c of list) {
@@ -561,5 +567,5 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
   // Ogni carta tiene i suoi legami: l'effetto copiato non si lega all'ultimo effetto della carta che copia.
   const combo = (codes: string[]) => merge(codes.flatMap((code) => compileParts(map[code]?.effects ?? [], code)));
   const hidden = new Set(Object.keys(fx).filter((code) => fx[code].hidden));
-  return { cards: map, fx, threats, combo, hidden };
+  return { cards: map, fx, threats, threatFx, combo, hidden };
 }

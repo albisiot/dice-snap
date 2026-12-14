@@ -2,8 +2,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CARDS, OFFICIAL_OVERRIDES, THREATS, applyOverridesWith, type Overrides } from '../data/catalog';
 import { mergeCustom } from '../data/custom';
+import { threatName, type ThreatOverrides } from '../data/threatMods';
 import { buildDb } from '../engine/effects/compile';
 import { validateDeck } from '../engine/game';
+import { W } from '../engine/theme';
 import type { CardDef } from '../engine/types';
 import { Modal } from './common';
 import { codeFromText, decodeShare, encodeShare, remapOverrides, shareLink, type SharePayload } from './share';
@@ -18,6 +20,8 @@ export interface ShareRequest {
   deckMods?: Overrides;
   /** Carte create con l'EDITOR (con un mazzo: quelle che contiene, vanno sempre insieme). */
   custom?: CardDef[];
+  /** Imprevisti modificati con l'EDITOR. */
+  threats?: ThreatOverrides;
 }
 
 export type Decoded = Awaited<ReturnType<typeof decodeShare>>;
@@ -67,6 +71,7 @@ export function ShareDialog({ req, onClose }: { req: ShareRequest; onClose: () =
     const cards = req.cards ?? (withMods && modCodes.length ? req.deckMods : undefined);
     if (cards) p.cards = cards;
     if (req.custom?.length) p.custom = req.custom;
+    if (req.threats && Object.keys(req.threats).length) p.threats = req.threats;
     setCode(null);
     void encodeShare(p).then((c) => live && setCode(c));
     return () => {
@@ -98,6 +103,12 @@ export function ShareDialog({ req, onClose }: { req: ShareRequest; onClose: () =
           <p className="small" style={{ margin: 0 }}>
             {customs.length === 1 ? 'La carta creata da te' : `${customs.length} carte create da te`}: {customs.map((c) => c.name).join(', ')}
             {req.deck ? ' (vanno insieme al mazzo, chi lo riceve non le ha).' : '.'}
+          </p>
+        )}
+        {req.threats && Object.keys(req.threats).length > 0 && (
+          <p className="small" style={{ margin: 0 }}>
+            {Object.keys(req.threats).length === 1 ? `L'${W.threat} modificato` : `${Object.keys(req.threats).length} ${W.threats} modificati`}:{' '}
+            {Object.keys(req.threats).map(threatName).join(', ')}.
           </p>
         )}
         {modCodes.length > 0 && (
@@ -187,6 +198,7 @@ export function ImportDialog({
   data,
   overrides,
   custom,
+  threatMods,
   onCancel,
   onAccept,
 }: {
@@ -194,6 +206,8 @@ export function ImportDialog({
   overrides: Overrides;
   /** Le tue carte create (per i nomi e per controllare il mazzo). */
   custom: CardDef[];
+  /** Le tue modifiche agli Imprevisti (per dire quali si sostituiscono). */
+  threatMods: ThreatOverrides;
   onCancel: () => void;
   onAccept: (applyCards: boolean) => void;
 }) {
@@ -211,7 +225,9 @@ export function ImportDialog({
     const known = new Set(merged.list.map((c) => c.code));
     return validateDeck(buildDb([...applyOverridesWith(known, CARDS, OFFICIAL_OVERRIDES, local).cards, ...merged.list], THREATS), cards);
   }, [payload, overrides, applyCards, merged]);
-  const nothing = !payload.deck && cardCodes.length === 0 && incoming.length === 0;
+  const threatIds = Object.keys(payload.threats ?? {});
+  const threatsReplaced = threatIds.filter((id) => Object.hasOwn(threatMods, id) && JSON.stringify(threatMods[id]) !== JSON.stringify(payload.threats![id]));
+  const nothing = !payload.deck && cardCodes.length === 0 && incoming.length === 0 && threatIds.length === 0;
 
   return (
     <Modal onClose={onCancel} title="Hai ricevuto…">
@@ -248,6 +264,16 @@ export function ImportDialog({
             {merged.full.length > 0 && <div className="error">Non c'è più posto per altre carte create: {merged.full.join(', ')}.</div>}
           </div>
         )}
+        {threatIds.length > 0 && (
+          <div>
+            <b>{threatIds.length === 1 ? `1 ${W.threat} modificato` : `${threatIds.length} ${W.threats} modificati`}</b>
+            <div className="small muted">{threatIds.map(threatName).join(', ')}</div>
+            <div className="small">
+              Valgono per tutte le tue partite nuove.
+              {threatsReplaced.length > 0 && ` Sostituiscono le tue modifiche a: ${threatsReplaced.map(threatName).join(', ')}.`}
+            </div>
+          </div>
+        )}
         {discarded.length > 0 && <div className="error">Scartate perché non valide: {discarded.join(' ')}</div>}
         {nothing && <div className="small muted">Non c'è niente da importare.</div>}
         <div className="row">
@@ -256,7 +282,7 @@ export function ImportDialog({
             Annulla
           </button>
           <button className="btn primary small" disabled={nothing} onClick={() => onAccept(applyCards)}>
-            {payload.deck ? 'Aggiungi ai miei mazzi' : cardCodes.length ? 'Applica le modifiche' : 'Aggiungi alle mie carte'}
+            {payload.deck ? 'Aggiungi ai miei mazzi' : cardCodes.length || threatIds.length ? 'Applica le modifiche' : 'Aggiungi alle mie carte'}
           </button>
         </div>
       </div>

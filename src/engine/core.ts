@@ -18,6 +18,7 @@ import {
   type Runtime,
   type Side,
   type Stats,
+  type ThreatFx,
   type Unit,
   type ZoneEffect,
 } from './types';
@@ -188,14 +189,26 @@ export function flagsOn(g: G, u: Unit, fx: ZoneEffect): boolean {
 
 // ---------- Tabellone ----------
 
+/** Gli effetti dell'Imprevisto di un rione, se valgono: scoperto, rione non distrutto né senza effetti. */
+export function threatFx(g: G, zone: number): ThreatFx | null {
+  const s = g.s;
+  if (zone < 0 || zone >= CONFIG.zones || !s.revealed[zone]) return null;
+  const zs = s.zones[zone];
+  if (zs.destroyed || zs.silenced) return null;
+  const t = s.threats[zone];
+  return (t && g.db.threatFx?.[t.id]) ?? null;
+}
+
 export function affinityOf(g: G, u: Unit): number {
   if (!u.code || !g.s.revealed[u.zone]) return 0;
   const threat = g.s.threats[u.zone];
   const stats = g.db.cards[u.code]?.stats;
   if (!threat || !stats) return 0;
+  const mult = threatFx(g, u.zone)?.affinityMult ?? 1;
+  if (mult === 0) return 0;
   let n = 0;
   for (const a of threat.abilities) if (stats[a] >= CONFIG.affinity.min) n += CONFIG.affinity.perAbility;
-  return Math.min(n, CONFIG.affinity.max);
+  return Math.min(n, CONFIG.affinity.max) * mult;
 }
 
 /** Presenza base: scritta + bonus permanenti + affinità (le carte a Presenza fissa usano solo la scritta). */
@@ -271,6 +284,17 @@ export function computeBoard(g: G): BoardInfo {
     });
   }
 
+  // Gli Imprevisti scoperti: valgono come un «Sempre» per tutte e due le parti.
+  for (let z = 0; z < CONFIG.zones; z++) {
+    const tf = threatFx(g, z);
+    if (!tf?.pres) continue;
+    for (const u of unitsIn(g, z)) {
+      let d = tf.pres(g, z, u);
+      if (d < 0) d = applyLossGuards(g, u, d, null);
+      if (d !== 0) contrib.set(u.uid, (contrib.get(u.uid) ?? 0) + d);
+    }
+  }
+
   const pres = new Map<number, number>();
   for (const u of s.units) pres.set(u.uid, (base.get(u.uid) ?? 0) + (contrib.get(u.uid) ?? 0));
 
@@ -303,6 +327,10 @@ export function computeBoard(g: G): BoardInfo {
       if (z >= 0 && z < CONFIG.zones) totals[z][side] += d * mult;
     });
   }
+  for (let z = 0; z < CONFIG.zones; z++) {
+    const tf = threatFx(g, z);
+    if (tf?.total) for (const side of [0, 1] as Side[]) totals[z][side] += tf.total(g, z, side);
+  }
   const factors = Array.from({ length: CONFIG.zones }, () => [1, 1]);
   for (const src of s.units) {
     const fx = fxOf(g, src);
@@ -326,7 +354,7 @@ export function computeBoard(g: G): BoardInfo {
       const r = fx?.tieBreak?.(g, u, z);
       if (r !== undefined && r !== null) return r;
     }
-    return null;
+    return threatFx(g, z)?.tie?.(g, z) ?? null;
   });
 
   return { base, pres, totals, leader };
@@ -368,6 +396,7 @@ export function emit(g: G, ev: Ev) {
     for (const u of listeners) {
       if (g.s.units.includes(u)) deliver(g, u, ev);
     }
+    if (ev.type === 'arrived' && ev.unit && g.s.units.includes(ev.unit)) threatFx(g, ev.unit.zone)?.arrive?.(g, ev.unit.zone, ev.unit, !!ev.played);
     const subject = ev.unit;
     if (
       subject &&
@@ -439,6 +468,7 @@ export function canMoveInto(g: G, u: Unit, to: number, by: Side | null): boolean
   if (to === u.zone || to < 0 || to >= CONFIG.zones) return false;
   if (g.s.zones[to].destroyed) return false;
   if (freeSlots(g, u.side, to) <= 0) return false;
+  if (threatFx(g, u.zone)?.pins || threatFx(g, to)?.pins) return false;
   for (const p of g.s.units) {
     const fx = fxOf(g, p);
     if (fx?.pins?.(g, p, u)) return false;

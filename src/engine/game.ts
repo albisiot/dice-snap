@@ -32,6 +32,7 @@ import {
   flagsOn,
   canMoveInto,
   moveUnit,
+  threatFx,
   triggerArrive,
 } from './core';
 import { botDecider } from './deciders';
@@ -175,6 +176,8 @@ export function startTurn(g: G) {
     sd.playedZones = [];
     sd.playedCodes = [];
   }
+  // L'Imprevisto appena scoperto: il suo «Quando si scopre» (dopo pescate e Dadi del turno).
+  if (s.turn <= CONFIG.zones) threatFx(g, s.turn - 1)?.revealed?.(g, s.turn - 1);
   for (const u of s.units.slice()) {
     if (u.arrivedTurn < s.turn && inPlay(g, u)) fxOf(g, u)?.startTurn?.(g, u);
   }
@@ -200,6 +203,7 @@ export function playCost(g: G, side: Side, hc: HandCard, zone: number): number {
   }
   const own = fxCode(g, hc.code);
   if (own?.handCost) cost += own.handCost(g, side, hc);
+  cost += threatFx(g, zone)?.cost?.(g, zone, side, hc.code) ?? 0;
   for (const m of g.s.marks) {
     if (m.kind !== 'cost' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
@@ -229,6 +233,7 @@ export function zoneBlock(g: G, side: Side, zone: number, code: string): string 
     const r = fxOf(g, p)?.playRule?.(g, p, side, zone, code);
     if (r?.blocked) return `${p.name} impedisce di giocare qui.`;
   }
+  if (threatFx(g, zone)?.blocked?.(g, zone, side, code)) return `L'${W.threat} «${s.threats[zone].name}» impedisce di giocare qui questa carta.`;
   for (const m of s.marks) {
     if (m.kind !== 'no_play' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
@@ -705,6 +710,7 @@ export function resolveTurn(
   for (const u of s.units.slice()) {
     if (inPlay(g, u)) fxOf(g, u)?.endTurn?.(g, u);
   }
+  for (let z = 0; z < CONFIG.zones; z++) threatFx(g, z)?.endTurn?.(g, z);
   deliverHidden(g, { type: 'turn_end' });
 
   handMarks(g);

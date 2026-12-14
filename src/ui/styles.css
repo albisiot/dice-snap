@@ -875,6 +875,33 @@ select {
   color: #fff;
 }
 
+.zcenter .trule {
+  margin: 2px auto 0;
+  font-size: 9px;
+  line-height: 1.2;
+  padding: 1px 5px;
+  border-radius: 6px;
+  border: 1px solid #6b5a2c;
+  background: #2a2312;
+  color: #f0d98a;
+  cursor: pointer;
+}
+
+.zcenter .trule.none {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.zcenter .trule.off {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+
+.zcenter .trule.later {
+  opacity: 0.6;
+}
+
 .zlabel {
   font-size: 9px;
   color: var(--muted);
@@ -1053,6 +1080,16 @@ select {
 }
 
 /* ---------- editor ---------- */
+
+.ed-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.ed-tabs .chip {
+  font-size: 14px;
+  padding: 6px 14px;
+}
 
 .editor-layout {
   display: grid;

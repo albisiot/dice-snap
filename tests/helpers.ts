@@ -29,7 +29,10 @@ export const DECK_B = VANILLA.slice(12, 24).map((c) => c.code);
 /** Imprevisti fissi: rione 1 Forza+Combattimento, rione 2 Intelletto+Magia, rione 3 Fortuna+Psiche. */
 export const FIXED_THREATS = ['T02', 'T06', 'T07', 'T01', 'T03', 'T04'];
 
-export function dbWith(extra: CardDef[] = [], threats: Threat[] = THREATS): Db {
+/** Gli Imprevisti senza le loro regole: i test delle carte non devono dipendere da loro (quelli degli Imprevisti stanno in threats.test.ts). */
+export const PLAIN_THREATS: Threat[] = THREATS.map(({ effects: _e, ...t }) => t);
+
+export function dbWith(extra: CardDef[] = [], threats: Threat[] = PLAIN_THREATS): Db {
   return buildDb([...VANILLA, ...extra], threats);
 }
 

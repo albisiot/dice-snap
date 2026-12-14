@@ -1,7 +1,8 @@
 // Navigazione fra le schermate e stato salvato nel browser.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { THREATS, fullCatalog, type Overrides } from './data/catalog';
+import { fullCatalog, type Overrides } from './data/catalog';
 import { customFor, customRefs, dropCardRefs, mergeCustom, type MergeResult } from './data/custom';
+import { threatsWith, type ThreatOverrides } from './data/threatMods';
 import type { CardDef } from './engine/types';
 import { buildDb } from './engine/effects/compile';
 import { validateDeck } from './engine/game';
@@ -19,11 +20,13 @@ import {
   loadMatch,
   loadOverrides,
   loadSettings,
+  loadThreatMods,
   saveCustom,
   saveDecks,
   saveMatch,
   saveOverrides,
   saveSettings,
+  saveThreatMods,
   newId,
   type Deck,
   type Settings,
@@ -40,12 +43,15 @@ export function App() {
   const [decks, setDecks] = useState<Deck[]>(loadDecks);
   const [overrides, setOverrides] = useState<Overrides>(loadOverrides);
   const [customRaw, setCustomRaw] = useState<unknown>(loadCustom);
+  const [threatRaw, setThreatRaw] = useState<unknown>(loadThreatMods);
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [record, setRecord] = useState<MatchRecord | null>(loadMatch);
   const [matchKey, setMatchKey] = useState(0);
   const [sharing, setSharing] = useState<ShareRequest | null>(null);
   const [pasting, setPasting] = useState(false);
   const [incoming, setIncoming] = useState<Decoded | null>(null);
+  // Scheda dell'EDITOR da aprire (dopo un'importazione di soli Imprevisti: «Imprevisti»).
+  const [editorTab, setEditorTab] = useState<{ tab: 'cards' | 'threats'; n: number }>({ tab: 'cards', n: 0 });
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
 
   // Un link di condivisione (…#alea=codice): si legge all'avvio e a ogni cambio dell'indirizzo.
@@ -82,12 +88,20 @@ export function App() {
   const full = useMemo(() => fullCatalog(overrides, customRaw), [overrides, customRaw]);
   const catalog = full.cards;
   const custom = full.custom;
+  // Gli Imprevisti con le tue modifiche (ricontrollate: quelle non valide si ignorano).
+  const threatSet = useMemo(() => threatsWith(threatRaw), [threatRaw]);
+  const threats = threatSet.threats;
+  const threatMods = (threatRaw && typeof threatRaw === 'object' && !Array.isArray(threatRaw) ? threatRaw : {}) as ThreatOverrides;
+  const updateThreatMods = (m: ThreatOverrides) => {
+    setThreatRaw(m);
+    saveThreatMods(m);
+  };
   const deck = decks.find((d) => d.id === settings.deckId) ?? decks[0];
   const deckError = useMemo(() => {
     if (!deck) return 'Crea un mazzo per giocare.';
-    const db = buildDb(catalog, THREATS);
+    const db = buildDb(catalog, threats);
     return validateDeck(db, deck.cards);
-  }, [deck, catalog]);
+  }, [deck, catalog, threats]);
 
   const updateDecks = (d: Deck[]) => {
     setDecks(d);
@@ -127,7 +141,7 @@ export function App() {
 
   const startMatch = () => {
     if (!deck || deckError) return;
-    const rec = newMatch(catalog, THREATS, deck.cards, settings.level, freshSeed());
+    const rec = newMatch(catalog, threats, deck.cards, settings.level, freshSeed());
     saveMatch(rec);
     setRecord(rec);
     setMatchKey((k) => k + 1);
@@ -166,9 +180,15 @@ export function App() {
       updateOverrides({ ...overrides, ...remapOverrides(cards, m.map) });
       done.push(nCards === 1 ? 'Applicata 1 carta modificata.' : `Applicate ${nCards} carte modificate.`);
     }
+    const nThreats = Object.keys(payload.threats ?? {}).length;
+    if (nThreats) {
+      updateThreatMods({ ...threatMods, ...payload.threats });
+      done.push(nThreats === 1 ? 'Applicato 1 Imprevisto modificato.' : `Applicati ${nThreats} Imprevisti modificati.`);
+    }
     setIncoming(null);
+    if (!payload.deck) setEditorTab((t) => ({ tab: nThreats && !nCards && !payload.custom?.length ? 'threats' : 'cards', n: t.n + 1 }));
     if (screen !== 'match') setScreen(payload.deck ? 'decks' : 'editor');
-    if (!payload.deck && !nCards && m.added.length === 0 && m.same.length) done.push('Avevi già queste carte.');
+    if (!payload.deck && !nCards && !nThreats && m.added.length === 0 && m.same.length) done.push('Avevi già queste carte.');
     setNotice({ text: done.length ? done.join(' ') : 'Niente da aggiungere.' });
   };
 
@@ -184,7 +204,7 @@ export function App() {
           }}
         />
       )}
-      {incoming && <ImportDialog data={incoming} overrides={overrides} custom={custom} onCancel={() => setIncoming(null)} onAccept={acceptImport} />}
+      {incoming && <ImportDialog data={incoming} overrides={overrides} custom={custom} threatMods={threatMods} onCancel={() => setIncoming(null)} onAccept={acceptImport} />}
       {notice && (
         <div className={`toast ${notice.error ? 'bad' : ''}`} role="status" onClick={() => setNotice(null)}>
           {notice.text}
@@ -232,12 +252,18 @@ export function App() {
   if (screen === 'editor') {
     return view(
       <Editor
+        key={editorTab.n}
+        initialTab={editorTab.tab}
         overrides={overrides}
         onChange={updateOverrides}
         custom={custom}
         customErrors={full.customErrors}
         onCustomChange={updateCustom}
         onAddCustom={addCustom}
+        threats={threats}
+        threatMods={threatMods}
+        threatErrors={threatSet.errors}
+        onThreatChange={updateThreatMods}
         onShare={setSharing}
         onImport={() => setPasting(true)}
         onBack={back}

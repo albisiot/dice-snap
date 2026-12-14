@@ -3,6 +3,7 @@
 // compresso (deflate) e scritto in base64 adatto agli URL.
 import { applyOverridesWith, CARDS, OFFICIAL_OVERRIDES, type CardOverride, type Overrides } from '../data/catalog';
 import { cleanIncoming, remapCardRefs } from '../data/custom';
+import { cleanThreatMods, type ThreatOverrides } from '../data/threatMods';
 import type { CardDef } from '../engine/types';
 
 export interface SharePayload {
@@ -11,6 +12,8 @@ export interface SharePayload {
   cards?: Overrides;
   /** Carte create con l'EDITOR (intere: chi le riceve non le ha). */
   custom?: CardDef[];
+  /** Imprevisti modificati con l'EDITOR. */
+  threats?: ThreatOverrides;
 }
 
 const MAX_CODE = 200_000; // caratteri: ben oltre qualsiasi set di carte reale
@@ -48,7 +51,7 @@ const CODE_RE = /^[A-Z][0-9]{2}$/;
  *  e leggibile); altrimenti «z» + deflate in base64url, oppure «j» + JSON in
  *  base64url se il browser non sa comprimere. */
 export async function encodeShare(p: SharePayload): Promise<string> {
-  if (p.deck && !p.cards && !p.custom?.length && p.deck.cards.every((c) => CODE_RE.test(c))) {
+  if (p.deck && !p.cards && !p.custom?.length && !p.threats && p.deck.cards.every((c) => CODE_RE.test(c))) {
     return 'm' + p.deck.cards.join('') + '.' + toB64url(new TextEncoder().encode(p.deck.name));
   }
   const json = new TextEncoder().encode(JSON.stringify(p));
@@ -177,7 +180,13 @@ export function cleanPayload(raw: unknown): { payload: SharePayload; discarded: 
     payload.cards = cards;
   }
 
-  if (!payload.deck && !payload.cards && !payload.custom) fail('Il codice è vuoto.');
+  if (r.threats !== undefined) {
+    const { mods, discarded: bad } = cleanThreatMods(r.threats);
+    discarded.push(...bad);
+    if (Object.keys(mods).length) payload.threats = mods;
+  }
+
+  if (!payload.deck && !payload.cards && !payload.custom && !payload.threats) fail('Il codice è vuoto.');
   return { payload, discarded };
 }
 

@@ -10,6 +10,7 @@ const KEYS = {
   match: 'alea.match.v1',
   settings: 'alea.settings.v1',
   custom: 'alea.custom.v1',
+  threats: 'alea.threats.v1',
 } as const;
 
 export interface Deck {
@@ -56,6 +57,10 @@ export const saveOverrides = (o: Overrides) => save(KEYS.overrides, o);
 /** Le carte create con l'EDITOR, così come sono salvate (si ricontrollano in fullCatalog). */
 export const loadCustom = () => load<unknown>(KEYS.custom, []);
 export const saveCustom = (c: CardDef[]) => save(KEYS.custom, c.length ? c : null);
+
+/** Le modifiche agli Imprevisti, così come sono salvate (si ricontrollano in threatsWith). */
+export const loadThreatMods = () => load<unknown>(KEYS.threats, {});
+export const saveThreatMods = (m: Record<string, unknown>) => save(KEYS.threats, Object.keys(m).length ? m : null);
 
 export const loadMatch = () => load<MatchRecord | null>(KEYS.match, null);
 export const saveMatch = (m: MatchRecord | null) => save(KEYS.match, m);

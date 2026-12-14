@@ -38,7 +38,7 @@ export function Guide({ compact }: { compact?: boolean }) {
         <h3>{W.threats} e affinità</h3>
         <p>
           Ogni {W.zone} ha un <b>{W.threat}</b> che si scopre al turno con il suo numero (1, 2, 3). Chiede alcune abilità: una carta prende{' '}
-          <b>+1 {W.pres} per ogni abilità richiesta in cui ha 8 o più</b>, al massimo +{CONFIG.affinity.max}. È il personaggio giusto nel posto
+          <b>+{CONFIG.affinity.perAbility} {W.pres} per ogni abilità richiesta in cui ha {CONFIG.affinity.min} o più</b>, al massimo +{CONFIG.affinity.max}. È il personaggio giusto nel posto
           giusto.
         </p>
         <div className="kv small">
@@ -50,6 +50,12 @@ export function Guide({ compact }: { compact?: boolean }) {
           ))}
         </div>
         <p className="small muted">La famiglia di una carta è quella con la somma più alta delle sue tre abilità.</p>
+        <p>
+          Quasi tutti gli {W.threats} hanno anche <b>una regola per il loro {W.zone}</b>, uguale per te e per il bot: per esempio «Qui le carte
+          con Costo 4 o più hanno +1 {W.pres}», «Quando si scopre, ogni giocatore pesca una carta» o «Le carte qui non possono essere
+          spostate». La regola vale da quando l'{W.threat} si scopre; se il {W.zone} viene distrutto o perde gli effetti, non vale più. In
+          partita tocca <b>⚑ regola</b> sotto l'{W.threat} per leggerla.
+        </p>
       </section>
       <section>
         <h3>Fine della partita</h3>
@@ -233,12 +239,18 @@ export function Guide({ compact }: { compact?: boolean }) {
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.
           </li>
           <li>
+            <b>Cambiare gli {W.threats}</b>: nella scheda «{W.threats}» dell'EDITOR scegli per ognuno le abilità che chiede (da 1 a 3) e fino a
+            2 regole per il suo {W.zone}, fra 14 modelli: {W.pres} in più o in meno a certe carte, punti sul totale, chi vince in parità,
+            affinità doppia o nulla, carte bloccate, costi diversi, cosa succede quando si scopre, a fine turno o quando arriva una carta. Nome
+            e luogo restano quelli. «Ripristina originale» lo rimette com'era.
+          </li>
+          <li>
             <b>Condividere</b>: in Mazzi ogni mazzo ha «Condividi», nell'EDITOR si condividono tutte le carte modificate o create, oppure una sola.
             Si ottiene un link (o un codice da copiare): chi lo apre vede cosa riceve e sceglie se aggiungerlo. Un mazzo porta con sé le carte
             create che contiene. Le carte ricevute si aggiungono alle tue senza sostituirne nessuna (se un nome è già usato, prende un numero). Con
-            «Importa» si incolla un link o un codice ricevuto.
+            «Importa» si incolla un link o un codice ricevuto. Nella scheda «{W.threats}», «Condividi» manda gli {W.threats} modificati.
           </li>
-          <li>Mazzi, carte modificate e create e partita in corso restano salvati su questo dispositivo.</li>
+          <li>Mazzi, carte modificate e create, {W.threats} modificati e partita in corso restano salvati su questo dispositivo.</li>
         </ul>
       </section>
       <section>

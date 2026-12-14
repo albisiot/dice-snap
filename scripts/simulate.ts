@@ -3,6 +3,7 @@
 //   npm run sim -- --report all --matches 400 --seed 1
 //   npm run sim -- --report mixed --matches 3000 --bonus argento=1,oro=2 --cost oro=-1
 //   npm run sim -- --report duel --level hard --vs normal --matches 200
+//   npm run sim -- --report cards --imprevisti off   (Imprevisti senza le loro regole, per confrontare)
 //
 // Rapporti: rarity | cards | mixed | repeat | duel | all (duel solo se chiesto)
 import { CARDS, OFFICIAL_OVERRIDES, applyOverrides } from '../src/data/catalog';
@@ -53,7 +54,9 @@ const cards: CardDef[] = base.map((c) => ({
   presence: Math.max(0, c.presence + (bonus.get(c.rarity) ?? 0)),
   cost: Math.max(0, c.cost + (costAdj.get(c.rarity) ?? 0)),
 }));
-const db = buildDb(cards, THREATS);
+const plainThreats = arg('imprevisti', 'on') === 'off';
+const db = buildDb(cards, plainThreats ? THREATS.map(({ effects: _e, ...t }) => t) : THREATS);
+if (plainThreats) console.log('Imprevisti senza le loro regole.');
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const rnd = makeRng(seed);
 const randomDeck = () => {

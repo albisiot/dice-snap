@@ -4,7 +4,9 @@ import { BOT_LEVELS, type BotPlan } from '../engine/bot';
 import { affinityOf, findUnit, freshRuntime } from '../engine/core';
 import { activationCost, playCost, validatePlays } from '../engine/game';
 import { HUMAN, botPlan, replay, tryResolve, type MatchRecord } from '../engine/match';
-import { ABILITY_SHORT, W } from '../engine/theme';
+import { CONFIG } from '../engine/config';
+import { threatTexts } from '../engine/effects/threats';
+import { ABILITY_NAMES, ABILITY_SHORT, W } from '../engine/theme';
 import type { CardDef, Choice, ForceMode, Frame, G, Move, Play } from '../engine/types';
 import { buildView, renderLog, type SideView, type UnitView } from '../engine/view';
 import { BigCard, Die, EffectLines, HandCard, Modal, UnitCard, handMarkLines } from './common';
@@ -23,7 +25,7 @@ const FORCED_FOE: Record<ForceMode, string> = {
   elsewhere: `prima carta in un altro ${W.zone}`,
 };
 
-type Detail = { kind: 'hand'; hid: number } | { kind: 'unit'; uid: number } | null;
+type Detail = { kind: 'hand'; hid: number } | { kind: 'unit'; uid: number } | { kind: 'threat'; zone: number } | null;
 
 export function Match({
   record,
@@ -373,6 +375,16 @@ export function Match({
                           <span key={a}>{ABILITY_SHORT[a]}</span>
                         ))}
                       </div>
+                      <button
+                        className={`trule ${zv.threat.effects?.length ? '' : 'none'} ${zv.silenced ? 'off' : !zv.revealed ? 'later' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDetail({ kind: 'threat', zone: zv.idx });
+                        }}
+                        title={zv.threat.effects?.length ? threatTexts(zv.threat).join(' ') : 'Nessuna regola: solo affinità'}
+                      >
+                        {zv.threat.effects?.length ? (zv.threat.effects.length === 1 ? '⚑ regola' : `⚑ ${zv.threat.effects.length} regole`) : 'ⓘ'}
+                      </button>
                     </>
                   ) : (
                     <div className="tname covered">
@@ -530,6 +542,36 @@ export function Match({
           })()}
         </Modal>
       )}
+      {detail?.kind === 'threat' && view.zones[detail.zone]?.threat && (() => {
+        const zv = view.zones[detail.zone];
+        const t = zv.threat!;
+        const rules = threatTexts(t);
+        return (
+          <Modal onClose={() => setDetail(null)} title={`${W.threat} del ${W.zone} ${zv.idx + 1}`}>
+            <div className="page">
+              <h3 style={{ margin: 0 }}>{t.name}</h3>
+              <div className="muted small">{t.place}</div>
+              <p className="small" style={{ margin: '4px 0' }}>
+                Chiede: <b>{t.abilities.map((a) => ABILITY_NAMES[a]).join(', ')}</b>. Ogni carta qui con {CONFIG.affinity.min} o più in una di queste prende +{CONFIG.affinity.perAbility} (fino a +{CONFIG.affinity.max}).
+              </p>
+              {rules.length ? (
+                <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+                  {rules.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted small">Nessuna regola: conta solo l'affinità.</p>
+              )}
+              {zv.destroyed && <div className="error small">Il {W.zone} è distrutto: le regole non valgono più.</div>}
+              {!zv.destroyed && zv.silenced && <div className="error small">Il {W.zone} ha perso gli effetti: le regole non valgono più.</div>}
+              {!zv.revealed && rules.length > 0 && (
+                <div className="muted small">Non è ancora scoperto: le regole valgono dal turno {zv.idx + 1}.</div>
+              )}
+            </div>
+          </Modal>
+        );
+      })()}
       {detail?.kind === 'unit' && detailUnit && (
         <Modal onClose={() => setDetail(null)} title={detailUnit.side === HUMAN ? 'La tua carta' : 'Carta avversaria'}>
           {detailUnit.hidden ? (
