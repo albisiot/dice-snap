@@ -61,6 +61,15 @@ select {
   max-width: 100%;
 }
 
+/* Telefoni e tablet: sotto i 16px Safari ingrandisce la pagina appena si tocca un campo. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
 #root {
   min-height: 100vh;
   display: flex;
@@ -192,6 +201,7 @@ select {
 }
 
 .chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -201,6 +211,13 @@ select {
   padding: 2px 8px;
   font-size: 12px;
   white-space: nowrap;
+}
+
+/* Filtri piccoli, area da toccare più grande. */
+.chip::after {
+  content: '';
+  position: absolute;
+  inset: -6px -2px;
 }
 
 .chip.on {
@@ -447,6 +464,38 @@ select {
   font-size: 13px;
 }
 
+.selpanel {
+  padding: 8px;
+}
+
+/* Telefono in orizzontale: troppo basso per tenere tutto fermo. Scorre la pagina, con intestazione e mano fisse. */
+@media (max-height: 500px) {
+  .match {
+    height: auto;
+    min-height: calc(100dvh - env(safe-area-inset-top));
+  }
+  .match .board {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+/* Schermi bassi (telefoni piccoli, barre del browser aperte): mano un po' più bassa, così il tabellone sta tutto. */
+@media (max-height: 720px) {
+  .match .hcard {
+    height: 104px;
+  }
+  .match .hcard .emblem {
+    width: 32px;
+    height: 32px;
+    font-size: 13px;
+  }
+  .match .hand {
+    min-height: 122px;
+    padding-top: 10px;
+  }
+}
+
 .see-note {
   border-color: #6cb8ff;
   font-size: 13px;
@@ -534,6 +583,27 @@ select {
   width: 18px;
   height: 18px;
   font-size: 8px;
+}
+
+/* Posti piccoli (telefoni bassi): carta più compatta, così nome e Influenza restano leggibili. */
+.board.compact .ucard {
+  padding: 2px 2px 5px;
+}
+
+.board.compact .ucard .emblem {
+  width: 15px;
+  height: 15px;
+  font-size: 7px;
+}
+
+.board.compact .ucard .pres {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.board.compact .ucard .name {
+  font-size: 8.5px;
+  max-height: 18px;
 }
 
 .ucard.token {
@@ -651,8 +721,15 @@ select {
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
+}
+
+/* Schermi stretti: 4 colonne non bastano per «Combattimento 2». */
+@media (max-width: 460px) {
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .stats .fam {
@@ -672,6 +749,7 @@ select {
 .stats .ab {
   display: flex;
   justify-content: space-between;
+  gap: 4px;
 }
 
 .stats .ab.hi {
@@ -748,7 +826,9 @@ select {
 .match {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  /* La partita sta tutta nello schermo: scorre, se serve, solo il tabellone. */
+  height: calc(100vh - env(safe-area-inset-top));
+  height: calc(100dvh - env(safe-area-inset-top));
   width: 100%;
   min-width: 0;
   max-width: 760px;
@@ -773,7 +853,8 @@ select {
 
 .foe-info {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  column-gap: 10px;
   justify-content: center;
   font-size: 12px;
   color: var(--muted);
@@ -783,8 +864,13 @@ select {
 .board {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
   gap: 6px;
   padding: 4px 6px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .zone {
@@ -821,6 +907,9 @@ select {
 
 .slot {
   aspect-ratio: 0.78;
+  /* --slot-h: altezza massima scelta dalla partita perché il tabellone stia nello schermo. */
+  width: min(100%, calc(var(--slot-h, 1000px) * 0.78));
+  justify-self: center;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.025);
   border: 1px dashed rgba(255, 255, 255, 0.06);
@@ -891,8 +980,17 @@ select {
   color: #fff;
 }
 
+.zcenter .tline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 4px;
+}
+
 .zcenter .trule {
-  margin: 2px auto 0;
+  position: relative;
+  margin: 0;
   font-size: 9px;
   line-height: 1.2;
   padding: 1px 5px;
@@ -901,6 +999,13 @@ select {
   background: #2a2312;
   color: #f0d98a;
   cursor: pointer;
+}
+
+/* Bottone piccolo, area da toccare più grande. */
+.zcenter .trule::after {
+  content: '';
+  position: absolute;
+  inset: -7px -4px;
 }
 
 .zcenter .trule.none {
@@ -1115,14 +1220,20 @@ select {
 
 .editor-layout {
   display: grid;
-  grid-template-columns: 1fr;
+  /* minmax(0, …): un testo lungo nel modulo non allarga la colonna oltre lo schermo. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
 @media (min-width: 900px) {
   .editor-layout {
-    grid-template-columns: 340px 1fr;
+    grid-template-columns: 340px minmax(0, 1fr);
   }
+}
+
+/* Il modulo portato in vista non finisce sotto la barra in alto. */
+.editor-layout > * {
+  scroll-margin-top: 64px;
 }
 
 .ed-list {

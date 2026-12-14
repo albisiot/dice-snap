@@ -43,6 +43,19 @@ export function Die({ n, size = 22, tone = 'gold', title }: { n: number; size?: 
 }
 
 const SKIP = new Set(['il', 'la', 'lo', "l'", 'i', 'le', 'gli', 'dei', 'della', 'del', 'di', 'delle', 'degli', 'senza', 'e']);
+/**
+ * EDITOR su schermo stretto (lista sopra, modulo sotto): dopo una scelta nella lista porta in vista il modulo,
+ * altrimenti resta fuori dallo schermo e sembra che non sia successo nulla. Su schermo largo non fa niente.
+ */
+export function revealEditorForm(from: HTMLElement) {
+  const layout = from.closest('.editor-layout');
+  if (!layout || getComputedStyle(layout).gridTemplateColumns.trim().split(/\s+/).length > 1) return;
+  requestAnimationFrame(() => {
+    const form = layout.children[1];
+    if (form && form.getBoundingClientRect().top > window.innerHeight * 0.4) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
 export function initials(name: string): string {
   const words = name
     .replace(/,.*/, '')

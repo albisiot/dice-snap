@@ -1,5 +1,5 @@
 // La partita contro il bot: tabellone a tre colonne, mano in basso, svelamento animato, scelte dentro gli effetti.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BOT_LEVELS, type BotPlan } from '../engine/bot';
 import { affinityOf, findUnit, freshRuntime } from '../engine/core';
 import { activationCost, playCost, seesFirst, validatePlays } from '../engine/game';
@@ -24,6 +24,9 @@ const FORCED_FOE: Record<ForceMode, string> = {
   must: 'deve giocare almeno una carta',
   elsewhere: `prima carta in un altro ${W.zone}`,
 };
+
+/** Altezza minima di un posto sul tabellone: sotto, le carte non si leggono più e il tabellone scorre. */
+const SLOT_MIN = 60;
 
 type Detail = { kind: 'hand'; hid: number } | { kind: 'unit'; uid: number } | { kind: 'threat'; zone: number } | { kind: 'peek'; code: string; zone: number } | null;
 
@@ -74,6 +77,8 @@ export function Match({
   const [panel, setPanel] = useState<'log' | 'seen' | 'guide' | 'menu' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showResult, setShowResult] = useState(true);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const selPanelRef = useRef<HTMLDivElement>(null);
 
   const cards = g.db.cards;
   const card = (code: string): CardDef => cards[code];
@@ -308,6 +313,38 @@ export function Match({
   };
   const logLines = useMemo(() => renderLog(g, HUMAN), [g]);
 
+  // Il tabellone riempie lo spazio fra intestazione e mano: i posti si rimpiccioliscono quanto serve perché
+  // tutto stia nello schermo senza scorrere (mai sotto SLOT_MIN, mai più grandi di quanto permette la larghezza).
+  // Il pannello della carta scelta non conta: finché resta aperto, se manca spazio scorre solo il tabellone.
+  const fitBoard = useRef<() => void>(() => {});
+  fitBoard.current = () => {
+    const board = boardRef.current;
+    const slot = board?.querySelector<HTMLElement>('.slot');
+    const zone = board?.querySelector<HTMLElement>('.zone');
+    if (!board || !slot || !zone || !slot.parentElement) return;
+    const cur = slot.getBoundingClientRect().height;
+    const natural = (slot.parentElement.getBoundingClientRect().width - 3) / 2 / 0.78;
+    const pad = parseFloat(getComputedStyle(board).paddingTop) + parseFloat(getComputedStyle(board).paddingBottom);
+    const extra = selPanelRef.current ? selPanelRef.current.getBoundingClientRect().height + 8 : 0;
+    const spare = board.clientHeight + extra - (zone.getBoundingClientRect().height + pad);
+    // Telefono in orizzontale (vedi styles.css): scorre la pagina, quindi posti piccoli ma non al minimo.
+    const pageScroll = getComputedStyle(board).overflowY === 'visible';
+    const target = Math.floor(pageScroll ? Math.min(natural, SLOT_MIN + 10) : Math.max(SLOT_MIN, Math.min(natural, cur + spare / 4)));
+    if (Math.abs(target - cur) >= 1) board.style.setProperty('--slot-h', `${target}px`);
+    board.classList.toggle('compact', target < 68);
+  };
+  useLayoutEffect(() => {
+    // Durante lo svelamento gli Eventi appaiono e spariscono: niente ridimensionamenti a ogni fotogramma.
+    if (phase !== 'reveal') fitBoard.current();
+  });
+  useEffect(() => {
+    const board = boardRef.current;
+    if (!board || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => fitBoard.current());
+    ro.observe(board);
+    return () => ro.disconnect();
+  }, []);
+
   const renderSlots = (z: number, side: 0 | 1) => {
     const zv = view.zones[z];
     const units = zv.units[side];
@@ -376,7 +413,6 @@ export function Match({
         <span className="turn">
           Turno {view.turn}/{view.lastTurn}
         </span>
-        <span className="muted small">· bot {BOT_LEVELS.find((l) => l.v === rec.level)?.label.toLowerCase()}</span>
         <span className="grow" />
         <button className="btn small" onClick={() => setPanel('seen')}>
           Visti {view.seen.length ? `(${view.seen.length})` : ''}
@@ -390,7 +426,7 @@ export function Match({
       </div>
 
       <div className="foe-info">
-        <span>Avversario: {view.foeHandCount} in mano</span>
+        <span>Bot {BOT_LEVELS.find((l) => l.v === rec.level)?.label.toLowerCase()}: {view.foeHandCount} in mano</span>
         <span>· {view.foeDeckCount} nel mazzo</span>
         <span>· {view.foeEliminatedCount} eliminate</span>
         {view.foeForced.map((m) => (
@@ -400,7 +436,7 @@ export function Match({
         ))}
       </div>
 
-      <div className="board">
+      <div className="board" ref={boardRef}>
         {view.zones.map((zv) => {
           const valid = phase === 'plan' && (sel !== null || moveSel !== null) ? zoneValid(zv.idx) : null;
           const lead = zv.leader;
@@ -432,6 +468,7 @@ export function Match({
                   ) : zv.threat ? (
                     <>
                       <div className="tname">{zv.threat.name}</div>
+                      <div className="tline">
                       <div className="abil">
                         {zv.threat.abilities.map((a) => (
                           <span key={a}>{ABILITY_SHORT[a]}</span>
@@ -447,6 +484,7 @@ export function Match({
                       >
                         {zv.threat.effects?.length ? (zv.threat.effects.length === 1 ? '⚑ regola' : `⚑ ${zv.threat.effects.length} regole`) : 'ⓘ'}
                       </button>
+                      </div>
                     </>
                   ) : (
                     <div className="tname covered">
@@ -500,7 +538,7 @@ export function Match({
         ) : (
           <>
             {selectedCard && phase === 'plan' && (
-              <div className="panel" style={{ padding: 8 }}>
+              <div className="panel selpanel" ref={selPanelRef}>
                 <div className="row">
                   <b className="grow">{card(selectedCard.code).name}</b>
                   <button className="btn small" onClick={() => setDetail({ kind: 'hand', hid: selectedCard.hid })}>

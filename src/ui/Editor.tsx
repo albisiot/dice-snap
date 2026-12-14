@@ -13,7 +13,7 @@ import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
 import { familyOf } from '../engine/core';
 import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
 import { FAMILIES, FAMILY_ABILITIES, type CardDef, type EffectSpec, type Faction, type Rarity, type Stats, type Threat } from '../engine/types';
-import { BigCard, Die, Emblem, RARITY_COLOR } from './common';
+import { BigCard, Die, Emblem, RARITY_COLOR, revealEditorForm } from './common';
 import type { ShareRequest } from './ShareDialogs';
 import { ThreatEditor } from './ThreatEditor';
 import { cleanThreatMods, type ThreatOverrides } from '../data/threatMods';
@@ -353,7 +353,13 @@ export function Editor({
         {customErrors.length > 0 && <div className="error small">Problemi nelle carte create: {customErrors.join(' ')}</div>}
         <div className="editor-layout">
           <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <button className="btn primary" onClick={() => addCard(null)}>
+            <button
+              className="btn primary"
+              onClick={(e) => {
+                addCard(null);
+                revealEditorForm(e.currentTarget);
+              }}
+            >
               + Nuova carta
             </button>
             <input placeholder="Cerca…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -371,7 +377,14 @@ export function Editor({
             </div>
             <div className="ed-list">
               {list.map((c) => (
-                <button key={c.code} className={`ed-item ${c.code === current.code ? 'on' : ''}`} onClick={() => setCode(c.code)}>
+                <button
+                  key={c.code}
+                  className={`ed-item ${c.code === current.code ? 'on' : ''}`}
+                  onClick={(e) => {
+                    setCode(c.code);
+                    revealEditorForm(e.currentTarget);
+                  }}
+                >
                   <div className="card" style={{ border: 0, background: 'transparent', overflow: 'visible' }}>
                     <Emblem card={c} size={28} />
                   </div>

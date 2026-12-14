@@ -8,6 +8,7 @@ import { MAX_THREAT_EFFECTS, THREAT_TEMPLATES, THREAT_TEMPLATE_MAP, threatEffect
 import { ABILITY_NAMES, FAMILY_NAMES, W } from '../engine/theme';
 import { FAMILIES, FAMILY_ABILITIES, type Ability, type Threat, type ThreatEffectSpec } from '../engine/types';
 import type { ShareRequest } from './ShareDialogs';
+import { revealEditorForm } from './common';
 
 const GROUPS = [...new Set(THREAT_TEMPLATES.map((t) => t.group))];
 const official = (id: string) => THREATS.find((t) => t.id === id)!;
@@ -44,7 +45,14 @@ export function ThreatEditor({
       <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div className="ed-list">
           {threats.map((t) => (
-            <button key={t.id} className={`ed-item ${t.id === current.id ? 'on' : ''}`} onClick={() => setId(t.id)}>
+            <button
+              key={t.id}
+              className={`ed-item ${t.id === current.id ? 'on' : ''}`}
+              onClick={(e) => {
+                setId(t.id);
+                revealEditorForm(e.currentTarget);
+              }}
+            >
               <div className="grow">
                 <div>
                   {t.name} {Object.hasOwn(threatMods, t.id) && <span className="mod">● modificato</span>}
