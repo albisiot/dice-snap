@@ -70,6 +70,7 @@ import {
   cond,
   condLabel,
   condPrefix,
+  joinCond,
   count,
   countLabel,
   evPasses,
@@ -3293,6 +3294,40 @@ function enhance(t: TemplateDef) {
   }
 }
 TEMPLATE_LIST.forEach(enhance);
+
+/** La condizione di un effetto, con la seconda se c'è («a&b»). */
+export const condKey = (p: P) => joinCond(str(p, 'cond'), p.cond2 === undefined ? undefined : str(p, 'cond2'));
+
+/**
+ * Ogni modello con una condizione ne riceve una seconda («E anche…»): l'effetto scatta solo se sono vere
+ * tutte e due. Testo e motore la vedono come una condizione sola («a&b»), quindi non cambiano.
+ */
+function addSecondCond(t: TemplateDef) {
+  const i = t.params.findIndex((d) => d.key === 'cond');
+  if (i < 0) return;
+  const first = t.params[i];
+  const canBeAlways = first.options!.some((o) => o.v === 'always');
+  t.params.splice(i + 1, 0, {
+    key: 'cond2',
+    label: 'E anche (seconda condizione)',
+    type: 'enum',
+    options: [{ v: 'always', label: 'nessuna' }, ...first.options!.filter((o) => o.v !== 'always')],
+    def: 'always',
+    ...(canBeAlways ? { showIf: (p: P) => str(p, 'cond') !== 'always' } : {}),
+  });
+  const merged = (p: P): P => (str(p, 'cond2') === 'always' || p.cond2 === undefined ? p : { ...p, cond: condKey(p) });
+  const text = t.text;
+  t.text = (p) => text(merged(p));
+  if (t.act) {
+    const act = t.act;
+    t.act = (p) => act(merged(p));
+  }
+  if (t.build) {
+    const build = t.build;
+    t.build = (p) => build(merged(p));
+  }
+}
+TEMPLATE_LIST.forEach(addSecondCond);
 
 export const TEMPLATES: Record<string, TemplateDef> = Object.fromEntries(TEMPLATE_LIST.map((t) => [t.id, t]));
 

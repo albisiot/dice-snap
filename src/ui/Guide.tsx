@@ -224,6 +224,10 @@ export function Guide({ compact }: { compact?: boolean }) {
             anche offline; gli aggiornamenti arrivano da soli quando c'è rete.
           </li>
           <li>
+            <b>Due condizioni</b>: nell'EDITOR un effetto con una condizione può averne una seconda («E anche…»). L'effetto scatta solo se sono
+            vere tutte e due, per esempio «Nel turno 3, se stai vincendo questo rione, +2 {W.pres}».
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

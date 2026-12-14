@@ -25,7 +25,8 @@ in corso restano salvati sul dispositivo (localStorage).
   e condizioni «nel turno N».
 - **Filtri e condizioni**: ogni bersaglio si può filtrare («Solo carte…»: per Costo, per Influenza, con un certo effetto,
   create, rinforzate o indebolite, in prima o seconda linea, arrivate in questo turno), anche la carta che fa scattare una
-  reazione; ogni effetto può avere una condizione; bersagli nuovi (la più economica o la più costosa, l'ultima arrivata,
+  reazione; ogni effetto può avere una condizione, o due da rispettare insieme («E anche…»: l'effetto scatta solo se
+  sono vere tutte e due; due condizioni uguali o che non possono essere vere insieme vengono rifiutate); bersagli nuovi (la più economica o la più costosa, l'ultima arrivata,
   negli altri rioni, di chiunque) e destinazioni nuove (al centro, a sinistra, a destra, dove hai meno Influenza, dove ci
   sono meno carte).
 - **Per ogni, mazzi, carte precise, effetti legati**: ogni azione può ripetersi «una volta per ogni…» (carte in mano,

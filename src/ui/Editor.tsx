@@ -69,6 +69,8 @@ function fromSpec(spec: EffectSpec): EditEffect {
 function toSpec(ed: EditEffect): EffectSpec {
   const t = TEMPLATES[ed.template];
   const spec: EffectSpec = { template: ed.template, params: { ...ed.params } };
+  // Senza la prima condizione la seconda non conta: non resta salvata nascosta.
+  if (spec.params.cond === 'always' && spec.params.cond2 !== undefined) spec.params.cond2 = 'always';
   if (t?.act && ed.moment !== 'arrive') {
     spec.on = ed.moment === 'react' ? ed.trigger : ed.moment;
     if (ed.moment === 'react' && ed.ef !== 'none' && TRIGGERS.find((tr) => tr.v === ed.trigger)?.filterable) {

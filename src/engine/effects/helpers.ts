@@ -575,8 +575,60 @@ export const CONDITIONS: Opt[] = [
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
 
+const oneLabel = (key: string) => CONDITIONS.find((c) => c.v === key)?.label ?? key;
+
+/**
+ * Due condizioni insieme si scrivono «a&b» (devono essere vere tutte e due).
+ * Testo: prima quelle di tempo («nel turno 3»), poi quelle con «se» (prima «se la carta colpita…»):
+ * «nel turno 3, se stai vincendo questo rione», «se è nel rione centrale e se hai la mano piena».
+ */
 export function condLabel(key: string): string {
-  return CONDITIONS.find((c) => c.v === key)?.label ?? key;
+  if (!key.includes('&')) return oneLabel(key);
+  const labels = key.split('&').map((k) => ({ k, l: oneLabel(k) }));
+  const time = labels.filter((x) => !x.l.startsWith('se ')).map((x) => x.l);
+  const ifs = labels
+    .filter((x) => x.l.startsWith('se '))
+    .sort((a, b) => Number(b.k.startsWith('prev_')) - Number(a.k.startsWith('prev_')))
+    .map((x) => x.l);
+  return [time.join(' e '), ifs.join(' e ')].filter(Boolean).join(', ');
+}
+
+/** Le due condizioni di un effetto in una chiave sola; la seconda conta solo se c'è la prima. */
+export function joinCond(first: string, second: string | undefined): string {
+  if (!second || second === 'always' || !first || first === 'always' || second === first) return first || 'always';
+  return `${first}&${second}`;
+}
+
+const turnOf = (k: string) => (k.startsWith('only_turn_') ? Number(k.slice(10)) : 0);
+const OPPOSITE: [string, string][] = [
+  ['winning_here', 'losing_here'],
+  ['foe_here', 'no_foe_here'],
+  ['foe_single', 'no_foe_here'],
+  ['foe_full', 'no_foe_here'],
+  ['foe_played_here', 'foe_not_played_here'],
+  ['center', 'edge'],
+  ['leading_more', 'trailing'],
+  ['front_line', 'back_line'],
+  ['hand_full', 'hand_empty'],
+  ['hand_full', 'hand_max1'],
+  ['leftover', 'spent_all'],
+  ['played_alone', 'played_3'],
+  ['turn_even', 'turn_odd'],
+  ['prev_foe', 'prev_own'],
+  ['prev_costly', 'prev_cheap'],
+];
+
+/** Due condizioni che non possono mai essere vere insieme (o uguali): il messaggio, altrimenti null. */
+export function condConflict(first: string, second: string): string | null {
+  if (!second || second === 'always' || !first || first === 'always') return null;
+  if (first === second) return 'Le due condizioni sono uguali: scegline due diverse.';
+  const pair = (a: string, b: string) => OPPOSITE.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+  const t1 = turnOf(first);
+  const t2 = turnOf(second);
+  const parity = (t: number, k: string) => t > 0 && ((k === 'turn_even' && t % 2 === 1) || (k === 'turn_odd' && t % 2 === 0) || (k === 'turn4' && t < 4));
+  if (pair(first, second) || (t1 > 0 && t2 > 0) || parity(t1, second) || parity(t2, first))
+    return `«${oneLabel(first)}» e «${oneLabel(second)}» non possono essere vere insieme.`;
+  return null;
 }
 
 /** Testo da anteporre all'effetto: «Se stai vincendo questo rione, » oppure «». */
@@ -588,6 +640,7 @@ export function condPrefix(key: string): string {
 
 export function cond(g: G, self: Unit, key: string): boolean {
   if (!key || key === 'always') return true;
+  if (key.includes('&')) return key.split('&').every((k) => cond(g, self, k));
   const s = g.s;
   const mine = self.side;
   const foe = other(mine);

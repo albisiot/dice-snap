@@ -4,13 +4,22 @@ import { CONFIG } from '../config';
 import { findUnit, objDone } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, Unit, ZoneEffect } from '../types';
-import { FILTER_N, TARGET_FILTERS, cond, evPasses, str, type P } from './helpers';
+import { FILTER_N, TARGET_FILTERS, cond, condConflict, evPasses, joinCond, str, type P } from './helpers';
 import { isCardCode, rememberCardNames, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
 export function usesPrev(spec: EffectSpec): boolean {
-  return Object.entries(spec.params ?? {}).some(([k, v]) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|') || (k === 'cond' && v.startsWith('prev_'))));
+  return (
+    Object.values(spec.params ?? {}).some((v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|'))) || specConds(spec).some((k) => k.startsWith('prev_'))
+  );
+}
+
+/** Le condizioni di un effetto (una o due; la seconda conta solo con la prima). */
+export function specConds(spec: EffectSpec): string[] {
+  const p = spec.params ?? {};
+  const first = typeof p.cond === 'string' ? p.cond : 'always';
+  return joinCond(first, typeof p.cond2 === 'string' ? p.cond2 : undefined).split('&');
 }
 
 export const LIMIT_TEXT: Record<string, string> = { turn: 'una volta per turno', game: 'una volta per partita' };
@@ -75,7 +84,7 @@ export function specText(spec: EffectSpec): SpecText {
     label: specLabel(spec),
     color: MOMENTS[moment].color,
     // «Se lo fai, se la carta colpita…»: la condizione dice già che l'effetto prima ha colpito qualcosa.
-    body: link && !(link.v === 'then' && String(spec.params?.cond ?? '').startsWith('prev_')) ? link.prefix + lowerFirst(body) : body,
+    body: link && !(link.v === 'then' && specConds(spec).some((k) => k.startsWith('prev_'))) ? link.prefix + lowerFirst(body) : body,
     after: spec.after === 'objective',
     ...(link ? { link: link.v } : {}),
   };
@@ -134,6 +143,10 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     } else if (d.type === 'card') {
       if (typeof v !== 'string' || !isCardCode(v, known)) return `Carta sconosciuta per «${d.label}»: ${v}.`;
     } else if (!d.options!.some((o) => o.v === v)) return `Valore non ammesso per «${d.label}»: ${v}.`;
+  }
+  if (typeof params.cond === 'string' && typeof params.cond2 === 'string') {
+    const clash = condConflict(params.cond, params.cond2);
+    if (clash) return clash;
   }
   if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
   if (spec.limit !== undefined) {
@@ -253,7 +266,7 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
         return { gameEnd: (g, u) => act(g, u) };
       case 'activate': {
         // Con una condizione si può attivare solo quando è vera (niente Dadi spesi a vuoto).
-        const k = t.params.some((d) => d.key === 'cond') ? str(p, 'cond') : '';
+        const k = t.params.some((d) => d.key === 'cond') ? joinCond(str(p, 'cond'), str(p, 'cond2')) : '';
         return {
           activate: (g, u) => act(g, u),
           activateCost: spec.onCost ?? 0,
