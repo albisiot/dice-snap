@@ -221,6 +221,8 @@ export interface SideState {
   movedByMeTurn?: number;
   /** Rioni dove è stata eliminata una tua carta. */
   elimZones?: number[];
+  /** L'ultima carta giocata dalla mano (dopo il suo «All'arrivo»: durante l'arrivo è ancora quella di prima). */
+  lastPlayed?: string;
   /** Tue carte che hanno rubato Influenza («u» + uid in gioco, «c» + codice fuori dal tabellone). */
   stealers?: string[];
   /**

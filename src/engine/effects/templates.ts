@@ -30,6 +30,7 @@ import {
   exile,
   familyOf,
   findUnit,
+  isEventCode,
   freeSlots,
   fuseInto,
   fxCode,
@@ -1102,11 +1103,21 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     label: 'Trasforma una carta',
     params: [
       en('target', 'Quale', [{ v: 'self', label: TL('self') }, ...TARGETS_FOE_ONE], 'self'),
-      en('into', 'In cosa', o([['random', 'una carta a caso della riserva'], ['costlier', 'una carta della riserva più costosa'], ['cheaper', 'una carta della riserva più economica'], ['card', 'una carta precisa']])),
+      en(
+        'into',
+        'In cosa',
+        o([
+          ['random', 'una carta a caso della riserva'],
+          ['costlier', 'una carta della riserva più costosa'],
+          ['cheaper', 'una carta della riserva più economica'],
+          ['foe_hand', 'una copia di una carta a caso della mano avversaria'],
+          ['card', 'una carta precisa'],
+        ]),
+      ),
       cardParam((p) => str(p, 'into') === 'card'),
     ],
     text: (p) =>
-      `Trasforma ${TL(p.target)} in ${str(p, 'into') === 'card' ? cardName(str(p, 'code')) : { random: 'una carta a caso della riserva', costlier: 'una carta a caso della riserva con Costo più alto', cheaper: 'una carta a caso della riserva con Costo più basso' }[str(p, 'into')]} (tiene i bonus, niente «All'arrivo»).`,
+      `Trasforma ${TL(p.target)} in ${str(p, 'into') === 'card' ? cardName(str(p, 'code')) : { random: 'una carta a caso della riserva', costlier: 'una carta a caso della riserva con Costo più alto', cheaper: 'una carta a caso della riserva con Costo più basso', foe_hand: 'una copia di una carta a caso della mano avversaria' }[str(p, 'into')]} (tiene i bonus, niente «All'arrivo»).`,
     act: (p) => (g, self, ev) => {
       forTargets(
         g,
@@ -1119,6 +1130,11 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           if (into === 'card') {
             const code = str(p, 'code');
             if (g.db.cards[code] && code !== t.code) transform(g, t, code, s.side);
+            return;
+          }
+          if (into === 'foe_hand') {
+            const hc = atRandom(g, g.s.sides[other(s.side)].hand.filter((h) => h.code !== t.code && !isEventCode(g, h.code)));
+            if (hc) transform(g, t, hc.code, s.side);
             return;
           }
           const c0 = card(g, t.code).cost;
@@ -2112,12 +2128,96 @@ const COPY_SOURCES = targetOpts([
   'own_choose_any',
   'event_unit',
 ]);
-const CARD_SOURCES: Opt[] = [
-  ...targetOpts(['own_strongest_here', 'own_front', 'own_choose_any', 'foe_strongest_here', 'foe_choose_any', 'event_unit']),
-  { v: 'foe_hand', label: 'una carta a caso della mano avversaria' },
+/** Carte fuori dal tabellone da cui copiare: l'ultima giocata, la cima del mazzo, la mano (tua o avversaria). */
+const CODE_SOURCES: Opt[] = [
+  { v: 'last_played', label: "l'ultima carta che hai giocato prima di questa" },
+  { v: 'foe_last_played', label: "l'ultima carta giocata dall'avversario" },
+  { v: 'deck_top', label: 'la carta in cima al tuo mazzo' },
+  { v: 'own_hand_first', label: 'la carta che hai in mano da più tempo' },
+  { v: 'own_hand_costliest', label: 'la carta più costosa della tua mano' },
+  { v: 'own_hand_choose', label: 'una carta della tua mano a tua scelta' },
   { v: 'own_hand', label: 'una carta a caso della tua mano' },
+  { v: 'foe_hand_costliest', label: 'la carta più costosa della mano avversaria' },
+  { v: 'foe_hand_cheapest', label: 'la carta più economica della mano avversaria' },
+  { v: 'foe_hand', label: 'una carta a caso della mano avversaria' },
 ];
-const SOURCE_TEXT = (k: string) => CARD_SOURCES.find((x) => x.v === k)?.label ?? TL(k);
+const ALL_HAND: Opt = { v: 'own_hand_all', label: 'ogni carta della tua mano' };
+const isCodeSource = (k: string) => k === ALL_HAND.v || CODE_SOURCES.some((x) => x.v === k);
+/** Fonti di una carta sola: il filtro diventa «, se ha…». */
+const SINGLE_SOURCES = ['event_unit', 'prev_unit', 'own_front', 'own_behind', 'last_played', 'foe_last_played', 'deck_top'];
+/** Il filtro sulla carta da copiare: quelli delle carte in mano (Costo, Influenza scritta, tipo di effetto, Eventi). */
+const SOURCE_FILTERS = HAND_FILTERS.filter((f) => f.v !== 'created');
+const SOURCE_FILTER_PARAMS = (): ParamDef[] => [
+  en('sf', 'Solo se la carta da copiare…', SOURCE_FILTERS, 'none'),
+  { ...int('sn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'sf')) },
+];
+const CARD_SOURCES: Opt[] = [
+  ...targetOpts(['own_strongest_here', 'own_front', 'own_choose_any', 'own_last', 'own_all_here', 'foe_strongest_here', 'foe_choose_any', 'foe_last']),
+  ...targetOpts(['any_random_new_here', 'foe_random_new_here', 'event_unit']),
+  ...CODE_SOURCES,
+  ALL_HAND,
+];
+/** Come si chiama la fonte nel testo, con il filtro: «la carta in cima al tuo mazzo, se ha Costo 3 o meno». */
+const SOURCE_NAMES: Record<string, string> = { own_all_here: 'ogni tua altra carta qui' };
+function sourceText(p: P): string {
+  const k = str(p, 'source');
+  const base = SOURCE_NAMES[k] ?? [...CODE_SOURCES, ALL_HAND].find((x) => x.v === k)?.label ?? TL(k);
+  const f = str(p, 'sf');
+  if (!f || f === 'none') return base;
+  const ph = filterPhrase(f, num(p, 'sn'), false);
+  if (!SINGLE_SOURCES.includes(k)) return `${base} ${ph}`;
+  if (ph.startsWith('con ')) return `${base}, se ha ${ph.slice(4)}`;
+  if (ph.startsWith('che non è ')) return `${base}, se non è ${ph.slice(10)}`;
+  if (ph.startsWith('che è ')) return `${base}, se è ${ph.slice(6)}`;
+  return `${base}, se è ${ph}`;
+}
+
+/**
+ * «Quella carta» che non è più in gioco (eliminata, scartata, pescata…): il suo codice, se passa il filtro.
+ * undefined se la fonte non è questa (o la carta è ancora in gioco), '' se non c'è niente da copiare.
+ */
+function goneEventCode(g: G, src: string, ev: Ev | undefined, sf: string, sn: number): string | undefined {
+  if (src !== 'event_unit' || !ev || (ev.unit && g.s.units.includes(ev.unit))) return undefined;
+  const code = ev.unit ? ev.unit.code : ev.code;
+  return code && codePasses(g, code, sf || 'none', sn) ? code : '';
+}
+
+/** Per ogni carta fuori dal tabellone indicata dalla fonte (con il filtro), chiama fn col suo codice. */
+function forCodes(g: G, self: Unit, key: string, sf: string, sn: number, fn: (g: G, s: Unit, code: string) => void, title: string) {
+  const mine = self.side;
+  const sides = g.s.sides;
+  const ok = (code: string | undefined): code is string => !!code && codePasses(g, code, sf || 'none', sn);
+  const one = (code: string | undefined) => {
+    if (ok(code)) fn(g, self, code);
+  };
+  if (key === 'last_played') return one(sides[mine].lastPlayed);
+  if (key === 'foe_last_played') return one(sides[other(mine)].lastPlayed);
+  if (key === 'deck_top') return one(sides[mine].deck[0]);
+  const hand = sides[key.startsWith('foe_') ? other(mine) : mine].hand.filter((h) => ok(h.code));
+  if (hand.length === 0) return;
+  const costOf = (h: HandCard) => card(g, h.code).cost + h.costMod;
+  switch (key) {
+    case 'own_hand_all':
+      for (const h of hand) fn(g, self, h.code);
+      return;
+    case 'own_hand_first':
+      return fn(g, self, hand[0].code);
+    case 'own_hand_costliest':
+    case 'foe_hand_costliest':
+      return fn(g, self, hand.reduce((b, h) => (costOf(h) > costOf(b) ? h : b)).code);
+    case 'foe_hand_cheapest':
+      return fn(g, self, hand.reduce((b, h) => (costOf(h) < costOf(b) ? h : b)).code);
+    case 'own_hand_choose': {
+      const options = hand.map((h) => ({ uid: h.hid, label: `${card(g, h.code).name} (Costo ${costOf(h)})` }));
+      const apply = (g2: G, i: number) => fn(g2, findUnit(g2, self.uid) ?? { ...self }, hand[i].code);
+      const idx = hand.length === 1 ? 0 : g.decide[mine](g, mine, { title: `${self.name}: ${title}`, options, optional: false }, apply);
+      if (idx >= 0 && idx < hand.length) fn(g, self, hand[idx].code);
+      return;
+    }
+  }
+  const h = atRandom(g, hand);
+  if (h) fn(g, self, h.code);
+}
 
 const DECK_ORDER: Record<string, (n: number) => string> = {
   top_costly: () => 'Mette in cima al tuo mazzo la sua carta più costosa.',
@@ -2340,37 +2440,56 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       en(
         'source',
         'Di chi',
-        targetOpts(['own_strongest_here', 'own_front', 'own_behind', 'own_choose_any', 'foe_strongest_here', 'foe_choose_any', 'any_strongest_here', 'event_unit']),
+        [
+          ...targetOpts(['own_strongest_here', 'own_front', 'own_behind', 'own_choose_any', 'own_last', 'foe_strongest_here', 'foe_choose_any', 'foe_last']),
+          ...targetOpts(['any_strongest_here', 'any_random_new_here', 'event_unit']),
+          ...CODE_SOURCES,
+        ],
         'own_front',
       ),
+      ...SOURCE_FILTER_PARAMS(),
       en('mode', 'Che cosa', o([['text', 'ottiene anche il suo testo'], ['arrive', "fa scattare come suo il suo «All'arrivo»"]])),
     ],
     text: (p) =>
       str(p, 'mode') === 'arrive'
-        ? `Fa scattare come suo l'«All'arrivo» ${di(TL(p.source))}.`
-        : `Ottiene anche il testo ${di(TL(p.source))}, senza rifarne l'«All'arrivo».`,
+        ? `Fa scattare come suo l'«All'arrivo» ${di(sourceText(p))}.`
+        : `Ottiene anche il testo ${di(sourceText(p))}, senza rifarne l'«All'arrivo».`,
     act: (p) => (g, self, ev) => {
+      const copy = (g: G, s: Unit, code: string, t?: Unit) => {
+        const name = t ? '{1}' : card(g, code).name;
+        const refs = t ? [s, t] : [s];
+        if (str(p, 'mode') === 'arrive') {
+          const fx = g.db.fx[code];
+          if (!fx?.arrive) return;
+          repeating(g, () => {
+            log(g, `{0} usa come suo l'«All'arrivo» di ${name}.`, refs);
+            fx.arrive!(g, s);
+          });
+          return;
+        }
+        if (!s.code || (s.extra?.length ?? 0) >= MAX_EXTRA) return;
+        const add = [code, ...(t?.extra ?? [])].filter((c) => c !== s.code && !(s.extra ?? []).includes(c));
+        if (add.length === 0) return;
+        s.extra = [...(s.extra ?? []), ...add].slice(0, MAX_EXTRA);
+        log(g, `{0} ottiene anche il testo di ${name}.`, refs);
+      };
+      const src = str(p, 'source');
+      if (isCodeSource(src)) {
+        forCodes(g, self, src, str(p, 'sf'), num(p, 'sn'), copy, "di quale carta copiare l'effetto?");
+        return;
+      }
+      const gone = goneEventCode(g, src, ev, str(p, 'sf'), num(p, 'sn'));
+      if (gone !== undefined) {
+        if (gone) copy(g, self, gone);
+        return;
+      }
       forTargets(
         g,
         self,
-        str(p, 'source'),
+        withFilter(src, str(p, 'sf'), num(p, 'sn')),
         ev,
         (g, s, t) => {
-          if (!t.code || t === s) return;
-          if (str(p, 'mode') === 'arrive') {
-            const fx = g.db.fx[t.code];
-            if (!fx?.arrive) return;
-            repeating(g, () => {
-              log(g, "{0} usa come suo l'«All'arrivo» di {1}.", [s, t]);
-              fx.arrive!(g, s);
-            });
-            return;
-          }
-          if (!s.code || (s.extra?.length ?? 0) >= MAX_EXTRA) return;
-          const add = [t.code, ...(t.extra ?? [])].filter((c) => c !== s.code && !(s.extra ?? []).includes(c));
-          if (add.length === 0) return;
-          s.extra = [...(s.extra ?? []), ...add].slice(0, MAX_EXTRA);
-          log(g, '{0} ottiene anche il testo di {1}.', [s, t]);
+          if (t.code && t !== s) copy(g, s, t.code, t);
         },
         "di quale carta copiare l'effetto?",
       );
@@ -2394,13 +2513,17 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     label: "Copia un'altra carta",
     params: [
       en('source', 'Quale', CARD_SOURCES, 'own_strongest_here'),
+      ...SOURCE_FILTER_PARAMS(),
       en('dest', 'Dove va la copia', o([['hand', 'nella tua mano'], ['deck', 'nel tuo mazzo'], ['here', "in gioco qui (senza «All'arrivo»)"]])),
       int('costMod', 'Modifica al Costo (solo in mano)', -2, 1, 0),
+      { ...int('presMod', `Modifica all'${W.pres} (solo in mano)`, -2, 3, 0), showIf: (p) => str(p, 'dest') === 'hand' },
     ],
     text: (p) => {
-      const what = `una copia ${di(SOURCE_TEXT(str(p, 'source')))}`;
+      const what = `una copia ${di(sourceText(p))}`;
       const cm = num(p, 'costMod');
-      const mod = str(p, 'dest') === 'hand' && cm ? ` (costa ${Math.abs(cm)} ${cm < 0 ? 'in meno' : 'in più'})` : '';
+      const pm = num(p, 'presMod');
+      const mods = [cm ? `costa ${Math.abs(cm)} ${cm < 0 ? 'in meno' : 'in più'}` : '', pm ? `${signed(pm)} ${W.pres}` : ''].filter(Boolean);
+      const mod = str(p, 'dest') === 'hand' && mods.length ? ` (${mods.join(', ')})` : '';
       return {
         hand: `Aggiunge alla tua mano ${what}${mod}.`,
         deck: `Mescola nel tuo mazzo ${what}.`,
@@ -2414,17 +2537,21 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
           if (token && dest === 'here') addToken(g, s.side, s.zone, token.name, token.base);
           return;
         }
-        if (dest === 'hand') addToHand(g, s.side, code, { costMod: num(p, 'costMod'), created: true });
+        if (dest === 'hand') addToHand(g, s.side, code, { costMod: num(p, 'costMod'), presMod: num(p, 'presMod'), created: true });
         else if (dest === 'deck') addToDeck(g, s.side, code, 'shuffle');
         else putIntoPlay(g, s.side, s.zone, code, false, { created: true });
       };
       const src = str(p, 'source');
-      if (src === 'foe_hand' || src === 'own_hand') {
-        const hc = atRandom(g, g.s.sides[src === 'foe_hand' ? other(self.side) : self.side].hand);
-        if (hc) put(g, self, hc.code);
+      if (isCodeSource(src)) {
+        forCodes(g, self, src, str(p, 'sf'), num(p, 'sn'), (g, s, code) => put(g, s, code), 'quale carta copiare?');
         return;
       }
-      forTargets(g, self, src, ev, (g, s, t) => put(g, s, t.code, t), 'quale carta copiare?');
+      const gone = goneEventCode(g, src, ev, str(p, 'sf'), num(p, 'sn'));
+      if (gone !== undefined) {
+        if (gone) put(g, self, gone);
+        return;
+      }
+      forTargets(g, self, withFilter(src, str(p, 'sf'), num(p, 'sn')), ev, (g, s, t) => put(g, s, t.code, t), 'quale carta copiare?');
     },
   },
   {

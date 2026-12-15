@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 194 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 200 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -65,6 +65,12 @@ in corso restano salvati sul dispositivo (localStorage).
   con tue carte eliminate, valori diversi di Influenza qui, Costi diversi, carte con «All'arrivo», carte a cui è stata
   tolta Influenza, mazzo avversario, tue carte che hanno rubato), anche per il Costo in mano; mete nuove: N tue carte
   che hanno rubato Influenza, spostamenti, turni con 2 carte, turni con Dadi avanzati, rioni con tue carte eliminate.
+- **Copiare carte fuori dal tabellone**: copiare il testo, far scattare l'«All'arrivo» o mettere una copia in mano, nel
+  mazzo o in gioco partendo dall'ultima carta giocata (tua, prima di questa, o dell'avversario), dalla cima del mazzo,
+  dalla tua mano (a scelta, a caso, la più costosa, la più vecchia, tutte) o dalla mano avversaria (a caso, la più
+  costosa, la più economica), da una carta giocata qui in questo turno o da «quella carta» anche se è appena uscita dal
+  gioco; filtro sulla carta da copiare, Influenza in più sulla copia in mano, trasformarsi in una carta della mano
+  avversaria.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

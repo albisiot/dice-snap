@@ -514,6 +514,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
     sd.playedCodes.push(code);
     const eu = resolveEvent(g, side, pend.zone, code, { cost: pend.cost, created: pend.hc.created });
     if (eu && pend.hc.brandBy?.length) brandTriggered(g, eu, pend.hc.brandBy);
+    sd.lastPlayed = code;
     return;
   }
   const u = makeUnit(g, side, pend.zone, code, c.name, c.presence + pend.hc.presMod);
@@ -604,6 +605,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
       if (gain > 0 && inPlay(g, src!)) changePresence(g, src!, gain, src!.side);
     } else if (mode === 'give_source' && srcIn) changePresence(g, src!, m.amount ?? 0, src!.side);
   }
+  sd.lastPlayed = code;
   frame(g, `${sideName(side)}: ${c.name} nel ${zoneName(pend.zone)}`);
 }
 

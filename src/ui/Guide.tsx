@@ -252,6 +252,13 @@ export function Guide({ compact }: { compact?: boolean }) {
             una carta, tue carte che hanno rubato {W.pres} (ognuna conta una volta sola).
           </li>
           <li>
+            <b>Copiare carte che non sono in gioco</b>: «Copia l'effetto di un'altra carta» e «Copia un'altra carta» prendono anche l'ultima
+            carta che hai giocato (prima di questa) o che ha giocato l'avversario, la carta in cima al tuo mazzo, una carta della tua mano (a
+            scelta, a caso, la più costosa, quella che hai da più tempo, tutte) e della mano avversaria (a caso, la più costosa, la più
+            economica). Puoi copiarne il testo o farne scattare l'«All'arrivo» come se fosse tuo, anche di una carta appena eliminata; la carta
+            copiata resta dov'è. Un filtro sceglie solo certe carte, per esempio quelle con un «All'arrivo».
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

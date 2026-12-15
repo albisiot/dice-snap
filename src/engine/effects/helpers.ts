@@ -74,6 +74,8 @@ export const TARGET_LABELS: Record<string, string> = {
   foe_all_others: 'le carte avversarie negli altri rioni',
   any_weakest_here: 'la carta più debole qui (di chiunque)',
   all_any: 'tutte le altre carte in gioco',
+  any_random_new_here: "un'altra carta a caso, tua o avversaria, giocata qui in questo turno",
+  foe_random_new_here: 'una carta avversaria a caso giocata qui in questo turno',
   event_unit: 'quella carta',
   prev_unit: 'la stessa carta',
 };
@@ -215,6 +217,10 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
       return s.units.filter((u) => u.side === foe && u.zone !== z);
     case 'any_weakest_here':
       return unitsIn(g, z).filter((u) => u !== self);
+    case 'any_random_new_here':
+      return unitsIn(g, z).filter((u) => u !== self && u.data.played === s.turn);
+    case 'foe_random_new_here':
+      return unitsIn(g, z, foe).filter((u) => u.data.played === s.turn);
     case 'all_any':
       return s.units.filter((u) => u !== self);
   }
