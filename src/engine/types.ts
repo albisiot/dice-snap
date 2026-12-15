@@ -237,6 +237,8 @@ export interface SideState {
    * ha la k-esima modifica. Quando la carta esce dal mazzo la modifica va con lei.
    */
   deckMods?: Record<string, DeckMod[]>;
+  /** Carte «Spostabili» giocate dalla mano in tutta la partita. */
+  movablePlayed?: number;
 }
 
 export interface DeckMod {
@@ -397,6 +399,16 @@ export interface ZoneEffect {
   movable?: 'once' | 'twice' | 'each';
   /** «Sempre»: rende Spostabili altre carte (una volta per turno ciascuna). */
   grantsMove?(g: G, self: Unit, unit: Unit): boolean;
+  /** «Sempre»: l'«All'arrivo» di quella carta (arrivata nel suo rione) non scatta. */
+  stopsArrive?(g: G, self: Unit, unit: Unit): boolean;
+  /** «Sempre»: quel lato deve giocare nel suo rione la prima carta di ogni turno, se può. */
+  firstHere?(g: G, self: Unit, side: Side): boolean;
+  /** «Sempre»: quante carte al massimo quel lato può giocare in un turno (null o undefined: nessun limite). */
+  playLimit?(g: G, self: Unit, side: Side): number | null | undefined;
+  /** «Sempre»: per quel lato nessun effetto chiude un rione (contano solo i posti e i rioni distrutti). */
+  freePlay?(g: G, self: Unit, side: Side): boolean;
+  /** «Sempre»: quella carta lascia il suo rione solo spostandosi (niente eliminazioni, ritorni in mano, cambi di lato). */
+  anchors?(g: G, self: Unit, unit: Unit): boolean;
   fixed?: boolean;
 }
 

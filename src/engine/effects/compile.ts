@@ -311,14 +311,14 @@ function gate(part: ZoneEffect): ZoneEffect {
   const ok = (g: G, u: Unit) => objDone(g, u.side, u.code);
   const okSide = (g: G, side: Side, code: string) => objDone(g, side, code);
   const out: ZoneEffect & { flagsAfter?: boolean } = { ...part };
-  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'blocksEnter', 'pins', 'grantsMove'] as const;
+  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'blocksEnter', 'pins', 'grantsMove', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors'] as const;
   for (const k of unitHooks) {
     const f = part[k] as UnitHook | undefined;
     if (!f) continue;
     const fallback = k === 'guardLoss' ? (_g: G, _u: Unit, _t: Unit, d: number) => d : undefined;
     (out as Record<string, unknown>)[k] = (g: G, u: Unit, ...rest: unknown[]) => {
       if (ok(g, u)) return (f as (...a: unknown[]) => unknown)(g, u, ...rest);
-      return fallback ? (fallback as (...a: unknown[]) => unknown)(g, u, ...rest) : k === 'tieBreak' ? null : k === 'guard' || k === 'hides' || k === 'blocksEnter' || k === 'pins' || k === 'grantsMove' ? false : undefined;
+      return fallback ? (fallback as (...a: unknown[]) => unknown)(g, u, ...rest) : k === 'tieBreak' ? null : ['guard', 'hides', 'blocksEnter', 'pins', 'grantsMove', 'stopsArrive', 'firstHere', 'freePlay', 'anchors'].includes(k) ? false : undefined;
     };
   }
   if (part.canActivate) {
@@ -420,6 +420,20 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
   if (pins.length) fx.pins = (g, self, u) => pins.some((f) => f(g, self, u));
   const grantsMove = all('grantsMove');
   if (grantsMove.length) fx.grantsMove = (g, self, u) => grantsMove.some((f) => f(g, self, u));
+  for (const k of ['stopsArrive', 'firstHere', 'freePlay', 'anchors'] as const) {
+    const fns = all(k) as ((...a: unknown[]) => boolean)[];
+    if (fns.length) (fx as Record<string, unknown>)[k] = (...a: unknown[]) => fns.some((f) => f(...a));
+  }
+  const playLimit = all('playLimit');
+  if (playLimit.length)
+    fx.playLimit = (g, self, side) => {
+      let m: number | null = null;
+      for (const f of playLimit) {
+        const r = f(g, self, side);
+        if (typeof r === 'number') m = m === null ? r : Math.min(m, r);
+      }
+      return m;
+    };
   const tieBreak = all('tieBreak');
   if (tieBreak.length)
     fx.tieBreak = (g, self, z) => {

@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 230 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 236 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -99,6 +99,13 @@ in corso restano salvati sul dispositivo (localStorage).
   o per tutte le carte giocate (anche «al massimo N»); «Spostabile» data a questa o ad altre carte, per un turno o per
   sempre, una o due volte o ogni turno; «Sempre: le tue altre carte qui sono Spostabili»; un rione aperto agli
   spostamenti nel prossimo turno; «Spostabile» due volte per partita.
+- **Dove si gioca e quanto costa**: «Si gioca solo…» con un rione escluso, con i rioni dove stai vincendo, dove hai (o
+  l'avversario ha) una carta con un filtro, o con una condizione della partita («se nel turno prima non hai giocato
+  carte»), controllata quando la giochi. «Costa meno per ogni…» con un filtro sulle altre carte della tua mano o sulle
+  carte in gioco, il Costo della carta in cima al mazzo, le carte Spostabili giocate. Sconto «Sempre» con un filtro e un
+  Costo minimo; carte in mano o nel mazzo che agiscono a una condizione. Nuove regole «Sempre»: qui non scattano gli
+  «All'arrivo», la prima carta di ogni turno va giocata qui, al massimo N carte per turno, nessun effetto ti chiude un
+  rione, qui si entra e si esce solo spostandosi. Il bot rispetta tutte le regole.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

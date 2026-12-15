@@ -466,6 +466,11 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
     fx.doublesArrive ||
     fx.movable ||
     fx.grantsMove ||
+    fx.stopsArrive ||
+    fx.firstHere ||
+    fx.playLimit ||
+    fx.freePlay ||
+    fx.anchors ||
     fx.fixed
   );
 }
@@ -652,6 +657,8 @@ export const CONDITIONS: Opt[] = [
   { v: 'foe_discarded_any', label: "se l'avversario ha scartato almeno una carta in questa partita" },
   { v: 'stole_any', label: `se una tua carta ha rubato ${W.pres} in questa partita` },
   { v: 'discarded_now', label: 'se in questo turno hai scartato una carta' },
+  { v: 'played_last_none', label: 'se nel turno prima non hai giocato carte' },
+  { v: 'played_last_any', label: 'se nel turno prima hai giocato almeno una carta' },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
@@ -700,6 +707,7 @@ const OPPOSITE: [string, string][] = [
   ['turn_even', 'turn_odd'],
   ['prev_foe', 'prev_own'],
   ['prev_costly', 'prev_cheap'],
+  ['played_last_none', 'played_last_any'],
 ];
 
 /** Due condizioni che non possono mai essere vere insieme (o uguali): il messaggio, altrimenti null. */
@@ -883,6 +891,10 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.sides[foe].discarded > 0;
     case 'discarded_now':
       return s.sides[mine].discardTurn === s.turn;
+    case 'played_last_none':
+      return (s.sides[mine].playedLast ?? 0) === 0;
+    case 'played_last_any':
+      return (s.sides[mine].playedLast ?? 0) > 0;
     case 'stole_any':
       return (s.sides[mine].stealers ?? []).length > 0;
   }
@@ -951,6 +963,8 @@ export const COUNTS: Opt[] = [
   { v: 'foe_discarded', label: "carta che l'avversario ha scartato in questa partita" },
   { v: 'elim_pres', label: `punto di ${W.pres} scritta delle carte eliminate, tue e avversarie` },
   { v: 'discard_pres', label: `punto di ${W.pres} scritta delle carte nei tuoi scarti` },
+  { v: 'deck_top_cost', label: 'punto di Costo della carta in cima al tuo mazzo' },
+  { v: 'movable_played', label: 'carta Spostabile che hai giocato in questa partita' },
 ];
 
 /** I conteggi delle azioni: quelli di sempre più le carte colpite dall'effetto prima («se lo fai»). */
@@ -981,6 +995,14 @@ export function count(g: G, self: Unit, key: string): number {
       return s.sides.reduce((a, sd) => a + sd.eliminated.reduce((b, c) => b + Math.max(0, g.db.cards[c]?.presence ?? 0), 0), 0);
     case 'discard_pres':
       return s.sides[mine].discard.reduce((b, c) => b + Math.max(0, g.db.cards[c]?.presence ?? 0), 0);
+    case 'deck_top_cost': {
+      const sd = s.sides[mine];
+      const top = sd.deck[0];
+      if (!top) return 0;
+      return Math.max(0, (g.db.cards[top]?.cost ?? 0) + (sd.deckMods?.[top]?.[0]?.c ?? 0));
+    }
+    case 'movable_played':
+      return s.sides[mine].movablePlayed ?? 0;
     case 'foe_elim':
       return s.sides[mine].foesEliminated;
     case 'discard':

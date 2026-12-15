@@ -1913,17 +1913,32 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
     id: 'o_cost',
     moment: 'ongoing',
     label: 'Sconto (o rincaro) sulle carte da giocare',
-    params: [en('side', 'Per chi', own), int('delta', 'Di quanto', -2, 2, -1), en('scope', 'Dove', o([['here', 'qui'], ['all', 'ovunque']]))],
+    params: [
+      en('side', 'Per chi', own),
+      int('delta', 'Di quanto', -2, 2, -1),
+      en('scope', 'Dove', o([['here', 'qui'], ['all', 'ovunque']])),
+      en('cf', 'Solo carte…', NEXT_FILTERS.filter((f) => f.v !== 'created'), 'none'),
+      { ...int('cn', 'N del filtro', 0, 12, 1), showIf: (p) => FILTER_N.includes(str(p, 'cf')) },
+      { ...int('min', 'Mai sotto il Costo (0 = nessun limite)', 0, 3, 0), showIf: (p) => num(p, 'delta') < 0 },
+    ],
     text: (p) => {
       const d = num(p, 'delta');
-      const who = str(p, 'side') === 'foe' ? "Le carte che l'avversario gioca" : 'Le carte che giochi';
-      return `${who}${str(p, 'scope') === 'here' ? ' qui' : ''} costano ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}.`;
+      const cf = str(p, 'cf');
+      const f = cf && cf !== 'none' ? ` ${filterPhrase(cf, num(p, 'cn'), true)}` : '';
+      const who = str(p, 'side') === 'foe' ? `Le carte${f} che l'avversario gioca` : `Le carte${f} che giochi`;
+      const min = d < 0 && num(p, 'min') > 0 ? ` (mai meno di ${num(p, 'min')})` : '';
+      return `${who}${str(p, 'scope') === 'here' ? ' qui' : ''} costano ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${min}.`;
     },
     build: (p) => ({
-      playRule: (_g, self, side, zone) => {
+      playRule: (g, self, side, zone, code) => {
         const target = str(p, 'side') === 'foe' ? other(self.side) : self.side;
         if (side !== target || (str(p, 'scope') === 'here' && zone !== self.zone)) return null;
-        return { costDelta: num(p, 'delta') };
+        const cf = str(p, 'cf');
+        if (cf && cf !== 'none' && !codePasses(g, code, cf, num(p, 'cn'))) return null;
+        let d = num(p, 'delta');
+        const min = num(p, 'min');
+        if (d < 0 && min > 0 && g.db.cards[code]) d = Math.max(d, Math.min(0, min - g.db.cards[code].cost));
+        return { costDelta: d };
       },
     }),
   },
@@ -2314,8 +2329,35 @@ const HAND_COUNTS = COUNTS.filter((c) =>
     'stealers',
     'discard_turns',
     'foe_discarded',
+    'deck_top_cost',
+    'movable_played',
   ].includes(c.v),
 );
+
+/** «Per ogni» con un filtro scelto da te: carte nella tua mano, tue in gioco o avversarie in gioco. */
+const HAND_F_COUNTS: Opt[] = [
+  { v: 'hand_f', label: 'altra carta nella tua mano, con un filtro' },
+  { v: 'own_f', label: 'tua carta in gioco, con un filtro' },
+  { v: 'foe_f', label: 'carta avversaria in gioco, con un filtro' },
+];
+const HAND_F = HAND_F_COUNTS.map((c) => c.v);
+/** Filtri per le carte in mano: quello che c'è scritto sulla carta (Costo, Influenza, tipo di effetto). */
+const HAND_CODE_FILTERS = TARGET_FILTERS.filter((f) => CODE_FILTER_KEYS.includes(f.v) && f.v !== 'none');
+const handFKey = (p: P) => (str(p, 'count') === 'hand_f' ? str(p, 'cfh') : str(p, 'cf'));
+
+function handFLabel(k: string, f: string, n: number): string {
+  const ph = filterPhrase(f, n, false);
+  if (k === 'hand_f') return `altra carta ${ph} nella tua mano`;
+  if (k === 'own_f') return `tua carta in gioco ${ph}`;
+  return `carta avversaria in gioco ${ph}`;
+}
+
+function handFCount(g: G, side: Side, hc: HandCard, k: string, f: string, n: number): number {
+  if (k === 'hand_f') return g.s.sides[side].hand.filter((h) => h !== hc && (f === 'created' ? !!h.created : codePasses(g, h.code, f, n))).length;
+  const b = computeBoard(g);
+  const who = k === 'own_f' ? side : other(side);
+  return g.s.units.filter((u) => u.side === who && unitPasses(g, u, f, n, (x) => b.pres.get(x.uid) ?? 0)).length;
+}
 
 /** Le condizioni che valgono anche per una carta in mano: guardano la partita, non il posto della carta. */
 const HAND_CONDS = [
@@ -2333,7 +2375,59 @@ const HAND_CONDS = [
   'foe_hand_more',
   'empty_zone',
   'discarded_now',
+  'played_last_none',
+  'played_last_any',
 ];
+
+/** Le condizioni per giocare una carta: quelle della partita (non del suo posto). */
+const PLAY_CONDS = CONDITIONS.filter((c) => c.v === 'always' || HAND_CONDS.includes(c.v) || c.v.startsWith('only_turn_'));
+
+/** In quale rione si può giocare: per numero, o «non in quel rione». */
+const PLAY_ZONES: [string, string][] = [
+  ['any', 'ovunque'],
+  ['left', 'solo nel rione 1'],
+  ['center', 'solo nel rione centrale'],
+  ['right', 'solo nel rione 3'],
+  ['edges', 'solo nei rioni di lato'],
+  ['not_left', 'non nel rione 1'],
+  ['not_center', 'non nel rione centrale'],
+  ['not_right', 'non nel rione 3'],
+];
+/** In quali rioni si può giocare, guardando il tabellone quando la giochi. */
+const PLAY_WHERE: [string, string][] = [
+  ['any', 'in tutti'],
+  ['winning', 'dove stai vincendo'],
+  ['losing', 'dove stai perdendo'],
+  ['foe_here', "dove c'è almeno una carta avversaria"],
+  ['no_foe', 'dove non ci sono carte avversarie'],
+  ['own_none', 'dove non hai carte'],
+  ['own_with', 'dove hai una carta…'],
+  ['foe_with', "dove l'avversario ha una carta…"],
+];
+const PLAY_WITH = ['own_with', 'foe_with'];
+
+function playWhereText(p: P): string {
+  const w = str(p, 'zc');
+  if (!w || w === 'any') return '';
+  if (PLAY_WITH.includes(w)) return `${w === 'own_with' ? 'dove hai una carta' : "dove l'avversario ha una carta"} ${filterPhrase(str(p, 'zf'), num(p, 'zn'), false)}`;
+  return PLAY_WHERE.find(([k]) => k === w)?.[1] ?? '';
+}
+
+function playWhereOk(g: G, side: Side, zone: number, p: P): boolean {
+  const w = str(p, 'zc');
+  if (!w || w === 'any') return true;
+  const foe = other(side);
+  if (w === 'winning' || w === 'losing') {
+    const t = computeBoard(g).totals[zone];
+    return w === 'winning' ? t[side] > t[foe] : t[side] < t[foe];
+  }
+  const here = (s: Side) => g.s.units.filter((u) => u.zone === zone && u.side === s);
+  if (w === 'foe_here') return here(foe).length > 0;
+  if (w === 'no_foe') return here(foe).length === 0;
+  if (w === 'own_none') return here(side).length === 0;
+  const b = computeBoard(g);
+  return here(w === 'own_with' ? side : foe).some((u) => unitPasses(g, u, str(p, 'zf'), num(p, 'zn'), (x) => b.pres.get(x.uid) ?? 0));
+}
 
 const OTHER_TEMPLATES: TemplateDef[] = [
   {
@@ -2397,11 +2491,22 @@ const OTHER_TEMPLATES: TemplateDef[] = [
     id: 'h_cost_per',
     moment: 'hand',
     label: 'Costa meno (o più) per ogni…',
-    params: [en('count', 'Per ogni', HAND_COUNTS), int('per', 'Di quanto', -2, 2, -1)],
-    text: (p) => `Costa ${Math.abs(num(p, 'per'))} ${num(p, 'per') < 0 ? 'in meno' : 'in più'} per ogni ${countLabel(str(p, 'count'))}.`,
+    params: [
+      en('count', 'Per ogni', [...HAND_COUNTS, ...HAND_F_COUNTS]),
+      { ...en('cfh', 'Quali carte della mano', HAND_CODE_FILTERS, 'cost_ge'), showIf: (p) => str(p, 'count') === 'hand_f' },
+      { ...en('cf', 'Quali carte in gioco', TARGET_FILTERS.filter((f) => f.v !== 'none'), 'pres_ge'), showIf: (p) => ['own_f', 'foe_f'].includes(str(p, 'count')) },
+      { ...int('cn', 'N del filtro', 0, 12, 4), showIf: (p) => HAND_F.includes(str(p, 'count')) && FILTER_N.includes(handFKey(p)) },
+      int('per', 'Di quanto', -2, 2, -1),
+    ],
+    text: (p) => {
+      const k = str(p, 'count');
+      const what = HAND_F.includes(k) ? handFLabel(k, handFKey(p), num(p, 'cn')) : countLabel(k);
+      return `Costa ${Math.abs(num(p, 'per'))} ${num(p, 'per') < 0 ? 'in meno' : 'in più'} per ogni ${what}.`;
+    },
     build: (p) => ({
       handCost: (g, side, hc) => {
         const k = str(p, 'count');
+        if (HAND_F.includes(k)) return handFCount(g, side, hc, k, handFKey(p), num(p, 'cn')) * num(p, 'per');
         const pu = pseudoUnit(side, hc.code, card(g, hc.code).name);
         const n = k === 'own_any' ? unitsOf(g, side).length : count(g, pu, k);
         return n * num(p, 'per');
@@ -2432,41 +2537,44 @@ const OTHER_TEMPLATES: TemplateDef[] = [
   {
     id: 'h_play_only',
     moment: 'hand',
-    label: 'Si gioca solo in certi rioni o turni',
+    label: 'Si gioca solo in certi rioni, turni o casi',
     params: [
-      en(
-        'zones',
-        'Dove',
-        o([
-          ['any', 'ovunque'],
-          ['left', 'solo nel rione 1'],
-          ['center', 'solo nel rione centrale'],
-          ['right', 'solo nel rione 3'],
-          ['edges', 'solo nei rioni di lato'],
-        ]),
-      ),
+      en('zones', 'Dove', o(PLAY_ZONES)),
+      en('zc', 'In quali rioni', o(PLAY_WHERE), 'any'),
+      { ...en('zf', 'Quale carta', TARGET_FILTERS.filter((f) => f.v !== 'none'), 'cost_eq'), showIf: (p) => PLAY_WITH.includes(str(p, 'zc')) },
+      { ...int('zn', 'N del filtro', 0, 12, 1), showIf: (p) => PLAY_WITH.includes(str(p, 'zc')) && FILTER_N.includes(str(p, 'zf')) },
       int('fromTurn', 'Dal turno', 1, 6, 1),
+      en('pc', 'Solo se', PLAY_CONDS, 'always'),
     ],
     text: (p) => {
-      const parts: string[] = [];
-      const z = { any: '', left: 'solo nel rione 1', center: 'solo nel rione centrale', right: 'solo nel rione 3', edges: 'solo nei rioni di lato' }[str(p, 'zones')];
-      if (z) parts.push(z);
-      if (num(p, 'fromTurn') > 1) parts.push(`solo dal turno ${num(p, 'fromTurn')}`);
-      return parts.length ? `Si gioca ${parts.join(' e ')}.` : 'Si gioca ovunque.';
+      const pos: string[] = [];
+      const zk = str(p, 'zones');
+      const z = PLAY_ZONES.find(([k]) => k === zk)?.[1] ?? '';
+      let neg = '';
+      if (zk.startsWith('not_')) neg = z.replace(/^non /, '');
+      else if (z && zk !== 'any') pos.push(z);
+      const w = playWhereText(p);
+      if (w) pos.push(`solo nei rioni ${w}`);
+      if (num(p, 'fromTurn') > 1) pos.push(`solo dal turno ${num(p, 'fromTurn')}`);
+      const pc = str(p, 'pc');
+      if (pc && pc !== 'always') pos.push(`solo ${condLabel(pc)}`);
+      if (!pos.length && !neg) return 'Si gioca ovunque.';
+      if (!pos.length) return `Non si gioca ${neg}.`;
+      return `Si gioca ${pos.join(' e ')}${neg ? `, ma non ${neg}` : ''}.`;
     },
     build: (p) => ({
-      playSelf: (g, _side, zone) => {
+      // Vale quando la giochi (non si ricontrolla allo svelamento).
+      playSelf: (g, side, zone, code) => {
         if (g.s.turn < num(p, 'fromTurn')) return false;
-        switch (str(p, 'zones')) {
-          case 'left':
-            return zone === 0;
-          case 'center':
-            return zone === 1;
-          case 'right':
-            return zone === 2;
-          case 'edges':
-            return zone !== 1;
-        }
+        const zk = str(p, 'zones');
+        const only = { left: 0, center: 1, right: 2 }[zk as 'left'];
+        if (only !== undefined && zone !== only) return false;
+        if (zk === 'edges' && zone === 1) return false;
+        const not = { not_left: 0, not_center: 1, not_right: 2 }[zk as 'not_left'];
+        if (not !== undefined && zone === not) return false;
+        if (!playWhereOk(g, side, zone, p)) return false;
+        const pc = str(p, 'pc');
+        if (pc && pc !== 'always' && !cond(g, pseudoUnit(side, code, ''), pc)) return false;
         return true;
       },
     }),
@@ -4125,6 +4233,14 @@ const HIDDEN_UNIT = ['own_elim', 'own_play', 'foe_play', 'own_moved'];
 /** Gli inneschi con una carta da filtrare. */
 const HIDDEN_CARD = [...HIDDEN_UNIT, 'own_draw', 'own_discard'];
 const HIDDEN_WHERE: Record<string, string> = { hand: 'nella tua mano', deck: 'nel tuo mazzo', both: 'nella tua mano o nel tuo mazzo' };
+/** Le condizioni di una carta in mano o nel mazzo: quelle della partita, più i Dadi e le carte giocate nel turno. */
+const X_CONDS = CONDITIONS.filter(
+  (c) =>
+    c.v === 'always' ||
+    HAND_CONDS.includes(c.v) ||
+    c.v.startsWith('only_turn_') ||
+    ['leftover', 'foe_leftover', 'spent_all', 'played_alone', 'played_2', 'played_3', 'event_turn'].includes(c.v),
+);
 
 function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' | 'deck', ev: Ev, hc?: HandCard): boolean {
   const isPlay = ev.type === 'arrived' && !!ev.played;
@@ -4174,6 +4290,7 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
     params: [
       en('when', 'Quando', o(Object.entries(HIDDEN_WHEN).map(([k, v]) => [k, v.replace(/^Quando /, 'quando ').replace(/^A fine/, 'a fine')] as [string, string]))),
       en('where', 'Se questa carta è', o([['both', 'in mano o nel mazzo'], ['hand', 'in mano'], ['deck', 'nel mazzo']])),
+      en('xc', 'E se…', X_CONDS, 'always'),
       { ...en('xf', 'Solo se quella carta è…', NEXT_FILTERS, 'none'), showIf: (p) => HIDDEN_CARD.includes(str(p, 'when')) },
       { ...int('xn', 'N del filtro', 0, 12, 3), showIf: (p) => HIDDEN_CARD.includes(str(p, 'when')) && FILTER_N.includes(str(p, 'xf')) },
       en(
@@ -4200,6 +4317,9 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
       if (what === 'there' && !HIDDEN_UNIT.includes(when)) what = 'weakest';
       const where = what === 'draw_self' ? 'deck' : str(p, 'where');
       const arrive = str(p, 'arrive') === 'yes' ? ", con il suo «All'arrivo»" : " (senza il suo «All'arrivo»)";
+      const xc = str(p, 'xc');
+      const cl = xc && xc !== 'always' ? condLabel(xc) : '';
+      const extra = !cl ? '' : cl.startsWith('se ') ? ` e ${cl.slice(3)}` : `, ${cl}`;
       const body = {
         there: (when === 'own_elim' ? 'entra in gioco al suo posto' : 'entra in gioco in quel rione') + arrive,
         weakest: `entra in gioco nel rione dove hai meno ${W.pres}${arrive}`,
@@ -4208,7 +4328,7 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
         cheaper: `costa ${num(p, 'n')} in meno`,
         draw_self: 'finisce nella tua mano',
       }[what];
-      return `${head}, se questa carta è ${HIDDEN_WHERE[where]}, ${body}.`;
+      return `${head}, se questa carta è ${HIDDEN_WHERE[where]}${extra}, ${body}.`;
     },
     build: (p) => ({
       hidden: (g, side, code, where, ev, ref) => {
@@ -4219,6 +4339,8 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
         if (!hiddenTest(when, g, side, code, where, ev, ref.hc)) return;
         const xf = str(p, 'xf');
         if (HIDDEN_CARD.includes(when) && xf && xf !== 'none' && !evPasses(g, ev, xf, num(p, 'xn'))) return;
+        const xc = str(p, 'xc');
+        if (xc && xc !== 'always' && !cond(g, pseudoUnit(side, code, card(g, code).name), xc)) return;
         const sd = g.s.sides[side];
         const n = num(p, 'n');
         if (what === 'boost' || what === 'cheaper') {
@@ -4327,9 +4449,19 @@ const RULE_TEMPLATES: TemplateDef[] = [
           ['no_enter', 'le carte entrano in gioco solo giocandole'],
           ['cost_lock', 'i tuoi Costi non salgono, quelli avversari non scendono'],
           ['pin_foe_here', 'le carte avversarie qui non si spostano'],
+          ['no_arrive_here', "qui non scattano gli «All'arrivo» delle altre carte"],
+          ['first_here', 'la prima carta di ogni turno va giocata qui'],
+          ['one_play', 'si gioca al massimo N carte per turno'],
+          ['free_play', 'nessun effetto ti chiude un rione'],
+          ['move_only_here', 'qui si entra e si esce solo spostandosi'],
         ]),
       ),
-      { ...en('who', 'Per chi', o([['all', 'per tutti'], ['foe', "solo per l'avversario"]])), showIf: (p) => str(p, 'mode') === 'no_enter' },
+      {
+        ...en('who', 'Per chi', o([['all', 'per tutti'], ['foe', "solo per l'avversario"]])),
+        showIf: (p) => ['no_enter', 'no_arrive_here', 'first_here'].includes(str(p, 'mode')),
+      },
+      { ...en('lw', 'Per chi', o([['own', 'per te'], ['foe', "per l'avversario"], ['all', 'per tutti']])), showIf: (p) => str(p, 'mode') === 'one_play' },
+      { ...int('lim', 'Quante carte al massimo', 1, 3, 1), showIf: (p) => str(p, 'mode') === 'one_play' },
     ],
     text: (p) => {
       switch (str(p, 'mode')) {
@@ -4343,6 +4475,24 @@ const RULE_TEMPLATES: TemplateDef[] = [
           return 'Il Costo delle tue carte non può salire e quello delle carte avversarie non può scendere.';
         case 'pin_foe_here':
           return "Le carte avversarie qui non possono essere spostate, neanche dall'avversario.";
+        case 'no_arrive_here':
+          return str(p, 'who') === 'foe'
+            ? "Qui non scattano gli «All'arrivo» delle carte avversarie, né i loro Eventi giocati qui."
+            : "Qui non scattano gli «All'arrivo» delle altre carte, né gli Eventi giocati qui.";
+        case 'first_here':
+          return str(p, 'who') === 'foe'
+            ? "L'avversario deve giocare qui la prima carta di ogni turno, se può."
+            : 'Ogni giocatore deve giocare qui la prima carta di ogni turno, se può.';
+        case 'one_play': {
+          const n = Math.max(1, num(p, 'lim'));
+          const what = `al massimo ${n === 1 ? 'una carta' : `${n} carte`} per turno`;
+          const lw = str(p, 'lw');
+          return lw === 'foe' ? `L'avversario può giocare ${what}.` : lw === 'all' ? `Ogni giocatore può giocare ${what}.` : `Puoi giocare ${what}.`;
+        }
+        case 'free_play':
+          return 'Nessun effetto può impedirti di giocare le tue carte in un rione: bastano i posti liberi.';
+        case 'move_only_here':
+          return 'Qui le carte entrano ed escono solo spostandosi: nessuno può giocarle qui, niente arriva qui in altro modo e niente le elimina, le rimanda in mano o le fa cambiare lato.';
       }
       return '';
     },
@@ -4356,6 +4506,27 @@ const RULE_TEMPLATES: TemplateDef[] = [
           return { playRule: (_g, self, side) => (side === self.side ? { costCeil: true } : { costFloor: true }) };
         case 'pin_foe_here':
           return { pins: (_g, self, u) => u.side !== self.side && u.zone === self.zone };
+        case 'no_arrive_here': {
+          const foeOnly = str(p, 'who') === 'foe';
+          return { stopsArrive: (_g, self, u) => u !== self && u.zone === self.zone && (!foeOnly || u.side !== self.side) };
+        }
+        case 'first_here': {
+          const foeOnly = str(p, 'who') === 'foe';
+          return { firstHere: (_g, self, side) => !foeOnly || side !== self.side };
+        }
+        case 'one_play': {
+          const n = Math.max(1, num(p, 'lim'));
+          const lw = str(p, 'lw');
+          return { playLimit: (_g, self, side) => (lw === 'all' || (lw === 'foe' ? side !== self.side : side === self.side) ? n : null) };
+        }
+        case 'free_play':
+          return { freePlay: (_g, self, side) => side === self.side };
+        case 'move_only_here':
+          return {
+            playRule: (_g, self, _side, zone) => (zone === self.zone ? { blocked: true } : null),
+            blocksEnter: (_g, self, _side, zone) => zone === self.zone,
+            anchors: (_g, self, u) => u.zone === self.zone,
+          };
       }
       return {};
     },
@@ -4422,7 +4593,7 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
   if (!key || key === 'always') return part;
   const ok = (g: G, u: Unit) => cond(g, u, key);
   const out: ZoneEffect = { ...part };
-  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'grantsMove'] as const;
+  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'grantsMove', 'blocksEnter', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors'] as const;
   for (const k of hooks) {
     const f = part[k] as ((...a: unknown[]) => unknown) | undefined;
     if (!f) continue;
@@ -4430,7 +4601,7 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
       if (ok(g, u)) return f(g, u, ...rest);
       if (k === 'guardLoss') return rest[1];
       if (k === 'tieBreak' || k === 'playRule') return null;
-      if (k === 'guard' || k === 'hides' || k === 'grantsMove') return false;
+      if (['guard', 'hides', 'grantsMove', 'blocksEnter', 'stopsArrive', 'firstHere', 'freePlay', 'anchors'].includes(k)) return false;
       return undefined;
     };
   }

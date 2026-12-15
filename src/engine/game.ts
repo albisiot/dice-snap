@@ -207,6 +207,7 @@ export function seesFirst(g: G, side: Side): boolean {
  */
 export function zoneClosing(g: G, side: Side, zone: number): 'now' | 'next' | 'last' | null {
   const s = g.s;
+  if (hasFreePlay(g, side)) return null;
   const ms = s.marks.filter(
     (m) => m.kind === 'no_play' && m.maxCost === undefined && (m.side === null || m.side === side) && (m.zone === undefined || m.zone === zone),
   );
@@ -260,11 +261,37 @@ export function handCostAnywhere(g: G, side: Side, hc: HandCard): number {
   return best;
 }
 
-/** null se la carta può entrare nel rione (senza contare i posti), altrimenti il motivo. */
-export function zoneBlock(g: G, side: Side, zone: number, code: string): string | null {
+/** Una regola «Sempre» toglie a quel lato ogni chiusura dei rioni? */
+export function hasFreePlay(g: G, side: Side): boolean {
+  return g.s.units.some((p) => fxOf(g, p)?.freePlay?.(g, p, side));
+}
+
+/** Quante carte al massimo quel lato può giocare in questo turno, e la carta che lo decide (null: nessun limite). */
+export function playLimitFor(g: G, side: Side): { n: number; by: string } | null {
+  let out: { n: number; by: string } | null = null;
+  for (const p of g.s.units) {
+    const n = fxOf(g, p)?.playLimit?.(g, p, side);
+    if (typeof n === 'number' && (out === null || n < out.n)) out = { n, by: p.name };
+  }
+  return out;
+}
+
+/** I rioni dove quel lato deve giocare la prima carta del turno (se può), con la carta che lo chiede. */
+export function firstZonesFor(g: G, side: Side): { zone: number; by: string }[] {
+  if (hasFreePlay(g, side)) return [];
+  return g.s.units.filter((p) => fxOf(g, p)?.firstHere?.(g, p, side)).map((p) => ({ zone: p.zone, by: p.name }));
+}
+
+/**
+ * null se la carta può entrare nel rione (senza contare i posti), altrimenti il motivo.
+ * reveal: il controllo allo svelamento, che non ripete le regole della carta stessa («si gioca solo…»):
+ * valgono quando la giochi.
+ */
+export function zoneBlock(g: G, side: Side, zone: number, code: string, reveal = false): string | null {
   const s = g.s;
   if (zone < 0 || zone >= CONFIG.zones) return 'Rione inesistente.';
   if (s.zones[zone].destroyed) return 'Il rione è distrutto.';
+  if (hasFreePlay(g, side)) return null;
   const c = card(g, code);
   for (const p of s.units) {
     const r = fxOf(g, p)?.playRule?.(g, p, side, zone, code);
@@ -278,7 +305,7 @@ export function zoneBlock(g: G, side: Side, zone: number, code: string): string 
     if (m.maxCost === undefined || c.cost <= m.maxCost) return 'Un effetto chiude questo rione.';
   }
   const own = fxCode(g, code);
-  if (own?.playSelf && !own.playSelf(g, side, zone, code)) return 'Questa carta non si può giocare qui ora.';
+  if (!reveal && own?.playSelf && !own.playSelf(g, side, zone, code)) return 'Questa carta non si può giocare qui ora.';
   return null;
 }
 
@@ -361,6 +388,7 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
     perZone[u.zone]--;
     if (perZone[m.zone] > freeSlots(g, side, m.zone)) return 'Non ci sono più posti in quel rione.';
   }
+  const afterMoves = perZone.slice();
   for (const p of plays) {
     if (seenHids.has(p.hid)) return 'Una carta è stata giocata due volte.';
     seenHids.add(p.hid);
@@ -375,6 +403,22 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
       if (perZone[p.zone] > freeSlots(g, side, p.zone)) return 'Non ci sono più posti in quel rione.';
     }
     total += playCost(g, side, hc, p.zone);
+  }
+  // Regole «Sempre»: quante carte al massimo, e in quale rione va la prima carta del turno (se può).
+  const lim = playLimitFor(g, side);
+  if (lim && plays.length > lim.n) return `${lim.by}: puoi giocare al massimo ${lim.n === 1 ? 'una carta' : `${lim.n} carte`} per turno.`;
+  if (plays.length > 0) {
+    const req = firstZonesFor(g, side);
+    if (req.length > 0 && !req.some((r) => r.zone === plays[0].zone)) {
+      const hc = sd.hand.find((h) => h.hid === plays[0].hid)!;
+      const can = req.find(
+        (r) =>
+          !zoneBlock(g, side, r.zone, hc.code) &&
+          (isEventCode(g, hc.code) || afterMoves[r.zone] + 1 <= freeSlots(g, side, r.zone)) &&
+          playCost(g, side, hc, r.zone) <= sd.charge,
+      );
+      if (can) return `${can.by}: la prima carta di questo turno va giocata nel ${zoneName(can.zone)}.`;
+    }
   }
   const seenActs = new Set<number>();
   for (const uid of acts) {
@@ -429,7 +473,9 @@ function actsCost(g: G, acts: number[]): number {
 function randomPlays(g: G, side: Side, budget: number): Play[] {
   const used = Array(CONFIG.zones).fill(0);
   const plays: Play[] = [];
+  const lim = playLimitFor(g, side);
   for (const hc of shuffleInPlace(g, g.s.sides[side].hand.slice())) {
+    if (lim && plays.length >= lim.n) break;
     const zs = zonesFor(g, side, hc, used, budget);
     if (zs.length === 0) continue;
     const z = zs[randInt(g, zs.length)];
@@ -546,7 +592,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   const code = pend.hc.code;
   const c = card(g, code);
   const ev = c.kind === 'event';
-  const block = zoneBlock(g, side, pend.zone, code) ?? (!ev && freeSlots(g, side, pend.zone) <= 0 ? 'nessun posto' : null);
+  const block = zoneBlock(g, side, pend.zone, code, true) ?? (!ev && freeSlots(g, side, pend.zone) <= 0 ? 'nessun posto' : null);
   if (block) {
     if (sd.hand.length < CONFIG.handLimit) sd.hand.push(pend.hc);
     else sd.discard.push(code);
@@ -581,6 +627,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   }
   sd.playedTotal = (sd.playedTotal ?? 0) + 1;
   if (fxCode(g, code)?.arrive) sd.playedArrive = (sd.playedArrive ?? 0) + 1;
+  if (fxCode(g, code)?.movable) sd.movablePlayed = (sd.movablePlayed ?? 0) + 1;
 
   const posts: { mode: string; m: (typeof s.marks)[number] }[] = [];
   let silenceArrive = false;

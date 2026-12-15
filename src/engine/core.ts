@@ -249,6 +249,23 @@ export function applyLossGuards(g: G, target: Unit, delta: number, by: Side | nu
   return d;
 }
 
+/** Una regola «Sempre» trattiene la carta nel suo rione: se ne va solo spostandosi. */
+export function anchored(g: G, u: Unit): boolean {
+  for (const p of g.s.units) {
+    if (fxOf(g, p)?.anchors?.(g, p, u)) {
+      log(g, `{0} resta nel ${zoneName(u.zone)}: da lì si esce solo spostandosi (${p.name}).`, [u]);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** La carta che impedisce all'«All'arrivo» di quella carta di scattare, se c'è. */
+export function arriveStopper(g: G, u: Unit): Unit | null {
+  for (const p of g.s.units) if (p !== u && fxOf(g, p)?.stopsArrive?.(g, p, u)) return p;
+  return null;
+}
+
 export function isGuarded(g: G, action: GuardAction, target: Unit, by: Side | null): boolean {
   for (const p of g.s.units) {
     const fx = fxOf(g, p);
@@ -450,6 +467,7 @@ export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolea
     log(g, '{0} è protetta e non viene eliminata.', [u]);
     return false;
   }
+  if (!force && anchored(g, u)) return false;
   const pres = presenceOf(g, u);
   removeUnit(g, u);
   if (u.code) {
@@ -472,6 +490,7 @@ export function exile(g: G, u: Unit, by: Side | null): boolean {
     log(g, '{0} è protetta e non viene esiliata.', [u]);
     return false;
   }
+  if (anchored(g, u)) return false;
   removeUnit(g, u);
   if (u.code) g.s.sides[u.owner].exiled.push(u.code);
   log(g, '{0} viene esiliata.', [u]);
@@ -526,6 +545,7 @@ export function zoneName(z: number): string {
 
 export function returnToHand(g: G, u: Unit, by: Side | null, mods: { costMod?: number; presMod?: number } = {}): boolean {
   if (!inPlay(g, u)) return false;
+  if (anchored(g, u)) return false;
   if (!u.code) {
     removeUnit(g, u);
     log(g, '{0} torna indietro e sparisce.', [u]);
@@ -562,6 +582,7 @@ export function changeSide(g: G, u: Unit, by: Side | null): boolean {
     log(g, '{0} è protetta e non cambia lato.', [u]);
     return false;
   }
+  if (anchored(g, u)) return false;
   u.side = to;
   u.order = g.s.nextOrder++;
   log(g, '{0} passa dall\'altra parte.', [u]);
@@ -651,6 +672,11 @@ export function putIntoPlay(
 export function triggerArrive(g: G, u: Unit) {
   const fx = fxOf(g, u);
   if (!fx?.arrive) return;
+  const stop = arriveStopper(g, u);
+  if (stop) {
+    log(g, `L'«All'arrivo» di {0} non scatta: lo impedisce ${stop.name}.`, [u]);
+    return;
+  }
   fx.arrive(g, u);
   if (!inPlay(g, u)) return;
   if (arriveTwice(g, u)) {
@@ -689,7 +715,9 @@ export function resolveEvent(g: G, side: Side, zone: number, code: string, opts:
   g.rt.eventDepth = (g.rt.eventDepth ?? 0) + 1;
   try {
     const fx = fxOf(g, u);
-    if (fx?.arrive) {
+    const stop = fx?.arrive ? arriveStopper(g, u) : null;
+    if (stop) log(g, `L'Evento {0} non ha effetto: lo impedisce ${stop.name}.`, [u]);
+    else if (fx?.arrive) {
       fx.arrive(g, u);
       if (arriveTwice(g, u)) {
         log(g, "L'Evento {0} scatta una seconda volta.", [u]);

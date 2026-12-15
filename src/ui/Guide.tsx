@@ -224,7 +224,8 @@ export function Guide({ compact }: { compact?: boolean }) {
           <span>
             Valgono finché la carta resta in gioco e per tutti e due i giocatori, se non dicono il contrario: nessuno gioca più in un{' '}
             {W.zone}, le carte entrano in gioco solo dalla mano (niente pedine né evocazioni), i Costi non salgono o non scendono oltre quello
-            scritto, le carte non si spostano.
+            scritto, le carte non si spostano, qui non scattano gli «All'arrivo», la prima carta di ogni turno va giocata qui (se si può), si
+            gioca al massimo una carta per turno, nessun effetto ti chiude un {W.zone}, qui si entra e si esce solo spostandosi.
           </span>
         </div>
       </section>
@@ -290,6 +291,14 @@ export function Guide({ compact }: { compact?: boolean }) {
             <b>Effetti a tempo</b>: «Alla fine del prossimo turno» scatta una volta sola, alla fine del turno dopo l'arrivo («Se hai giocato
             un'altra carta qui in quel turno, +4 {W.pres}»). I Costi possono cambiare solo nel prossimo turno: quelli delle carte nella tua mano,
             o quelli di tutte le carte giocate in quel turno, anche con un Costo massimo.
+          </li>
+          <li>
+            <b>Dove si gioca e quanto costa</b>: «Si gioca solo…» può escludere un {W.zone} («Non si gioca nel rione 3»), chiedere i
+            rioni dove stai vincendo, dove hai una carta con un filtro o dove ne ha una l'avversario, oppure una condizione della partita
+            («se nel turno prima non hai giocato carte»); vale quando la giochi. «Costa meno per ogni…» conta anche le altre carte della tua
+            mano, le tue carte in gioco o quelle avversarie con un filtro, il Costo della carta in cima al tuo mazzo, le carte Spostabili che
+            hai giocato. Lo sconto «Sempre» può valere solo per certe carte e senza scendere sotto un Costo minimo; una carta in mano o nel
+            mazzo può agire solo a una condizione («se all'avversario sono avanzati {W.dice}»).
           </li>
           <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
