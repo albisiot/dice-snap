@@ -35,8 +35,8 @@ interface EditEffect {
   limit: string;
 }
 
-const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'hidden', 'gameEnd'];
-const ACTION_MOMENTS: MomentKey[] = ['arrive', 'endTurn', 'startTurn', 'gameEnd', 'activate', 'react'];
+const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'nextEnd', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'hidden', 'gameEnd'];
+const ACTION_MOMENTS: MomentKey[] = ['arrive', 'endTurn', 'nextEnd', 'startTurn', 'gameEnd', 'activate', 'react'];
 
 const BANDS: Record<Rarity, { cost: string; table: string; note: string }> = {
   1: { cost: '1–3', table: '1→2, 2→3, 3→5', note: "effetto semplice, ~+1/+2; mai eliminare, copiare, silenziare o creare pedine" },

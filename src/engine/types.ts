@@ -142,12 +142,14 @@ export interface HandCard {
   created?: boolean;
   /** Bloccata: non si può giocare in questo turno. */
   lockedTurn?: number;
+  /** Costo cambiato solo per un po': d in più o in meno dal turno from al turno until (inclusi). */
+  tmpCost?: { d: number; from: number; until: number }[];
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
 export type ForceMode = 'random' | 'must' | 'elsewhere';
 
-export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first' | 'force' | 'see_first';
+export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first' | 'force' | 'see_first' | 'move_into';
 
 export interface Mark {
   kind: MarkKind;
@@ -391,8 +393,10 @@ export interface ZoneEffect {
   doublesOngoing?: boolean;
   /** Gli «All'arrivo» delle altre tue carte nel suo rione scattano due volte. */
   doublesArrive?: boolean;
-  /** Il giocatore può spostarla durante il turno: una volta per partita o una volta per turno. */
-  movable?: 'once' | 'each';
+  /** Il giocatore può spostarla durante il turno: una o due volte per partita, o una volta per turno. */
+  movable?: 'once' | 'twice' | 'each';
+  /** «Sempre»: rende Spostabili altre carte (una volta per turno ciascuna). */
+  grantsMove?(g: G, self: Unit, unit: Unit): boolean;
   fixed?: boolean;
 }
 

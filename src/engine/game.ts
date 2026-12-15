@@ -235,12 +235,18 @@ export function playCost(g: G, side: Side, hc: HandCard, zone: number): number {
   const own = fxCode(g, hc.code);
   if (own?.handCost) cost += own.handCost(g, side, hc);
   cost += threatFx(g, zone)?.cost?.(g, zone, side, hc.code) ?? 0;
+  // Costi cambiati solo per un turno (questa carta, o le carte giocate in quel turno).
+  for (const t of hc.tmpCost ?? []) if (markActive(g, t)) cost += t.d;
+  let cap = Infinity;
   for (const m of g.s.marks) {
     if (m.kind !== 'cost' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
     if (m.zone !== undefined && m.zone !== zone) continue;
-    cost += m.amount ?? 0;
+    if (m.filter && m.filter !== 'none' && !(m.filter === 'created' ? !!hc.created : codePasses(g, hc.code, m.filter, m.fn ?? 0))) continue;
+    if (m.maxCost !== undefined) cap = Math.min(cap, m.maxCost);
+    else cost += m.amount ?? 0;
   }
+  cost = Math.min(cost, cap);
   // «Il Costo non può scendere / salire»: mai sotto (o sopra) quello scritto.
   if (floor) cost = Math.max(cost, c.cost);
   if (ceil) cost = Math.min(cost, c.cost);
@@ -290,12 +296,43 @@ export function activationCost(g: G, u: Unit): number {
   return fxOf(g, u)?.activateCost ?? 0;
 }
 
-/** Una carta «Spostabile» che il suo giocatore può spostare in questo turno (dal turno dopo l'arrivo). */
-export function canMoveNow(g: G, u: Unit): boolean {
+/**
+ * Da dove viene il permesso di spostare una carta in questo turno: il suo «Spostabile», un effetto che
+ * l'ha resa Spostabile, un'altra carta («Sempre») o un rione aperto agli spostamenti (solo verso quel rione).
+ * «each»: vale una volta per turno e non si consuma.
+ */
+interface MoveRight {
+  kind: 'own' | 'grant' | 'aura' | 'mark';
+  each: boolean;
+  zone?: number;
+}
+
+export function moveRights(g: G, u: Unit): MoveRight[] {
+  const out: MoveRight[] = [];
+  const t = g.s.turn;
+  if (u.arrivedTurn >= t || u.data.pMoveTurn === t) return out;
   const fx = fxOf(g, u);
-  if (!fx?.movable || !flagsOn(g, u, fx)) return false;
-  if (u.arrivedTurn >= g.s.turn) return false;
-  return fx.movable === 'each' ? u.data.pMoveTurn !== g.s.turn : !u.data.pMoved;
+  if (fx?.movable && flagsOn(g, u, fx)) {
+    if (fx.movable === 'each') out.push({ kind: 'own', each: true });
+    else if ((u.data.pMoved ?? 0) < (fx.movable === 'twice' ? 2 : 1)) out.push({ kind: 'own', each: false });
+  }
+  const until = u.data.gMoveUntil;
+  if (until !== undefined && (u.data.gMoveFrom ?? 0) <= t && t <= until) {
+    if (u.data.gMoveEach) out.push({ kind: 'grant', each: true });
+    else if ((u.data.gMoveLeft ?? 0) > 0) out.push({ kind: 'grant', each: false });
+  }
+  if (g.s.units.some((p) => p !== u && fxOf(g, p)?.grantsMove?.(g, p, u))) out.push({ kind: 'aura', each: true });
+  for (const m of g.s.marks) {
+    if (m.kind !== 'move_into' || !markActive(g, m) || m.zone === undefined || m.zone === u.zone) continue;
+    if (m.side !== null && m.side !== u.side) continue;
+    out.push({ kind: 'mark', each: true, zone: m.zone });
+  }
+  return out;
+}
+
+/** Una carta che il suo giocatore può spostare in questo turno (dal turno dopo l'arrivo). */
+export function canMoveNow(g: G, u: Unit): boolean {
+  return moveRights(g, u).length > 0;
 }
 
 /** Controlla le giocate di un lato. Restituisce null se sono lecite, altrimenti il motivo. */
@@ -313,7 +350,12 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
     seenMoves.add(m.uid);
     const u = findUnit(g, m.uid);
     if (!u || u.side !== side) return 'Spostamento non valido.';
-    if (!canMoveNow(g, u)) return `${u.name} non si può spostare ora.`;
+    const rights = moveRights(g, u);
+    if (rights.length === 0) return `${u.name} non si può spostare ora.`;
+    if (!rights.some((r) => r.zone === undefined || r.zone === m.zone)) {
+      const to = [...new Set(rights.map((r) => r.zone!))].map((z) => `nel ${zoneName(z)}`).join(' o ');
+      return `${u.name} può spostarsi solo ${to}.`;
+    }
     if (!canMoveInto(g, u, m.zone, side)) return `${u.name} non può andare nel ${zoneName(m.zone)}.`;
     perZone[m.zone]++;
     perZone[u.zone]--;
@@ -401,10 +443,15 @@ function randomPlays(g: G, side: Side, budget: number): Play[] {
 /** Gli spostamenti del giocatore, prima delle sue attivazioni e delle sue carte. */
 function moveByPlayer(g: G, side: Side, m: Move) {
   const u = findUnit(g, m.uid);
-  if (!u || u.side !== side || !canMoveNow(g, u)) return;
-  const fx = fxOf(g, u)!;
-  if (fx.movable === 'each') u.data.pMoveTurn = g.s.turn;
-  else u.data.pMoved = 1;
+  if (!u || u.side !== side) return;
+  const rights = moveRights(g, u).filter((r) => r.zone === undefined || r.zone === m.zone);
+  if (rights.length === 0) return;
+  // Prima i permessi che valgono ogni turno (non si consumano), poi quelli dati da un effetto, poi il suo.
+  u.data.pMoveTurn = g.s.turn;
+  if (!rights.some((r) => r.each)) {
+    if (rights.some((r) => r.kind === 'grant')) u.data.gMoveLeft = (u.data.gMoveLeft ?? 0) - 1;
+    else u.data.pMoved = (u.data.pMoved ?? 0) + 1;
+  }
   if (moveUnit(g, u, m.zone, side)) frame(g, `${sideName(side)} sposta ${u.name}`);
 }
 
@@ -472,6 +519,10 @@ function handMarks(g: G) {
           hc.presMod -= lost;
           log(g, `Il veleno toglie ${lost} ${W.pres} a una carta nella mano di ${sideName(side)}.`, undefined, side);
         }
+      }
+      if (hc.tmpCost) {
+        hc.tmpCost = hc.tmpCost.filter((t) => t.until > g.s.turn);
+        if (hc.tmpCost.length === 0) delete hc.tmpCost;
       }
       if (hc.doomTurn !== undefined && g.s.turn >= hc.doomTurn) {
         log(g, `Una carta condannata di ${sideName(side)} non è stata giocata in tempo.`, undefined, side);

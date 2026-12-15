@@ -41,6 +41,7 @@ export const TARGET_LABELS: Record<string, string> = {
   own_strongest_here: 'la tua altra carta più forte qui',
   own_random_any: "un'altra tua carta a caso",
   own_choose_any: "un'altra tua carta a tua scelta",
+  own_choose_here: "un'altra tua carta qui a tua scelta",
   own_all_here: 'le tue altre carte qui',
   own_all: 'tutte le tue altre carte',
   own_neighbors: 'le tue carte nei rioni vicini',
@@ -104,6 +105,7 @@ export const T_OWN_ONE = [
   'own_costliest_here',
   'own_random_any',
   'own_choose_any',
+  'own_choose_here',
   'own_last',
   'own_weakest_else',
   'own_front',
@@ -186,6 +188,7 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
     case 'own_random_here':
     case 'own_weakest_here':
     case 'own_strongest_here':
+    case 'own_choose_here':
     case 'own_all_here':
       return unitsIn(g, z, mine).filter((u) => u !== self);
     case 'own_random_any':
@@ -462,6 +465,7 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
     fx.doublesOngoing ||
     fx.doublesArrive ||
     fx.movable ||
+    fx.grantsMove ||
     fx.fixed
   );
 }
@@ -594,6 +598,8 @@ export const CONDITIONS: Opt[] = [
   { v: 'foe_full', label: "se qui l'avversario ha tutti i posti pieni" },
   { v: 'foe_played_here', label: "se l'avversario ha giocato qui in questo turno" },
   { v: 'foe_not_played_here', label: "se l'avversario non ha giocato qui in questo turno" },
+  { v: 'own_played_here', label: "se hai giocato un'altra carta qui in questo turno" },
+  { v: 'own_not_played_here', label: 'se non hai giocato altre carte qui in questo turno' },
   { v: 'center', label: 'se è nel rione centrale' },
   { v: 'edge', label: 'se è in un rione di lato' },
   { v: 'leftover', label: `se ti sono avanzati ${W.dice}` },
@@ -681,6 +687,7 @@ const OPPOSITE: [string, string][] = [
   ['foe_single', 'no_foe_here'],
   ['foe_full', 'no_foe_here'],
   ['foe_played_here', 'foe_not_played_here'],
+  ['own_played_here', 'own_not_played_here'],
   ['center', 'edge'],
   ['leading_more', 'trailing'],
   ['front_line', 'back_line'],
@@ -750,6 +757,12 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.sides[foe].playedZones.includes(z);
     case 'foe_not_played_here':
       return !s.sides[foe].playedZones.includes(z);
+    case 'own_played_here':
+    case 'own_not_played_here': {
+      // Le carte giocate qui in questo turno, senza contare questa se è appena arrivata.
+      const n = s.sides[mine].playedZones.filter((x) => x === z).length - (self.arrivedTurn === s.turn && self.zone === z ? 1 : 0);
+      return key === 'own_played_here' ? n > 0 : n <= 0;
+    }
     case 'center':
       return z === 1;
     case 'edge':

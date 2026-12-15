@@ -6,7 +6,7 @@ import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, GAME_TITLE, RARITY_NAMES, W
 import { FAMILIES, FAMILY_ABILITIES, type Rarity } from '../engine/types';
 import { Die, RARITY_COLOR } from './common';
 
-const ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'discard', 'hand', 'draw', 'gameEnd'];
+const ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'nextEnd', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'discard', 'hand', 'draw', 'gameEnd'];
 
 export function Guide({ compact }: { compact?: boolean }) {
   return (
@@ -144,7 +144,8 @@ export function Guide({ compact }: { compact?: boolean }) {
           <b>⇄ Spostabile</b>
           <span>
             Dal turno dopo l'arrivo puoi spostarla tu: tocca la carta, «Sposta», poi il {W.zone}. Si sposta prima che si svelino le tue carte e
-            occupa il posto come una carta giocata.
+            occupa il posto come una carta giocata. Una carta può diventare Spostabile anche per l'effetto di un'altra carta, solo per un turno
+            o per il resto della partita; e un {W.zone} può aprirsi agli spostamenti: allora le carte possono andare solo lì.
           </span>
           <b>Imposta / copia / scambia</b>
           <span>
@@ -284,6 +285,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             X invece di un numero. X è l'{W.pres} di questa carta, quella della carta che fa scattare l'effetto, oppure quella delle carte
             eliminate o scartate dall'effetto prima: «Elimina le tue altre carte qui. Se lo fai, +X {W.pres} a questa carta, dove X è
             l'{W.pres} totale delle carte eliminate».
+          </li>
+          <li>
+            <b>Effetti a tempo</b>: «Alla fine del prossimo turno» scatta una volta sola, alla fine del turno dopo l'arrivo («Se hai giocato
+            un'altra carta qui in quel turno, +4 {W.pres}»). I Costi possono cambiare solo nel prossimo turno: quelli delle carte nella tua mano,
+            o quelli di tutte le carte giocate in quel turno, anche con un Costo massimo.
           </li>
           <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,

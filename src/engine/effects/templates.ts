@@ -97,6 +97,7 @@ export type MomentKey =
   | 'arrive'
   | 'ongoing'
   | 'endTurn'
+  | 'nextEnd'
   | 'startTurn'
   | 'react'
   | 'activate'
@@ -113,6 +114,7 @@ export const MOMENTS: Record<MomentKey, { label: string; color: string; help: st
   arrive: { label: "All'arrivo", color: '#f5c542', help: 'Una volta, quando la carta si svela.' },
   ongoing: { label: 'Sempre', color: '#36cfe0', help: 'Finché è in gioco; ricalcolato di continuo.' },
   endTurn: { label: 'A fine turno', color: '#ff9640', help: 'Alla fine di ogni turno, mentre è in gioco.' },
+  nextEnd: { label: 'Alla fine del prossimo turno', color: '#ffc27a', help: "Una volta, alla fine del turno dopo il suo arrivo, mentre è in gioco." },
   startTurn: { label: 'A inizio turno', color: '#5bd46b', help: "All'inizio di ogni turno dopo il suo arrivo." },
   react: { label: 'Quando…', color: '#e455c9', help: 'Quando succede un fatto preciso.' },
   activate: { label: 'Attiva', color: '#9d6bff', help: "La usi tu, dal turno dopo l'arrivo; si risolve prima delle tue giocate." },
@@ -1168,15 +1170,26 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'hand_cost',
     moment: 'arrive',
     label: 'Cambia il Costo di carte in mano',
-    params: [...HAND_PARAMS(), int('delta', 'Di quanto', -3, 3, -1), en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]]))],
+    params: [
+      ...HAND_PARAMS(),
+      int('delta', 'Di quanto', -3, 3, -1),
+      en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]])),
+      en('dur', 'Quanto dura', o([['perm', 'finché resta in mano'], ['next', 'solo nel prossimo turno'], ['now', 'solo in questo turno']])),
+    ],
     text: (p) => {
       const d = num(p, 'delta');
       const h = handText(p, str(p, 'side') === 'foe' ? 'foe' : 'own');
-      return `${cap1(h.t)} ${h.pl ? 'costano' : 'costa'} ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}.`;
+      const dur = { next: ' solo nel prossimo turno', now: ' solo in questo turno' }[str(p, 'dur')] ?? '';
+      return `${cap1(h.t)} ${h.pl ? 'costano' : 'costa'} ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${dur}.`;
     },
     act: (p) => (g, self) => {
       const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
-      for (const hc of pickHandP(g, side, p)) hc.costMod += num(p, 'delta');
+      const dur = str(p, 'dur');
+      const t = dur === 'next' ? g.s.turn + 1 : g.s.turn;
+      for (const hc of pickHandP(g, side, p)) {
+        if (dur === 'next' || dur === 'now') (hc.tmpCost ??= []).push({ d: num(p, 'delta'), from: t, until: t });
+        else hc.costMod += num(p, 'delta');
+      }
     },
   },
   {
@@ -3734,6 +3747,8 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
   },
 ];
 
+const MOVE_TIMES: Record<string, string> = { once: 'una volta per partita', twice: 'due volte per partita', each: 'una volta per turno' };
+
 const MORE_OTHER_TEMPLATES: TemplateDef[] = [
   {
     id: 'o_double_arrive',
@@ -3747,10 +3762,71 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
     id: 'movable',
     moment: 'ongoing',
     label: 'Spostabile',
-    params: [en('mode', 'Quante volte', o([['once', 'una volta per partita'], ['each', 'una volta per turno']]))],
+    params: [en('mode', 'Quante volte', o([['once', 'una volta per partita'], ['twice', 'due volte per partita'], ['each', 'una volta per turno']]))],
+    text: (p) => `Spostabile: puoi spostarla tu in un altro rione ${MOVE_TIMES[str(p, 'mode')] ?? MOVE_TIMES.once}, dal turno dopo l'arrivo (si sposta prima che si svelino le tue carte).`,
+    build: (p) => ({ movable: str(p, 'mode') === 'each' ? 'each' : str(p, 'mode') === 'twice' ? 'twice' : 'once' }),
+  },
+  {
+    id: 'give_movable',
+    moment: 'arrive',
+    label: 'Rende Spostabile una carta',
+    params: [
+      en('target', 'Quale', targetOpts(['self', ...OWN_OTHERS, 'own_choose_here', 'own_all_here', 'own_all', 'own_all_others', 'event_unit']), 'self'),
+      en('dur', 'Per quanto', o([['next', 'solo nel prossimo turno'], ['perm', 'per il resto della partita']])),
+      { ...en('mode', 'Quante volte', o([['once', 'una volta'], ['twice', 'due volte'], ['each', 'una volta per turno']])), showIf: (p) => str(p, 'dur') === 'perm' },
+    ],
+    text: (p) => {
+      const t = TL(p.target);
+      const pl = /^(le|tutte|i|gli) /.test(t);
+      const can = pl ? 'puoi spostarle' : 'puoi spostarla';
+      if (str(p, 'dur') !== 'perm') return `Nel prossimo turno ${t} ${pl ? 'sono Spostabili' : 'è Spostabile'}: ${can} tu in un altro rione.`;
+      const how = { once: 'una volta', twice: 'due volte', each: 'una volta per turno' }[str(p, 'mode')] ?? 'una volta';
+      return `${cap1(t)} ${pl ? 'diventano Spostabili' : 'diventa Spostabile'}: ${can} tu in un altro rione ${how}${pl ? ' ciascuna' : ''}, prima che si svelino le tue carte.`;
+    },
+    act: (p) => (g, self, ev) => {
+      const next = str(p, 'dur') !== 'perm';
+      const mode = next ? 'once' : str(p, 'mode');
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => {
+          if (t.side !== s.side) return;
+          const d = t.data;
+          const from = next ? g.s.turn + 1 : g.s.turn;
+          d.gMoveFrom = d.gMoveFrom === undefined ? from : Math.min(d.gMoveFrom, from);
+          d.gMoveUntil = Math.max(d.gMoveUntil ?? 0, next ? g.s.turn + 1 : 99);
+          if (mode === 'each') d.gMoveEach = 1;
+          else d.gMoveLeft = (d.gMoveLeft ?? 0) + (mode === 'twice' ? 2 : 1);
+        },
+        'quale carta rendere Spostabile?',
+      );
+    },
+  },
+  {
+    id: 'o_movable',
+    moment: 'ongoing',
+    label: 'Rende Spostabili le tue altre carte',
+    params: [en('scope', 'Dove', o([['here', 'qui'], ['all', 'ovunque']])), ...FILTER_PARAMS()],
     text: (p) =>
-      `Spostabile: puoi spostarla tu in un altro rione ${str(p, 'mode') === 'each' ? 'una volta per turno' : 'una volta per partita'}, dal turno dopo l'arrivo (si sposta prima che si svelino le tue carte).`,
-    build: (p) => ({ movable: str(p, 'mode') === 'each' ? 'each' : 'once' }),
+      `Le tue altre carte${groupFilter(p)}${str(p, 'scope') === 'here' ? ' qui' : ''} sono Spostabili: puoi spostarle tu in un altro rione, una volta per turno ciascuna.`,
+    build: (p) => ({
+      grantsMove: (g, self, u) =>
+        u.side === self.side && u !== self && (str(p, 'scope') === 'all' || u.zone === self.zone) && unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), (x) => baseOf(g, x)),
+    }),
+  },
+  {
+    id: 'move_window',
+    moment: 'arrive',
+    label: 'Apre un rione agli spostamenti nel prossimo turno',
+    params: [en('who', 'Di chi', o([['own', 'le tue carte'], ['both', 'le carte di tutti e due']]))],
+    text: (p) =>
+      str(p, 'who') === 'both'
+        ? 'Nel prossimo turno ogni giocatore può spostare qui una o più carte sue dagli altri rioni, come se fossero Spostabili.'
+        : 'Nel prossimo turno puoi spostare qui una o più tue carte dagli altri rioni, come se fossero Spostabili.',
+    act: (p) => (g, self) =>
+      addMark(g, { kind: 'move_into', side: str(p, 'who') === 'both' ? null : self.side, zone: self.zone, from: g.s.turn + 1, until: g.s.turn + 1 }),
   },
   {
     id: 'gs_effect',
@@ -4200,6 +4276,45 @@ const RULE_TEMPLATES: TemplateDef[] = [
     },
   },
   {
+    id: 'cost_next',
+    moment: 'arrive',
+    label: 'Cambia i Costi per un turno',
+    params: [
+      en('who', 'Per chi', o([['own', 'per te'], ['foe', "per l'avversario"], ['both', 'per tutti e due']])),
+      en('mode', 'Come', o([['delta', 'N in più o in meno'], ['cap', 'al massimo N']])),
+      { ...int('delta', 'Di quanto', -3, 3, -1), showIf: (p) => str(p, 'mode') !== 'cap' },
+      { ...int('cap', 'Costo massimo', 0, 6, 3), showIf: (p) => str(p, 'mode') === 'cap' },
+      en('scope', 'Dove', o([['anywhere', 'ovunque'], ['here', 'qui']])),
+      en('when', 'Quando', o([['next', 'nel prossimo turno'], ['now', 'in questo turno']])),
+      en('nf', 'Solo carte…', NEXT_FILTERS, 'none'),
+      { ...int('nn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'nf')) },
+    ],
+    text: (p) => {
+      const nf = str(p, 'nf');
+      const f = nf && nf !== 'none' ? ` ${filterPhrase(nf, num(p, 'nn'), true)}` : '';
+      const where = str(p, 'scope') === 'here' ? ' qui' : '';
+      const who = str(p, 'who');
+      const subj = who === 'both' ? `tutte le carte${f} giocate${where}` : `le carte${f} che ${who === 'foe' ? "l'avversario gioca" : 'giochi'}${where}`;
+      const d = num(p, 'delta');
+      const what = str(p, 'mode') === 'cap' ? `costano al massimo ${num(p, 'cap')}` : `costano ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}`;
+      return `${str(p, 'when') === 'now' ? 'In questo turno' : 'Nel prossimo turno'} ${subj} ${what}.`;
+    },
+    act: (p) => (g, self) => {
+      const t = str(p, 'when') === 'now' ? g.s.turn : g.s.turn + 1;
+      const who = str(p, 'who');
+      const nf = str(p, 'nf');
+      addMark(g, {
+        kind: 'cost',
+        side: who === 'both' ? null : who === 'foe' ? other(self.side) : self.side,
+        zone: str(p, 'scope') === 'here' ? self.zone : undefined,
+        from: t,
+        until: t,
+        ...(str(p, 'mode') === 'cap' ? { maxCost: num(p, 'cap') } : { amount: num(p, 'delta') }),
+        ...(nf && nf !== 'none' ? { filter: nf, fn: num(p, 'nn') } : {}),
+      });
+    },
+  },
+  {
     id: 'o_rule',
     moment: 'ongoing',
     label: 'Regola finché è in gioco',
@@ -4307,7 +4422,7 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
   if (!key || key === 'always') return part;
   const ok = (g: G, u: Unit) => cond(g, u, key);
   const out: ZoneEffect = { ...part };
-  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule'] as const;
+  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'grantsMove'] as const;
   for (const k of hooks) {
     const f = part[k] as ((...a: unknown[]) => unknown) | undefined;
     if (!f) continue;
@@ -4315,7 +4430,7 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
       if (ok(g, u)) return f(g, u, ...rest);
       if (k === 'guardLoss') return rest[1];
       if (k === 'tieBreak' || k === 'playRule') return null;
-      if (k === 'guard' || k === 'hides') return false;
+      if (k === 'guard' || k === 'hides' || k === 'grantsMove') return false;
       return undefined;
     };
   }
@@ -4552,6 +4667,7 @@ export function triggerLabel(on: string, ef?: string, en?: number): string {
 export const ON_MOMENTS: { v: string; label: string; moment: MomentKey }[] = [
   { v: 'arrive', label: "All'arrivo", moment: 'arrive' },
   { v: 'endTurn', label: 'A fine turno', moment: 'endTurn' },
+  { v: 'nextEnd', label: 'Alla fine del prossimo turno', moment: 'nextEnd' },
   { v: 'startTurn', label: 'A inizio turno', moment: 'startTurn' },
   { v: 'gameEnd', label: 'A fine partita', moment: 'gameEnd' },
   { v: 'activate', label: 'Attiva', moment: 'activate' },

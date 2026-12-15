@@ -78,7 +78,9 @@ export function specText(spec: EffectSpec): SpecText {
   const t = TEMPLATES[spec.template];
   const moment = specMoment(spec);
   if (!t) return { moment: 'none', label: '?', color: MOMENTS.none.color, body: `Modello sconosciuto: ${spec.template}`, after: false };
-  const body = t.text(withDefaults(t, spec.params));
+  let body = t.text(withDefaults(t, spec.params));
+  // «Alla fine del prossimo turno: se hai giocato qui in quel turno…»
+  if (moment === 'nextEnd') body = body.replace(/in questo turno/g, 'in quel turno');
   const link = LINKS.find((l) => l.v === spec.link);
   return {
     moment,
@@ -261,6 +263,9 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
         return { arrive: (g, u) => act(g, u) };
       case 'endTurn':
         return { endTurn: (g, u) => act(g, u) };
+      case 'nextEnd':
+        // Una volta sola: alla fine del turno dopo quello in cui è arrivata.
+        return { endTurn: (g, u) => (g.s.turn === u.arrivedTurn + 1 ? act(g, u) : undefined) };
       case 'startTurn':
         return { startTurn: (g, u) => act(g, u) };
       case 'gameEnd':
@@ -306,14 +311,14 @@ function gate(part: ZoneEffect): ZoneEffect {
   const ok = (g: G, u: Unit) => objDone(g, u.side, u.code);
   const okSide = (g: G, side: Side, code: string) => objDone(g, side, code);
   const out: ZoneEffect & { flagsAfter?: boolean } = { ...part };
-  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'blocksEnter', 'pins'] as const;
+  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'blocksEnter', 'pins', 'grantsMove'] as const;
   for (const k of unitHooks) {
     const f = part[k] as UnitHook | undefined;
     if (!f) continue;
     const fallback = k === 'guardLoss' ? (_g: G, _u: Unit, _t: Unit, d: number) => d : undefined;
     (out as Record<string, unknown>)[k] = (g: G, u: Unit, ...rest: unknown[]) => {
       if (ok(g, u)) return (f as (...a: unknown[]) => unknown)(g, u, ...rest);
-      return fallback ? (fallback as (...a: unknown[]) => unknown)(g, u, ...rest) : k === 'tieBreak' ? null : k === 'guard' || k === 'hides' || k === 'blocksEnter' || k === 'pins' ? false : undefined;
+      return fallback ? (fallback as (...a: unknown[]) => unknown)(g, u, ...rest) : k === 'tieBreak' ? null : k === 'guard' || k === 'hides' || k === 'blocksEnter' || k === 'pins' || k === 'grantsMove' ? false : undefined;
     };
   }
   if (part.canActivate) {
@@ -413,6 +418,8 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
   if (blocksEnter.length) fx.blocksEnter = (g, self, side, zone) => blocksEnter.some((f) => f(g, self, side, zone));
   const pins = all('pins');
   if (pins.length) fx.pins = (g, self, u) => pins.some((f) => f(g, self, u));
+  const grantsMove = all('grantsMove');
+  if (grantsMove.length) fx.grantsMove = (g, self, u) => grantsMove.some((f) => f(g, self, u));
   const tieBreak = all('tieBreak');
   if (tieBreak.length)
     fx.tieBreak = (g, self, z) => {
@@ -430,7 +437,10 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
     if (p.capOpponents !== undefined) fx.capOpponents = Math.min(fx.capOpponents ?? Infinity, p.capOpponents);
     if (p.doublesOngoing) fx.doublesOngoing = true;
     if (p.doublesArrive) fx.doublesArrive = true;
-    if (p.movable) fx.movable = p.movable === 'each' || fx.movable === 'each' ? 'each' : 'once';
+    if (p.movable) {
+      const rank = { once: 1, twice: 2, each: 3 } as const;
+      if (!fx.movable || rank[p.movable] > rank[fx.movable]) fx.movable = p.movable;
+    }
     if (p.fixed) fx.fixed = true;
     if ((p as { flagsAfter?: boolean }).flagsAfter) fx.flagsAfter = true;
   }
