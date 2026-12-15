@@ -450,6 +450,7 @@ export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolea
     log(g, '{0} è protetta e non viene eliminata.', [u]);
     return false;
   }
+  const pres = presenceOf(g, u);
   removeUnit(g, u);
   if (u.code) {
     const sd = g.s.sides[u.owner];
@@ -460,7 +461,7 @@ export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolea
   }
   if (by !== null && by !== u.side) g.s.sides[by].foesEliminated++;
   log(g, '{0} viene eliminata.', [u]);
-  emit(g, { type: 'eliminated', unit: u, zone: u.zone, side: u.side, by });
+  emit(g, { type: 'eliminated', unit: u, zone: u.zone, side: u.side, by, pres });
   emit(g, { type: 'left', unit: u, zone: u.zone, side: u.side, by });
   return true;
 }
@@ -851,7 +852,7 @@ export function drawAt(g: G, side: Side, index: number, from: Side = side, start
   if (g.s.turn >= 1) sd.drawn++;
   for (const u of g.s.units) if (u.side === side) u.data.drawnSince = (u.data.drawnSince ?? 0) + 1;
   fxCode(g, code)?.drawn?.(g, side, hc);
-  emit(g, { type: 'drawn', side, code, start });
+  emit(g, { type: 'drawn', side, code, start, pres: card(g, code).presence + t.p });
   return hc;
 }
 
@@ -904,7 +905,7 @@ export function discardFromHand(g: G, side: Side, hid: number, by: Side | null):
   noteDiscard(g, side);
   log(g, `${side === 0 ? 'A' : 'B'} scarta ${card(g, hc.code).name}.`, undefined, side);
   fxCode(g, hc.code)?.discarded?.(g, side, hc.code, 'hand');
-  emit(g, { type: 'discarded', side, code: hc.code, by, fromWhere: 'hand' });
+  emit(g, { type: 'discarded', side, code: hc.code, by, fromWhere: 'hand', pres: card(g, hc.code).presence + hc.presMod });
   return true;
 }
 
@@ -917,14 +918,14 @@ export function discardFromDeck(g: G, side: Side, n: number, by: Side | null) {
 export function discardDeckAt(g: G, side: Side, index: number, by: Side | null) {
   const sd = g.s.sides[side];
   if (index < 0 || index >= sd.deck.length) return;
-  const { code } = takeFromDeck(g, side, index);
+  const { code, p } = takeFromDeck(g, side, index);
   const ci = sd.createdDeck.indexOf(code);
   if (ci >= 0) sd.createdDeck.splice(ci, 1);
   sd.discard.push(code);
   noteGone(g, side, code);
   noteDiscard(g, side);
   fxCode(g, code)?.discarded?.(g, side, code, 'deck');
-  emit(g, { type: 'discarded', side, code, by, fromWhere: 'deck' });
+  emit(g, { type: 'discarded', side, code, by, fromWhere: 'deck', pres: card(g, code).presence + p });
 }
 
 export function addChargeNext(g: G, side: Side, n: number, turns = 1) {

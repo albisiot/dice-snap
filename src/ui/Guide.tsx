@@ -280,6 +280,12 @@ export function Guide({ compact }: { compact?: boolean }) {
             carta della tua mano o del tuo mazzo entra subito in un rione, di solito senza il suo «All'arrivo».
           </li>
           <li>
+            <b>X uguale all'{W.pres} di una carta</b>: dare o togliere {W.pres}, mettere pedine o rinforzare le carte in mano può valere
+            X invece di un numero. X è l'{W.pres} di questa carta, quella della carta che fa scattare l'effetto, oppure quella delle carte
+            eliminate o scartate dall'effetto prima: «Elimina le tue altre carte qui. Se lo fai, +X {W.pres} a questa carta, dove X è
+            l'{W.pres} totale delle carte eliminate».
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

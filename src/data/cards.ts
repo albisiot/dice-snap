@@ -778,4 +778,27 @@ export const CARDS: CardDef[] = [
   c('V73', 'Portinaia del Teatro', 'Fa entrare chi vuole', 'neutral', 2, [4, 5, 4, 6, 6, 7, 6, 4, 4, 3, 5, 5], 4, 3,
     [e('put_from', { src: 'hand_deck', which: 'random', hf: 'cost_le', hn: 2, where: 'other' })],
     'Conosce tutte le porte di servizio. Una comparsa entra in scena e nessuno ha visto il biglietto.'),
+
+  // Quantità uguale all'Influenza di una carta.
+  c('C73', 'Fabbro dei Rintocchi', 'Colpisce quanto pesa', 'hero', 3, [7, 4, 7, 4, 6, 5, 5, 3, 4, 6, 6, 3], 3, 3,
+    [e('take', { target: 'foe_strongest_here', amtOf: 'self' })],
+    'Batte il martello una volta sola, con tutto il peso che ha. Il colpo si sente fino all’ultima casa del rione.'),
+  c('C74', 'Sarta delle Sagome', 'Taglia una sé stessa', 'hero', 2, [3, 6, 4, 6, 6, 7, 5, 5, 4, 3, 6, 6], 2, 2,
+    [e('tokens', { n: 1, amtOf: 'self', where: 'other', name: 'Ombra' })],
+    'Ritaglia la propria sagoma nella stoffa e la manda in un’altra piazza. Da lontano nessuno le distingue.'),
+  c('B74', 'Ingordo della Taverna', 'Mangia per tre', 'villain', 3, [8, 3, 8, 3, 5, 4, 5, 2, 3, 6, 3, 3], 3, 3,
+    [e('eliminate', { target: 'own_all_here' }), e('give', { target: 'self', amtOf: 'prev_elim' }, { link: 'then' })],
+    'Si siede al tavolo dei suoi compari e, quando si alza, il tavolo è vuoto. Lui no.'),
+  c('B75', 'Banchiere della Notte', "Si prende l'ultima moneta", 'villain', 4, [4, 5, 5, 7, 7, 7, 6, 6, 6, 4, 4, 6], 4, 3,
+    [
+      e('discard_own', { which: 'strong' }, { on: 'gameEnd' }),
+      e('give', { target: 'self', amtOf: 'prev_disc' }, { on: 'gameEnd', link: 'then' }),
+    ],
+    'Apre la cassa solo a mezzanotte, quando i conti sono chiusi. Quello che ci metti dentro non lo rivedi più.'),
+  c('V74', 'Capocomico Errante', 'Chi sta dietro cresce', 'neutral', 3, [4, 5, 5, 6, 6, 7, 6, 5, 5, 3, 5, 4], 3, 4,
+    [e('o_buff', { scope: 'here', amtOf: 'self', filter: 'all', tf: 'back' })],
+    'Sta in prima fila e presta la voce a chi recita dietro di lui. Più forte grida, più forte rispondono.'),
+  c('V75', 'Postino delle Buone Nuove', 'Ogni lettera pesa di più', 'neutral', 2, [4, 7, 5, 5, 6, 7, 6, 4, 4, 3, 4, 5], 2, 2,
+    [e('hand_boost', { which: 'last', amtOf: 'self' }, { on: 'own_draw' })],
+    'Ogni lettera che consegna sembra più pesante di quando l’ha presa. Dentro c’è sempre una buona notizia.'),
 ];

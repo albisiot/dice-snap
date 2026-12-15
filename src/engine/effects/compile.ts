@@ -461,14 +461,21 @@ function traced(g: G, self: Unit, run: () => void): { did: boolean; hits: number
     rt.traceDepth = oldDepth;
   }
   if (oldTrace && oldDepth === rt.depth) oldTrace.push(...trace);
-  const units = new Set<number>();
+  const units = new Map<number, PrevHit>();
   const prev: PrevHit[] = [];
   for (const e of trace) {
     if (e.unit) {
-      if (e.unit.uid === self.uid || units.has(e.unit.uid)) continue;
-      units.add(e.unit.uid);
-      prev.push({ uid: e.unit.uid, code: e.unit.code ?? '', side: e.unit.side });
-    } else if (e.code) prev.push({ code: e.code, side: e.side });
+      if (e.unit.uid === self.uid) continue;
+      const old = units.get(e.unit.uid);
+      // Una carta colpita più volte conta una volta; se alla fine è stata eliminata, conta come eliminata.
+      if (old) {
+        if (e.type === 'eliminated') Object.assign(old, { how: 'eliminated', pres: e.pres });
+        continue;
+      }
+      const h: PrevHit = { uid: e.unit.uid, code: e.unit.code ?? '', side: e.unit.side, how: e.type, pres: e.pres };
+      units.set(e.unit.uid, h);
+      prev.push(h);
+    } else if (e.code) prev.push({ code: e.code, side: e.side, how: e.type, pres: e.pres });
   }
   return { did: trace.length > 0 || signature(g) !== before, hits: prev.length, prev };
 }

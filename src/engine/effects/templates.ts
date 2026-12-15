@@ -894,7 +894,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'take',
     moment: 'arrive',
     label: `Toglie ${W.pres}`,
-    params: [en('target', 'A chi', [...TARGETS_FOE, ...targetOpts(['all_here', 'all_any', 'own_all_here'])], 'foe_strongest_here'), int('amount', 'Quanto', 1, 6, 2), COND()],
+    params: [en('target', 'A chi', [...TARGETS_FOE, ...targetOpts(['all_here', 'all_any', 'own_all_here', 'self'])], 'foe_strongest_here'), int('amount', 'Quanto', 1, 6, 2), COND()],
     text: (p) => `${condPrefix(str(p, 'cond'))}−${num(p, 'amount')} ${W.pres} ${a_(TL(p.target))}.`,
     act: (p) => (g, self, ev) => {
       if (!cond(g, self, str(p, 'cond'))) return;
@@ -1731,7 +1731,8 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
     label: 'Rinforza (o indebolisce) le tue carte',
     params: [
       en('scope', 'Dove', ZONE_SCOPES),
-      int('amount', 'Quanto', -3, 4, 1),
+      en('amtOf', 'Quantità', o([['n', 'un numero fisso (N)'], ['self', `l'${W.pres} di questa carta`]]), 'n'),
+      { ...int('amount', 'Quanto', -3, 4, 1), showIf: (p) => (str(p, 'amtOf') || 'n') === 'n' },
       en(
         'filter',
         'Quali',
@@ -1756,10 +1757,14 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
         created: 'Le tue carte create (pedine comprese)',
       }[str(p, 'filter')];
       const where = SCOPE_TEXT[str(p, 'scope')];
+      if (str(p, 'amtOf') === 'self') return `${what}${groupFilter(p)} ${where} hanno +X ${W.pres}, dove X è l'${W.pres} di questa carta.`;
       return `${what}${groupFilter(p)} ${where} hanno ${signed(num(p, 'amount'))} ${W.pres}.`;
     },
     build: (p) => ({
       ongoing: (g, self, add) => {
+        // «La sua Influenza»: quella scritta con i bonus, senza gli effetti «Sempre» (così niente si insegue).
+        const amount = str(p, 'amtOf') === 'self' ? Math.max(0, baseOf(g, self)) : num(p, 'amount');
+        if (amount === 0) return;
         const f = str(p, 'filter');
         const fam = self.code ? familyOf(card(g, self.code).stats) : null;
         const fac = self.code ? card(g, self.code).faction : null;
@@ -1771,7 +1776,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
           if (f === 'cheap' && (!u.code || card(g, u.code).cost > 2)) continue;
           if (f === 'created' && u.code && !u.data.created) continue;
           if (!unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), (x) => baseOf(g, x))) continue;
-          add(u, num(p, 'amount'));
+          add(u, amount);
         }
       },
     }),
@@ -4325,7 +4330,93 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
  * Ogni modello con un bersaglio riceve il filtro («Solo carte…»); ogni modello d'azione, «Sempre» o
  * «Fine partita» senza una sua condizione riceve la condizione. Testo e motore si aggiornano da soli.
  */
+// ---------- Quantità uguale all'Influenza di una carta ----------
+
+const AMT_OF: [string, string][] = [
+  ['n', 'un numero fisso (N)'],
+  ['self', `l'${W.pres} di questa carta`],
+  ['event', `l'${W.pres} della carta che fa scattare l'effetto`],
+  ['prev', `l'${W.pres} delle carte colpite dall'effetto prima`],
+  ['prev_elim', `l'${W.pres} delle carte eliminate dall'effetto prima`],
+  ['prev_disc', `l'${W.pres} delle carte scartate dall'effetto prima`],
+  ['elim_all', `l'${W.pres} scritta di tutte le carte eliminate`],
+];
+const AMT_TEXT: Record<string, string> = {
+  self: `l'${W.pres} di questa carta`,
+  event: `l'${W.pres} di quella carta`,
+  prev: `l'${W.pres} totale delle carte colpite`,
+  prev_elim: `l'${W.pres} totale delle carte eliminate`,
+  prev_disc: `l'${W.pres} totale delle carte scartate`,
+  elim_all: `l'${W.pres} scritta di tutte le carte eliminate in questa partita`,
+};
+/** Il parametro che diventa «X» in ogni modello che può usare l'Influenza di una carta. */
+const AMT_KEYS: Record<string, string> = { give: 'amount', take: 'amount', tokens: 'pres', hand_boost: 'amount', return_own: 'pres' };
+/** Quanto vale X: l'Influenza della carta indicata (mai sotto 0). */
+export function amountOf(g: G, self: Unit, ev: Ev | undefined, src: string): number {
+  const live = (uid: number | undefined) => (uid === undefined ? undefined : findUnit(g, uid));
+  switch (src) {
+    case 'self':
+      return Math.max(0, g.s.units.includes(self) ? presenceOf(g, self) : self.base + self.bonus);
+    case 'event': {
+      const u = live(ev?.unit?.uid);
+      if (u) return Math.max(0, presenceOf(g, u));
+      if (ev?.unit) return Math.max(0, ev.pres ?? ev.unit.base + ev.unit.bonus);
+      return Math.max(0, ev?.pres ?? (ev?.code ? (g.db.cards[ev.code]?.presence ?? 0) : 0));
+    }
+    case 'prev':
+    case 'prev_elim':
+    case 'prev_disc': {
+      let sum = 0;
+      for (const h of g.rt.prev) {
+        if (src === 'prev_elim' && h.how !== 'eliminated') continue;
+        if (src === 'prev_disc' && h.how !== 'discarded') continue;
+        const u = live(h.uid);
+        sum += Math.max(0, u ? presenceOf(g, u) : (h.pres ?? g.db.cards[h.code]?.presence ?? 0));
+      }
+      return sum;
+    }
+    case 'elim_all':
+      return g.s.sides.reduce((a, sd) => a + sd.eliminated.reduce((b, c) => b + Math.max(0, g.db.cards[c]?.presence ?? 0), 0), 0);
+  }
+  return 0;
+}
+/** Aggiunge «Quantità» (un numero o l'Influenza di una carta, con un massimo) ai modelli di AMT_KEYS. */
+function withAmountOf(t: TemplateDef) {
+  const key = AMT_KEYS[t.id];
+  const i = t.params.findIndex((d) => d.key === key);
+  if (!key || !t.act || i < 0) return;
+  const d = t.params[i];
+  const old = d.showIf;
+  const isN = (p: P) => (str(p, 'amtOf') || 'n') === 'n';
+  t.params.splice(
+    i,
+    1,
+    en('amtOf', 'Quantità', o(AMT_OF), 'n'),
+    { ...d, showIf: (p) => isN(p) && (!old || old(p)) },
+    { ...int('amtMax', 'X al massimo (0 = senza limite)', 0, 20, 0), showIf: (p) => !isN(p) },
+  );
+  const act = t.act;
+  const text = t.text;
+  t.act = (p) => {
+    if (isN(p)) return act(p);
+    const src = str(p, 'amtOf');
+    const max = num(p, 'amtMax');
+    return (g, self, ev) => {
+      const x = amountOf(g, self, ev, src);
+      act({ ...p, [key]: max > 0 ? Math.min(x, max) : x })(g, self, ev);
+    };
+  };
+  t.text = (p) => {
+    if (isN(p)) return text(p);
+    const s = text({ ...p, [key]: 7777 }).replace(/7777/g, 'X');
+    const max = num(p, 'amtMax');
+    const tail = `, dove X è ${AMT_TEXT[str(p, 'amtOf')] ?? 'X'}${max > 0 ? ` (al massimo ${max})` : ''}`;
+    return s.endsWith('.') ? `${s.slice(0, -1)}${tail}.` : `${s}${tail}`;
+  };
+}
+
 function enhance(t: TemplateDef) {
+  withAmountOf(t);
   const ti = t.params.findIndex((d) => d.key === 'target');
   if (t.act && ti >= 0) {
     t.params.splice(ti + 1, 0, ...FILTER_PARAMS());

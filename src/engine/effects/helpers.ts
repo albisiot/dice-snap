@@ -936,6 +936,8 @@ export const COUNTS: Opt[] = [
   { v: 'stealers', label: `tua carta che ha rubato ${W.pres}` },
   { v: 'discard_turns', label: 'turno in cui hai scartato almeno una carta' },
   { v: 'foe_discarded', label: "carta che l'avversario ha scartato in questa partita" },
+  { v: 'elim_pres', label: `punto di ${W.pres} scritta delle carte eliminate, tue e avversarie` },
+  { v: 'discard_pres', label: `punto di ${W.pres} scritta delle carte nei tuoi scarti` },
 ];
 
 /** I conteggi delle azioni: quelli di sempre più le carte colpite dall'effetto prima («se lo fai»). */
@@ -962,6 +964,10 @@ export function count(g: G, self: Unit, key: string): number {
       return s.units.filter((u) => u.side === foe).length;
     case 'own_elim':
       return s.sides[mine].eliminated.length;
+    case 'elim_pres':
+      return s.sides.reduce((a, sd) => a + sd.eliminated.reduce((b, c) => b + Math.max(0, g.db.cards[c]?.presence ?? 0), 0), 0);
+    case 'discard_pres':
+      return s.sides[mine].discard.reduce((b, c) => b + Math.max(0, g.db.cards[c]?.presence ?? 0), 0);
     case 'foe_elim':
       return s.sides[mine].foesEliminated;
     case 'discard':

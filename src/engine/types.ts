@@ -343,6 +343,8 @@ export interface Ev {
   /** true se la carta è stata giocata dalla mano (non creata o messa in gioco da un effetto). */
   played?: boolean;
   fromWhere?: 'hand' | 'deck';
+  /** L'Influenza della carta in quel momento (eliminata, scartata, pescata). */
+  pres?: number;
 }
 
 // ---------- Effetti compilati ----------
@@ -442,6 +444,9 @@ export interface PrevHit {
   uid?: number;
   code: string;
   side?: Side;
+  /** Che cosa le è successo (eliminated, discarded, lost…) e l'Influenza che aveva quando è uscita. */
+  how?: string;
+  pres?: number;
 }
 
 export interface Db {
