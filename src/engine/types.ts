@@ -225,6 +225,9 @@ export interface SideState {
   lastPlayed?: string;
   /** Tue carte che hanno rubato Influenza («u» + uid in gioco, «c» + codice fuori dal tabellone). */
   stealers?: string[];
+  /** L'ultimo turno in cui ha scartato e in quanti turni ha scartato. */
+  discardTurn?: number;
+  discardTurns?: number;
   /**
    * Modifiche alle carte ancora nel mazzo (Costo e Influenza), per codice: la k-esima copia dall'alto
    * ha la k-esima modifica. Quando la carta esce dal mazzo la modifica va con lei.
@@ -426,6 +429,8 @@ export interface Runtime {
   prev: PrevHit[];
   /** Eventi dentro altri Eventi (un Evento che ne mette in gioco un altro): al massimo 3 di fila. */
   eventDepth?: number;
+  /** Azioni «Allo scarto» dentro altre azioni «Allo scarto»: al massimo 3 di fila. */
+  discardDepth?: number;
 }
 
 export interface PrevHit {

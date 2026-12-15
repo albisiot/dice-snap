@@ -378,6 +378,7 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'ongoing', label: 'con un effetto «Sempre»' },
   { v: 'arrive', label: "con un «All'arrivo»" },
   { v: 'endturn', label: 'con un effetto «A fine turno»' },
+  { v: 'discard_fx', label: 'con un effetto «Allo scarto»' },
   { v: 'no_fx', label: 'senza effetto (pedine comprese)' },
   { v: 'created', label: 'create (pedine comprese)' },
   { v: 'token', label: 'solo pedine' },
@@ -416,6 +417,8 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return "con un «All'arrivo»";
     case 'endturn':
       return 'con un effetto «A fine turno»';
+    case 'discard_fx':
+      return 'con un effetto «Allo scarto»';
     case 'no_fx':
       return 'senza effetto';
     case 'event':
@@ -442,6 +445,7 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
   if (!fx) return false;
   if (kind === 'arrive') return !!fx.arrive;
   if (kind === 'endturn') return !!fx.endTurn;
+  if (kind === 'discard_fx') return !!fx.discarded;
   return !!(
     fx.ongoing ||
     fx.zoneBonus ||
@@ -490,6 +494,7 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
     case 'ongoing':
     case 'arrive':
     case 'endturn':
+    case 'discard_fx':
       return fxHas(fxOf(g, u), kind);
     case 'no_fx':
       return !u.code || u.silenced || !card(g, u.code).effects.some((e) => e.template !== 'none');
@@ -534,6 +539,7 @@ export function codePasses(g: G, code: string, kind: string, n: number): boolean
     case 'ongoing':
     case 'arrive':
     case 'endturn':
+    case 'discard_fx':
       return fxHas(g.db.fx[code] ?? null, kind);
     case 'no_fx':
       return !c.effects.some((e) => e.template !== 'none');
@@ -639,6 +645,7 @@ export const CONDITIONS: Opt[] = [
   { v: 'costs_diff_here', label: 'se qui hai almeno 2 carte, tutte di Costo diverso' },
   { v: 'foe_discarded_any', label: "se l'avversario ha scartato almeno una carta in questa partita" },
   { v: 'stole_any', label: `se una tua carta ha rubato ${W.pres} in questa partita` },
+  { v: 'discarded_now', label: 'se in questo turno hai scartato una carta' },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
@@ -861,6 +868,8 @@ export function cond(g: G, self: Unit, key: string): boolean {
     }
     case 'foe_discarded_any':
       return s.sides[foe].discarded > 0;
+    case 'discarded_now':
+      return s.sides[mine].discardTurn === s.turn;
     case 'stole_any':
       return (s.sides[mine].stealers ?? []).length > 0;
   }
@@ -925,6 +934,8 @@ export const COUNTS: Opt[] = [
   { v: 'hit_any', label: `carta in gioco a cui è stata tolta ${W.pres}` },
   { v: 'foe_deck', label: "carta nel mazzo dell'avversario" },
   { v: 'stealers', label: `tua carta che ha rubato ${W.pres}` },
+  { v: 'discard_turns', label: 'turno in cui hai scartato almeno una carta' },
+  { v: 'foe_discarded', label: "carta che l'avversario ha scartato in questa partita" },
 ];
 
 /** I conteggi delle azioni: quelli di sempre più le carte colpite dall'effetto prima («se lo fai»). */
@@ -1067,6 +1078,10 @@ export function count(g: G, self: Unit, key: string): number {
       return s.sides[foe].deck.length;
     case 'stealers':
       return (s.sides[mine].stealers ?? []).length;
+    case 'discard_turns':
+      return s.sides[mine].discardTurns ?? 0;
+    case 'foe_discarded':
+      return s.sides[foe].discarded;
   }
   return 0;
 }

@@ -875,13 +875,23 @@ export function addToHand(
   return hc;
 }
 
+/** Conta lo scarto: quante carte e in quanti turni diversi. */
+function noteDiscard(g: G, side: Side) {
+  const sd = g.s.sides[side];
+  sd.discarded++;
+  if (sd.discardTurn !== g.s.turn) {
+    sd.discardTurn = g.s.turn;
+    sd.discardTurns = (sd.discardTurns ?? 0) + 1;
+  }
+}
+
 export function discardFromHand(g: G, side: Side, hid: number, by: Side | null): boolean {
   const sd = g.s.sides[side];
   const i = sd.hand.findIndex((h) => h.hid === hid);
   if (i < 0) return false;
   const [hc] = sd.hand.splice(i, 1);
   sd.discard.push(hc.code);
-  sd.discarded++;
+  noteDiscard(g, side);
   log(g, `${side === 0 ? 'A' : 'B'} scarta ${card(g, hc.code).name}.`, undefined, side);
   fxCode(g, hc.code)?.discarded?.(g, side, hc.code, 'hand');
   emit(g, { type: 'discarded', side, code: hc.code, by, fromWhere: 'hand' });
@@ -901,7 +911,7 @@ export function discardDeckAt(g: G, side: Side, index: number, by: Side | null) 
   const ci = sd.createdDeck.indexOf(code);
   if (ci >= 0) sd.createdDeck.splice(ci, 1);
   sd.discard.push(code);
-  sd.discarded++;
+  noteDiscard(g, side);
   fxCode(g, code)?.discarded?.(g, side, code, 'deck');
   emit(g, { type: 'discarded', side, code, by, fromWhere: 'deck' });
 }

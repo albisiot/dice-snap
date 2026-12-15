@@ -266,6 +266,14 @@ export function Guide({ compact }: { compact?: boolean }) {
             sinistra o a destra.
           </li>
           <li>
+            <b>Scartare</b>: puoi scartare dalla tua mano la carta più debole, la prima arrivata, una a tua scelta o tutta la mano,
+            anche solo fra le carte con un filtro (Costo pari, solo Eventi, con un effetto «Allo scarto»…), e poi prendere al loro posto
+            carte dello stesso Costo o pescarne altrettante. Anche l'avversario, o tutti e due, possono scartare con un filtro. Con
+            «Se lo fai» lo scarto diventa un prezzo: «Scarti una carta a tua scelta. Se lo fai, …». «Allo scarto» una carta può
+            entrare in gioco dove hai meno {W.pres}, tornare in mano più forte o più economica, mettere copie di sé in mano, oppure
+            togliere {W.pres} divisa fra le carte avversarie, dare {W.dice}, far pescare, riempire la mano o scartarne un'altra.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

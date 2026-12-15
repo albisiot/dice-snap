@@ -26,6 +26,7 @@ import {
   discardFromDeck,
   discardFromHand,
   drawCard,
+  makeUnit,
   eliminate,
   exile,
   familyOf,
@@ -193,7 +194,7 @@ function artic(prep: 'di' | 'a', t: string): string {
 const di = (t: string) => artic('di', t);
 const a_ = (t: string) => artic('a', t);
 /** Filtri sulle carte non ancora in gioco (in mano, nel mazzo, la prossima giocata): niente linea né bonus. */
-const CODE_FILTER_KEYS = ['none', 'cost_le', 'cost_ge', 'cost_eq', 'cost_even', 'cost_odd', 'pres_le', 'pres_ge', 'ongoing', 'arrive', 'endturn', 'no_fx', 'created'];
+const CODE_FILTER_KEYS = ['none', 'cost_le', 'cost_ge', 'cost_eq', 'cost_even', 'cost_odd', 'pres_le', 'pres_ge', 'ongoing', 'arrive', 'endturn', 'discard_fx', 'no_fx', 'created'];
 const NEXT_FILTERS = TARGET_FILTERS.filter((f) => CODE_FILTER_KEYS.includes(f.v));
 /** Per le carte in mano e nel mazzo anche «solo Eventi» e «niente Eventi» («la prossima carta» vale solo per i personaggi). */
 const KIND_FILTERS: Opt[] = [
@@ -352,15 +353,19 @@ function pickHand(g: G, side: Side, which: string, filter?: (h: HandCard) => boo
       return hand.filter((h) => h.created);
     case 'last':
       return [hand[hand.length - 1]];
+    case 'first':
+      return [hand[0]];
     case 'random':
       return [atRandom(g, hand)!];
     case 'costly':
       return [hand.reduce((a, b) => (costOf(b) > costOf(a) ? b : a))];
     case 'cheap':
       return [hand.reduce((a, b) => (costOf(b) < costOf(a) ? b : a))];
-    case 'strong': {
+    case 'strong':
+    case 'weak': {
       const presOf = (h: HandCard) => card(g, h.code).presence + h.presMod;
-      return [hand.reduce((a, b) => (presOf(b) > presOf(a) ? b : a))];
+      const hi = which === 'strong';
+      return [hand.reduce((a, b) => ((hi ? presOf(b) > presOf(a) : presOf(b) < presOf(a)) ? b : a))];
     }
   }
   return [];
@@ -407,11 +412,13 @@ const HAND_WHICH = o([
   ['costly', 'la carta più costosa'],
   ['cheap', 'la carta più economica'],
   ['strong', `la carta con più ${W.pres}`],
+  ['weak', `la carta con meno ${W.pres}`],
+  ['first', 'la prima carta arrivata in mano'],
   ['last', "l'ultima carta arrivata in mano"],
   ['created', 'le carte create'],
 ]);
 /** Le scelte con cui ha senso dire «quante» (le altre prendono già tutte le carte). */
-const HAND_K = ['random', 'costly', 'cheap', 'strong', 'last'];
+const HAND_K = ['random', 'costly', 'cheap', 'strong', 'weak', 'first', 'last'];
 /** Quali carte della mano, quante e con quale filtro. */
 const HAND_PARAMS = (def = 'random'): ParamDef[] => [
   en('which', 'Quali', HAND_WHICH, def),
@@ -453,6 +460,10 @@ function pickHandP(g: G, side: Side, p: P): HandCard[] {
       return hand.slice().sort((a, b) => cost(a) - cost(b)).slice(0, k);
     case 'strong':
       return hand.slice().sort((a, b) => pres(b) - pres(a)).slice(0, k);
+    case 'weak':
+      return hand.slice().sort((a, b) => pres(a) - pres(b)).slice(0, k);
+    case 'first':
+      return hand.slice(0, k);
     case 'last':
       return hand.slice(-k).reverse();
   }
@@ -468,7 +479,15 @@ function handText(p: P, side: 'own' | 'foe'): { t: string; pl: boolean } {
   const f = hf && hf !== 'none' ? ` ${filterPhrase(hf, num(p, 'hn'), pl)}` : '';
   const core =
     k > 1
-      ? { random: `${k} carte a caso`, costly: `le ${k} carte più costose`, cheap: `le ${k} carte più economiche`, strong: `le ${k} carte con più ${W.pres}`, last: `le ultime ${k} carte arrivate` }[w]
+      ? {
+          random: `${k} carte a caso`,
+          costly: `le ${k} carte più costose`,
+          cheap: `le ${k} carte più economiche`,
+          strong: `le ${k} carte con più ${W.pres}`,
+          weak: `le ${k} carte con meno ${W.pres}`,
+          first: `le prime ${k} carte arrivate`,
+          last: `le ultime ${k} carte arrivate`,
+        }[w]
       : {
           all: 'le carte',
           created: 'le carte create',
@@ -476,12 +495,110 @@ function handText(p: P, side: 'own' | 'foe'): { t: string; pl: boolean } {
           costly: 'la carta più costosa',
           cheap: 'la carta più economica',
           strong: `la carta con più ${W.pres}`,
+          weak: `la carta con meno ${W.pres}`,
+          first: 'la prima carta arrivata',
           last: "l'ultima carta arrivata",
         }[w];
   return { t: `${core ?? 'le carte'}${f} ${owner}`, pl };
 }
 const limitFilter = (max: number) => (u: Unit, b: { pres: Map<number, number> }) => max <= 0 || (b.pres.get(u.uid) ?? 0) <= max;
 const costFilter = (g: G, max: number) => (u: Unit) => max <= 0 || !u.code || card(g, u.code).cost <= max;
+
+// ---------- Scartare dalla mano ----------
+
+/** «Allo scarto: entra in gioco…» dove. */
+const D_WHERE: [string, string][] = [
+  ['random', 'in un rione a caso'],
+  ['weakest', `nel rione dove hai meno ${W.pres}`],
+  ['emptiest', 'nel rione dove hai meno carte'],
+  ['center', 'nel rione centrale'],
+];
+/** «Allo scarto» la carta non è in gioco: i bersagli sono tutti fuori da «qui». */
+const D_OWN_TARGETS: [string, string][] = [
+  ['own_random_any', 'una tua carta a caso in gioco'],
+  ['own_choose_any', 'una tua carta in gioco a tua scelta'],
+  ['own_weakest_each', 'la tua carta più debole in ogni rione'],
+  ['own_all', 'tutte le tue carte in gioco'],
+];
+const D_FOE_TARGETS: [string, string][] = [
+  ['foe_random_any', 'una carta avversaria a caso'],
+  ['foe_strongest_any', 'la carta avversaria più forte'],
+  ['foe_weakest_any', 'la carta avversaria più debole'],
+  ['foe_choose_any', 'una carta avversaria a tua scelta'],
+  ['foe_all', 'tutte le carte avversarie'],
+];
+const D_ACTIONS: [string, string][] = [
+  ['give', `+N ${W.pres} a tue carte in gioco`],
+  ['take', `−N ${W.pres} a carte avversarie`],
+  ['split', `−N ${W.pres} divisa a caso fra le carte avversarie`],
+  ['charge', `+N ${W.dice} nel prossimo turno`],
+  ['draw', 'peschi N carte'],
+  ['create', 'N carte a caso in mano'],
+  ['fill', 'riempie la tua mano di carte a caso'],
+  ['foe_discard', "l'avversario scarta N carte a caso"],
+  ['chain', 'scarti altre N carte con «Allo scarto»'],
+];
+
+const OWN_DISCARD_WHICH: [string, string][] = [
+  ['random', 'a caso'],
+  ['costly', 'la più costosa'],
+  ['cheap', 'la più economica'],
+  ['strong', `quella con più ${W.pres}`],
+  ['weak', `quella con meno ${W.pres}`],
+  ['first', 'la prima arrivata in mano'],
+  ['last', "l'ultima arrivata in mano"],
+  ['choose', 'a tua scelta'],
+  ['all', 'tutte'],
+];
+const OWN_DISCARD_ONE: Record<string, string> = {
+  random: 'una carta a caso dalla tua mano',
+  costly: 'la carta più costosa della tua mano',
+  cheap: 'la carta più economica della tua mano',
+  strong: `la carta con più ${W.pres} della tua mano`,
+  weak: `la carta con meno ${W.pres} della tua mano`,
+  first: 'la prima carta arrivata nella tua mano',
+  last: "l'ultima carta arrivata nella tua mano",
+  choose: 'una carta a tua scelta dalla tua mano',
+};
+const OWN_DISCARD_MANY: Record<string, string> = {
+  random: 'a caso',
+  costly: 'le più costose',
+  cheap: 'le più economiche',
+  strong: `quelle con più ${W.pres}`,
+  weak: `quelle con meno ${W.pres}`,
+  first: 'le prime arrivate',
+  last: 'le ultime arrivate',
+  choose: 'a tua scelta',
+};
+const FOE_DISCARD_WHICH = OWN_DISCARD_WHICH.filter(([k]) => k !== 'choose' && k !== 'all');
+const FOE_DISCARD_ONE: Record<string, string> = {
+  random: 'una carta a caso dalla mano',
+  costly: 'la sua carta più costosa dalla mano',
+  cheap: 'la sua carta più economica dalla mano',
+  strong: `la sua carta con più ${W.pres} dalla mano`,
+  weak: `la sua carta con meno ${W.pres} dalla mano`,
+  first: 'la prima carta arrivata nella sua mano',
+  last: "l'ultima carta arrivata nella sua mano",
+};
+const FOE_DISCARD_MANY: Record<string, string> = {
+  random: 'a caso',
+  costly: 'le più costose',
+  cheap: 'le più economiche',
+  strong: `quelle con più ${W.pres}`,
+  weak: `quelle con meno ${W.pres}`,
+  first: 'le prime arrivate',
+  last: 'le ultime arrivate',
+};
+/** Il filtro delle carte da scartare: «Solo carte…» e il suo N. */
+const DISCARD_FILTER_PARAMS = (): ParamDef[] => [
+  en('hf', 'Solo carte…', HAND_FILTERS, 'none'),
+  { ...int('hn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'hf')) },
+];
+const discardFilter = (p: P, plural: boolean) => {
+  const hf = str(p, 'hf');
+  return hf && hf !== 'none' ? ` ${filterPhrase(hf, num(p, 'hn'), plural)}` : '';
+};
+const discardKeep = (g: G, p: P) => (h: HandCard) => handPasses(g, h, str(p, 'hf'), num(p, 'hn'));
 
 // =====================================================================
 // Modelli d'azione (All'arrivo, oppure con `on` in altri momenti)
@@ -626,16 +743,31 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'discard_foe',
     moment: 'arrive',
     label: 'Fa scartare carte',
-    params: [int('n', 'Quante', 1, 3, 1), en('which', 'Quale', o([['random', 'a caso'], ['costly', 'la più costosa'], ['cheap', 'la più economica']])), COND()],
-    text: (p) =>
-      `${condPrefix(str(p, 'cond'))}${condPrefix(str(p, 'cond')) ? "l'avversario" : "L'avversario"} scarta ${num(p, 'n') === 1 ? (str(p, 'which') === 'random' ? 'una carta a caso' : str(p, 'which') === 'costly' ? 'la sua carta più costosa' : 'la sua carta più economica') : `${num(p, 'n')} carte (${str(p, 'which') === 'random' ? 'a caso' : str(p, 'which') === 'costly' ? 'le più costose' : 'le più economiche'})`} dalla mano.`,
+    params: [
+      int('n', 'Quante', 1, 3, 1),
+      en('which', 'Quale', o(FOE_DISCARD_WHICH)),
+      ...DISCARD_FILTER_PARAMS(),
+      en('who', 'Chi scarta', o([['foe', "l'avversario"], ['both', 'ogni giocatore (anche tu)']])),
+      COND(),
+    ],
+    text: (p) => {
+      const n = num(p, 'n');
+      const w = str(p, 'which');
+      const pl = n > 1;
+      const f = discardFilter(p, pl);
+      const who = str(p, 'who') === 'both' ? 'ogni giocatore' : "l'avversario";
+      const what = pl ? `${n} carte${f} (${FOE_DISCARD_MANY[w]}) dalla mano` : `${FOE_DISCARD_ONE[w]}${f ? `, fra quelle${f}` : ''}`;
+      return lead(p, `${who} scarta ${what}.`);
+    },
     act: (p) => (g, self) => {
       if (!cond(g, self, str(p, 'cond'))) return;
-      const foe = other(self.side);
-      for (let i = 0; i < num(p, 'n'); i++) {
-        const [hc] = pickHand(g, foe, str(p, 'which'));
-        if (hc) discardFromHand(g, foe, hc.hid, self.side);
-      }
+      const sides = str(p, 'who') === 'both' ? [other(self.side), self.side] : [other(self.side)];
+      const keep = discardKeep(g, p);
+      for (const side of sides)
+        for (let i = 0; i < num(p, 'n'); i++) {
+          const [hc] = pickHand(g, side, str(p, 'which'), keep);
+          if (hc) discardFromHand(g, side, hc.hid, self.side);
+        }
     },
   },
   {
@@ -1890,6 +2022,8 @@ const HAND_COUNTS = COUNTS.filter((c) =>
     'diff_costs',
     'foe_deck',
     'stealers',
+    'discard_turns',
+    'foe_discarded',
   ].includes(c.v),
 );
 
@@ -1908,6 +2042,7 @@ const HAND_CONDS = [
   'stole_any',
   'foe_hand_more',
   'empty_zone',
+  'discarded_now',
 ];
 
 const OTHER_TEMPLATES: TemplateDef[] = [
@@ -2050,29 +2185,172 @@ const OTHER_TEMPLATES: TemplateDef[] = [
     id: 'd_effect',
     moment: 'discard',
     label: 'Agisce quando viene scartata',
-    params: [en('mode', 'Che cosa fa', o([['enter', 'entra in gioco in un rione a caso'], ['hand', 'torna in mano'], ['deck', 'torna nel mazzo']]))],
-    text: (p) => ({ enter: 'Entra in gioco in un rione a caso (dove hai posto).', hand: 'Torna in mano.', deck: 'Torna nel tuo mazzo, in un punto a caso.' })[str(p, 'mode')]!,
+    params: [
+      en(
+        'mode',
+        'Che cosa fa',
+        o([
+          ['enter', 'entra in gioco'],
+          ['hand', 'torna in mano'],
+          ['deck', 'torna nel mazzo'],
+          ['copies', 'aggiunge copie di sé alla tua mano'],
+        ]),
+      ),
+      { ...en('where', 'Dove', o(D_WHERE)), showIf: (p) => str(p, 'mode') === 'enter' },
+      { ...int('n', 'Quante copie', 1, 3, 2), showIf: (p) => str(p, 'mode') === 'copies' },
+      { ...int('pres', `${W.pres} in più`, 0, 4, 0), showIf: (p) => str(p, 'mode') !== 'deck' },
+      { ...int('costMod', 'Modifica al Costo', -3, 0, 0), showIf: (p) => str(p, 'mode') === 'hand' || str(p, 'mode') === 'copies' },
+    ],
+    text: (p) => {
+      const pres = num(p, 'pres');
+      const mods = (pl: boolean) => {
+        const parts = [
+          ...(num(p, 'costMod') < 0 ? [`${pl ? 'costano' : 'costa'} ${-num(p, 'costMod')} in meno`] : []),
+          ...(pres > 0 ? [`+${pres} ${W.pres}`] : []),
+        ];
+        return parts.length ? ` (${parts.join(', ')})` : '';
+      };
+      switch (str(p, 'mode')) {
+        case 'enter': {
+          const where = str(p, 'where');
+          return `Entra in gioco ${Object.fromEntries(D_WHERE)[where]} (${where === 'center' ? 'se hai posto' : 'dove hai posto'})${pres > 0 ? `, con +${pres} ${W.pres}` : ''}.`;
+        }
+        case 'hand':
+          return `Torna in mano${mods(false)}.`;
+        case 'copies': {
+          const n = num(p, 'n');
+          return `Aggiunge alla tua mano ${n === 1 ? 'una copia' : `${n} copie`} di questa carta${mods(n > 1)}.`;
+        }
+      }
+      return 'Torna nel tuo mazzo, in un punto a caso.';
+    },
     build: (p) => ({
       discarded: (g, side, code) => {
         const sd = g.s.sides[side];
         const i = sd.discard.lastIndexOf(code);
         if (i < 0) return;
         const mode = str(p, 'mode');
+        const pres = num(p, 'pres');
         if (mode === 'enter') {
-          const z = atRandom(
-            g,
-            [0, 1, 2].filter((z) => freeSlots(g, side, z) > 0),
-          );
+          const free = [0, 1, 2].filter((z) => !g.s.zones[z].destroyed && freeSlots(g, side, z) > 0);
+          let zones = free;
+          const where = str(p, 'where');
+          if (where === 'center') zones = free.filter((z) => z === 1);
+          else if (where === 'weakest' || where === 'emptiest') {
+            const b = computeBoard(g);
+            const score = (z: number) => (where === 'weakest' ? b.totals[z][side] : g.s.units.filter((u) => u.zone === z && u.side === side).length);
+            const min = Math.min(...free.map(score));
+            zones = free.filter((z) => score(z) === min);
+          }
+          const z = atRandom(g, zones);
           if (z === undefined) return;
           sd.discard.splice(i, 1);
-          putIntoPlay(g, side, z, code, true);
+          const u = putIntoPlay(g, side, z, code, true, { presMod: pres });
+          // Se non è potuta entrare (e non è un Evento) resta negli scarti.
+          if (!u && !isEventCode(g, code)) sd.discard.splice(i, 0, code);
         } else if (mode === 'hand') {
           if (sd.hand.length >= CONFIG.handLimit) return;
           sd.discard.splice(i, 1);
-          addToHand(g, side, code);
+          addToHand(g, side, code, { costMod: num(p, 'costMod'), presMod: pres });
+        } else if (mode === 'copies') {
+          for (let k = 0; k < num(p, 'n'); k++) addToHand(g, side, code, { costMod: num(p, 'costMod'), presMod: pres, created: true });
         } else {
           sd.discard.splice(i, 1);
           sd.deck.splice(Math.floor(rand(g) * (sd.deck.length + 1)), 0, code);
+        }
+      },
+    }),
+  },
+  {
+    id: 'd_action',
+    moment: 'discard',
+    label: "Fa un'azione quando viene scartata",
+    params: [
+      en('what', 'Che cosa', o(D_ACTIONS.map(([k, l]) => [k, l] as [string, string]))),
+      { ...en('who', 'A chi', o(D_OWN_TARGETS), 'own_random_any'), showIf: (p) => str(p, 'what') === 'give' },
+      { ...en('foe', 'A chi', o(D_FOE_TARGETS), 'foe_random_any'), showIf: (p) => str(p, 'what') === 'take' },
+      { ...int('n', 'N', 1, 8, 2), showIf: (p) => str(p, 'what') !== 'fill' },
+    ],
+    text: (p) => {
+      const n = num(p, 'n');
+      const cards = (k: number) => (k === 1 ? 'una carta' : `${k} carte`);
+      switch (str(p, 'what')) {
+        case 'give':
+          return `+${n} ${W.pres} ${a_(Object.fromEntries(D_OWN_TARGETS)[str(p, 'who')])}.`;
+        case 'take':
+          return `−${n} ${W.pres} ${a_(Object.fromEntries(D_FOE_TARGETS)[str(p, 'foe')])}.`;
+        case 'split':
+          return `−${n} ${W.pres} divisa a caso fra le carte avversarie.`;
+        case 'charge':
+          return `+${dadi(n)} nel prossimo turno.`;
+        case 'draw':
+          return `Peschi ${cards(n)}.`;
+        case 'create':
+          return `Aggiunge alla tua mano ${n === 1 ? 'una carta' : `${n} carte`} a caso della riserva.`;
+        case 'fill':
+          return 'Riempie la tua mano di carte a caso della riserva.';
+        case 'foe_discard':
+          return `L'avversario scarta ${n === 1 ? 'una carta' : `${n} carte`} a caso dalla mano.`;
+        case 'chain':
+          return `Scarti dalla tua mano ${n === 1 ? "un'altra carta" : `altre ${n} carte`} con un effetto «Allo scarto», a caso.`;
+      }
+      return '';
+    },
+    build: (p) => ({
+      discarded: (g, side, code) => {
+        if ((g.rt.discardDepth ?? 0) >= 3) return;
+        g.rt.discardDepth = (g.rt.discardDepth ?? 0) + 1;
+        try {
+          const n = num(p, 'n');
+          // La carta scartata non è in gioco: agisce come una carta «fantasma» senza rione.
+          const ghost = makeUnit(g, side, 1, code, card(g, code).name, 0);
+          const foe = other(side);
+          switch (str(p, 'what')) {
+            case 'give':
+              forTargets(g, ghost, str(p, 'who'), undefined, (g, s, t) => changePresence(g, t, n, s.side), `+${n} ${W.pres} a quale carta?`);
+              break;
+            case 'take':
+              forTargets(g, ghost, str(p, 'foe'), undefined, (g, s, t) => changePresence(g, t, -n, s.side), `−${n} ${W.pres} a quale carta?`);
+              break;
+            case 'split':
+              for (let k = 0; k < n; k++) {
+                const t = atRandom(
+                  g,
+                  g.s.units.filter((u) => u.side === foe),
+                );
+                if (t) changePresence(g, t, -1, side);
+              }
+              break;
+            case 'charge':
+              addChargeNext(g, side, n);
+              break;
+            case 'draw':
+              for (let k = 0; k < n; k++) drawCard(g, side);
+              break;
+            case 'create':
+            case 'fill': {
+              const k = str(p, 'what') === 'fill' ? CONFIG.handLimit - g.s.sides[side].hand.length : n;
+              for (let j = 0; j < k; j++) {
+                const c = atRandom(g, g.s.pool);
+                if (c) addToHand(g, side, c, { created: true });
+              }
+              break;
+            }
+            case 'foe_discard':
+              for (let k = 0; k < n; k++) {
+                const [hc] = pickHand(g, foe, 'random');
+                if (hc) discardFromHand(g, foe, hc.hid, side);
+              }
+              break;
+            case 'chain':
+              for (let k = 0; k < n; k++) {
+                const [hc] = pickHand(g, side, 'random', (h) => handPasses(g, h, 'discard_fx', 0));
+                if (hc) discardFromHand(g, side, hc.hid, side);
+              }
+              break;
+          }
+        } finally {
+          g.rt.discardDepth = (g.rt.discardDepth ?? 1) - 1;
         }
       },
     }),
@@ -2483,27 +2761,81 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: 'Scarti carte dalla tua mano',
     params: [
-      int('n', 'Quante', 1, 3, 1),
-      en('which', 'Quali', o([['random', 'a caso'], ['costly', 'la più costosa'], ['cheap', 'la più economica'], ['last', "l'ultima arrivata in mano"]])),
+      { ...int('n', 'Quante', 1, 3, 1), showIf: (p) => str(p, 'which') !== 'all' },
+      en('which', 'Quali', o(OWN_DISCARD_WHICH)),
+      ...DISCARD_FILTER_PARAMS(),
+      en(
+        'refill',
+        'Poi',
+        o([
+          ['none', 'niente'],
+          ['same_cost', 'al loro posto carte a caso dello stesso Costo'],
+          ['draw', 'peschi una carta per ogni carta scartata'],
+        ]),
+      ),
       COND(),
     ],
     text: (p) => {
       const n = num(p, 'n');
       const w = str(p, 'which');
-      const one = {
-        random: 'una carta a caso dalla tua mano',
-        costly: 'la carta più costosa della tua mano',
-        cheap: 'la carta più economica della tua mano',
-        last: "l'ultima carta arrivata nella tua mano",
-      }[w];
-      const many = { random: 'a caso', costly: 'le più costose', cheap: 'le più economiche', last: 'le ultime arrivate' }[w];
-      return lead(p, n === 1 ? `scarti ${one}.` : `scarti ${n} carte dalla tua mano (${many}).`);
+      const all = w === 'all';
+      const pl = all || n > 1;
+      const f = discardFilter(p, pl);
+      const body = all
+        ? f
+          ? `scarti dalla tua mano tutte le carte${f}`
+          : 'scarti tutta la tua mano'
+        : n === 1
+          ? `scarti ${OWN_DISCARD_ONE[w]}${f ? `, fra quelle${f}` : ''}`
+          : `scarti ${n} carte${f} dalla tua mano (${OWN_DISCARD_MANY[w]})`;
+      const refill = {
+        none: '',
+        same_cost: pl ? ' e al loro posto prendi carte a caso dello stesso Costo' : ' e al suo posto prendi una carta a caso dello stesso Costo',
+        draw: pl ? ' e peschi una carta per ogni carta scartata' : ' e peschi una carta',
+      }[str(p, 'refill')];
+      return lead(p, `${body}${refill ?? ''}.`);
     },
     act: (p) => (g, self) => {
       if (!cond(g, self, str(p, 'cond'))) return;
-      for (let i = 0; i < num(p, 'n'); i++) {
-        const [hc] = pickHand(g, self.side, str(p, 'which'));
-        if (hc) discardFromHand(g, self.side, hc.hid, self.side);
+      const side = self.side;
+      const keep = discardKeep(g, p);
+      const w = str(p, 'which');
+      const gone: string[] = [];
+      const drop = (g2: G, hid: number) => {
+        const hc = g2.s.sides[side].hand.find((h) => h.hid === hid);
+        if (hc && discardFromHand(g2, side, hid, side)) return hc.code;
+        return null;
+      };
+      if (w === 'all') {
+        for (const hc of g.s.sides[side].hand.filter(keep)) {
+          const c = drop(g, hc.hid);
+          if (c) gone.push(c);
+        }
+      } else
+        for (let i = 0; i < num(p, 'n'); i++) {
+          let hid: number | undefined;
+          if (w === 'choose') {
+            const list = g.s.sides[side].hand.filter(keep);
+            if (list.length === 0) break;
+            const options = list.map((h) => ({ uid: h.hid, label: `${card(g, h.code).name} (Costo ${card(g, h.code).cost + h.costMod})` }));
+            const idx = list.length === 1 ? 0 : g.decide[side](g, side, { title: `${self.name}: quale carta scartare?`, options, optional: false }, (g2, k) => void drop(g2, list[k].hid));
+            hid = list[Math.max(0, Math.min(list.length - 1, idx))].hid;
+          } else hid = pickHand(g, side, w, keep)[0]?.hid;
+          if (hid === undefined) break;
+          const c = drop(g, hid);
+          if (c) gone.push(c);
+        }
+      const refill = str(p, 'refill');
+      for (const code of gone) {
+        if (refill === 'draw') drawCard(g, side);
+        else if (refill === 'same_cost') {
+          const cost = card(g, code).cost;
+          const pick = atRandom(
+            g,
+            g.s.pool.filter((c) => card(g, c).cost === cost),
+          );
+          if (pick) addToHand(g, side, pick, { created: true });
+        }
       }
     },
   },
