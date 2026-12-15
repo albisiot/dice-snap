@@ -1,12 +1,12 @@
 // Dalle specifiche salvate ({ template, params, on?, after? }) agli effetti del motore,
 // più il testo per i giocatori e il controllo dei limiti (lo stesso usato dall'EDITOR).
 import { CONFIG } from '../config';
-import { findUnit, objDone } from '../core';
+import { findUnit, makeUnit, objDone } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { FILTER_N, TARGET_FILTERS, cond, condConflict, evPasses, joinCond, str, type P } from './helpers';
 import { compileThreat } from './threats';
-import { isCardCode, rememberCardNames, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { isCardCode, rememberCardNames, GS_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
@@ -159,6 +159,8 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
   if (spec.on !== undefined && spec.on !== 'arrive') {
     if (!t.act) return `${t.label}: solo i modelli «All'arrivo» possono scattare in altri momenti.`;
     if (!ON_MOMENTS.some((m) => m.v === spec.on)) return `Momento sconosciuto: ${spec.on}.`;
+    if (spec.on === 'gameStart' && !GS_ACTIONS.includes(spec.template))
+      return `${t.label}: a inizio partita si possono usare solo le azioni su mano, mazzi, ${W.dice} e ${W.threats}.`;
   }
   if (spec.onEach !== undefined && typeof spec.onEach !== 'boolean') return '«Per ogni…» deve essere vero o falso.';
   if (spec.onCost !== undefined && (!Number.isInteger(spec.onCost) || spec.onCost < 0 || spec.onCost > 6)) return 'Il costo di attivazione va da 0 a 6.';
@@ -270,6 +272,22 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
         return { startTurn: (g, u) => act(g, u) };
       case 'gameEnd':
         return { gameEnd: (g, u) => act(g, u) };
+      case 'gameStart':
+        // La carta è ancora nel mazzo: agisce come una carta «fantasma» senza rione, senza scrivere nel
+        // registro (l'avversario non deve sapere che carte hai nel mazzo).
+        return {
+          gameStart: (g, side, code) => {
+            const ghost = makeUnit(g, side, -1, code, g.db.cards[code]?.name ?? code, 0);
+            ghost.data.gs = 1;
+            const quiet = g.rt.quiet;
+            g.rt.quiet = true;
+            try {
+              act(g, ghost);
+            } finally {
+              g.rt.quiet = quiet;
+            }
+          },
+        };
       case 'activate': {
         // Con una condizione si può attivare solo quando è vera (niente Dadi spesi a vuoto).
         const k = t.params.some((d) => d.key === 'cond') ? joinCond(str(p, 'cond'), str(p, 'cond2')) : '';

@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 236 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 242 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -106,6 +106,11 @@ in corso restano salvati sul dispositivo (localStorage).
   Costo minimo; carte in mano o nel mazzo che agiscono a una condizione. Nuove regole «Sempre»: qui non scattano gli
   «All'arrivo», la prima carta di ogni turno va giocata qui, al massimo N carte per turno, nessun effetto ti chiude un
   rione, qui si entra e si esce solo spostandosi. Il bot rispetta tutte le regole.
+- **Inizio partita**: le azioni su mano, mazzi, Dadi e Imprevisti possono scattare anche a inizio partita, prima della
+  mano iniziale (una carta precisa in mano, fino a 6 carte nel mazzo, modifiche alle carte dei mazzi, Imprevisti visti in
+  anticipo), anche legate fra loro. «Trasforma carte di un mazzo» in copie di questa carta, in una carta precisa o in carte
+  della riserva più costose, con lo stesso Costo o di Costo N. «Dadi in più per sempre da un turno»; copie in mano della
+  tua mano iniziale.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

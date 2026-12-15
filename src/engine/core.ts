@@ -859,6 +859,21 @@ export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: nu
   return { code, c: m.c, p: m.p };
 }
 
+/** Mette `code` nella posizione i del mazzo, con la sua modifica (le copie sotto tengono la loro). */
+export function insertDeckAt(g: G, side: Side, i: number, code: string, dc = 0, dp = 0) {
+  const sd = g.s.sides[side];
+  sd.deck.splice(i, 0, code);
+  const k = rankAt(sd.deck, i);
+  const list = sd.deckMods?.[code];
+  if (list && list.length > k) list.splice(k, 0, { c: dc, p: dp });
+  else if (dc || dp) {
+    const l = ((sd.deckMods ??= {})[code] ??= []);
+    while (l.length < k) l.push({ c: 0, p: 0 });
+    l.push({ c: dc, p: dp });
+  }
+  noteTouched(g, side, code);
+}
+
 export function drawCard(g: G, side: Side, start = false): HandCard | null {
   return drawAt(g, side, 0, side, start);
 }

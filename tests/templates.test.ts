@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cloneG, computeBoard, findUnit } from '../src/engine/core';
 import { cardPlainText, specText, validateEffects, validateSpec, withDefaults } from '../src/engine/effects/compile';
-import { ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
+import { GS_ACTIONS, ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
 import { forcedModes, playTurn, resolveTurn, startTurn, validatePlays, zoneBlock, playCost } from '../src/engine/game';
 import { buildView } from '../src/engine/view';
 import type { EffectSpec, Play } from '../src/engine/types';
@@ -46,6 +46,11 @@ describe('ogni modello funziona in una partita vera', () => {
       it(`${t.id} — in tutti i momenti alternativi`, () => {
         for (const m of ON_MOMENTS) {
           const spec = e(t.id, {}, { on: m.v, onCost: m.v === 'activate' ? 1 : undefined });
+          // A inizio partita solo le azioni su mano, mazzi, Dadi e Imprevisti.
+          if (m.v === 'gameStart' && !GS_ACTIONS.includes(t.id)) {
+            expect(validateSpec(spec)).toMatch(/inizio partita/);
+            continue;
+          }
           expect(validateSpec(spec)).toBeNull();
           const db = dbWith([mk('FX', 1, 3, [spec]), mk('BIG', 1, 6)]);
           const g = game(db);

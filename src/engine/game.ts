@@ -150,6 +150,7 @@ export function createGame(db: Db, setup: Setup, deciders?: [Decider, Decider]):
   for (const side of [0, 1] as Side[]) {
     for (let i = 0; i < CONFIG.startingHand; i++) drawCard(g, side);
   }
+  for (const sd of s.sides) sd.opening = sd.hand.map((h) => h.code);
   startTurn(g);
   return g;
 }

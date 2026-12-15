@@ -16,6 +16,7 @@ import {
   noteTouched,
   drawAt,
   takeFromDeck,
+  insertDeckAt,
   atRandom,
   canMoveInto,
   card,
@@ -1112,8 +1113,19 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: 'Crea carte in mano (a caso o una precisa)',
     params: [
-      int('n', 'Quante', 1, 3, 1),
-      en('filter', 'Quali', o([['any', 'qualsiasi'], ['cheap', 'di Costo 2 o meno'], ['costly', 'di Costo 4 o più'], ['faction', 'della sua fazione'], ['card', 'una carta precisa']])),
+      { ...int('n', 'Quante', 1, 3, 1), showIf: (p) => str(p, 'filter') !== 'opening' },
+      en(
+        'filter',
+        'Quali',
+        o([
+          ['any', 'qualsiasi'],
+          ['cheap', 'di Costo 2 o meno'],
+          ['costly', 'di Costo 4 o più'],
+          ['faction', 'della sua fazione'],
+          ['card', 'una carta precisa'],
+          ['opening', 'copie della tua mano iniziale'],
+        ]),
+      ),
       cardParam((p) => str(p, 'filter') === 'card'),
       int('costMod', 'Modifica al Costo', -2, 0, 0),
     ],
@@ -1122,6 +1134,10 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const f = { any: '', cheap: ' di Costo 2 o meno', costly: ' di Costo 4 o più', faction: ' della sua fazione' }[str(p, 'filter')] ?? '';
       const c = num(p, 'costMod') < 0 ? ` (${n === 1 ? 'costa' : 'costano'} ${-num(p, 'costMod')} in meno)` : '';
       if (str(p, 'filter') === 'card') return `Aggiunge alla tua mano ${copiesOf(n, str(p, 'code'))}${c}.`;
+      if (str(p, 'filter') === 'opening') {
+        const k = num(p, 'costMod') < 0 ? ` (costano ${-num(p, 'costMod')} in meno)` : '';
+        return `Aggiunge alla tua mano una copia di ogni carta della tua mano iniziale${k}.`;
+      }
       return `Aggiunge alla tua mano ${n === 1 ? 'una carta' : `${n} carte`} a caso della riserva${f}${c}.`;
     },
     act: (p) => (g, self) => {
@@ -1130,6 +1146,10 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         const code = str(p, 'code');
         if (!g.db.cards[code]) return;
         for (let i = 0; i < num(p, 'n'); i++) addToHand(g, self.side, code, { costMod: num(p, 'costMod'), created: true });
+        return;
+      }
+      if (f === 'opening') {
+        for (const code of g.s.sides[self.side].opening ?? []) if (g.db.cards[code]) addToHand(g, self.side, code, { costMod: num(p, 'costMod'), created: true });
         return;
       }
       const fac = self.code ? card(g, self.code).faction : null;
@@ -3612,7 +3632,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     params: [
       en('what', 'Che cosa', o([['self', 'copie di questa carta'], ['pool', 'carte a caso della riserva'], ['card', 'una carta precisa']])),
       cardParam((p) => str(p, 'what') === 'card'),
-      int('n', 'Quante', 1, 3, 1),
+      int('n', 'Quante', 1, 6, 1),
       en('side', 'In quale mazzo', o([['own', 'nel tuo'], ['foe', "in quello dell'avversario"]])),
       en('where', 'Dove', o([['shuffle', 'mescolate'], ['top', 'in cima'], ['bottom', 'in fondo']])),
     ],
@@ -3941,8 +3961,18 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
     moment: 'gameStart',
     label: 'Prepara la partita',
     params: [
-      en('mode', 'Che cosa fa', o([['copies', 'copie di questa carta nel tuo mazzo'], ['foe_pool', 'carte della riserva nel mazzo avversario'], ['charge', `${W.dice} in più nel primo turno`]])),
+      en(
+        'mode',
+        'Che cosa fa',
+        o([
+          ['copies', 'copie di questa carta nel tuo mazzo'],
+          ['foe_pool', 'carte della riserva nel mazzo avversario'],
+          ['charge', `${W.dice} in più nel primo turno`],
+          ['perm_from', `${W.dice} in più per sempre da un turno`],
+        ]),
+      ),
       int('n', 'Quante', 1, 2, 1),
+      { ...int('from', 'Dal turno', 2, 6, 3), showIf: (p) => str(p, 'mode') === 'perm_from' },
     ],
     text: (p) => {
       const n = num(p, 'n');
@@ -3950,6 +3980,7 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
         copies: `Mescola ${n === 1 ? 'una copia' : `${n} copie`} di questa carta nel tuo mazzo.`,
         foe_pool: `Mescola ${carte(n)} a caso della riserva nel mazzo dell'avversario.`,
         charge: `+${dadi(n)} nel primo turno.`,
+        perm_from: `Dal turno ${num(p, 'from')}, +${dadi(n)} in ogni turno.`,
       }[str(p, 'mode')]!;
     },
     build: (p) => ({
@@ -3958,6 +3989,11 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
         const mode = str(p, 'mode');
         if (mode === 'charge') {
           addChargeNext(g, side, n);
+          return;
+        }
+        if (mode === 'perm_from') {
+          const next = g.s.sides[side].chargeNext;
+          for (let t = num(p, 'from'); t <= CONFIG.maxTurns; t++) next[t] = (next[t] ?? 0) + n;
           return;
         }
         for (let i = 0; i < n; i++) {
@@ -4013,11 +4049,11 @@ function deckPasses(g: G, side: Side, i: number, kind: string, n: number): boole
 }
 
 /** Le posizioni nel mazzo scelte dall'effetto, nell'ordine in cui le sceglie. */
-function pickDeck(g: G, side: Side, p: P): number[] {
+function pickDeck(g: G, side: Side, p: P, skip?: (code: string) => boolean): number[] {
   const deck = g.s.sides[side].deck;
   const which = str(p, 'which');
   const k = which === 'all' ? deck.length : num(p, 'k');
-  const idx = deck.map((_, i) => i).filter((i) => deckPasses(g, side, i, str(p, 'df'), num(p, 'dn')));
+  const idx = deck.map((_, i) => i).filter((i) => !skip?.(deck[i]) && deckPasses(g, side, i, str(p, 'df'), num(p, 'dn')));
   const cost = (i: number) => card(g, deck[i]).cost + deckModAt(g, side, i).c;
   const pres = (i: number) => card(g, deck[i]).presence + deckModAt(g, side, i).p;
   switch (which) {
@@ -4137,7 +4173,10 @@ const DECK_TEMPLATES: TemplateDef[] = [
       if (idx.length) log(g, `{0} cambia ${nCards(idx.length)} di un mazzo.`, [self]);
       if (stolen > 0) {
         noteSteal(g, self);
-        changePresence(g, self, stolen, self.side);
+        // A inizio partita questa carta è nel mazzo: l'Influenza rubata va lì.
+        const at = self.data.gs ? g.s.sides[self.side].deck.indexOf(self.code ?? '') : -1;
+        if (at >= 0) changeDeckCard(g, self.side, at, 0, stolen);
+        else changePresence(g, self, stolen, self.side);
       }
     },
   },
@@ -4212,6 +4251,74 @@ const DECK_TEMPLATES: TemplateDef[] = [
       const side = deckSide(self, p);
       const deck = g.s.sides[side].deck;
       for (const i of pickDeck(g, side, p)) addToHand(g, self.side, deck[i], { costMod: num(p, 'costMod'), created: true });
+    },
+  },
+  {
+    id: 'deck_xform',
+    moment: 'arrive',
+    label: 'Trasforma carte di un mazzo',
+    params: [
+      ...deckParams(true).map((d) => (d.key === 'k' ? { ...int('k', 'Quante carte', 1, 6, 1), showIf: d.showIf } : d)),
+      en(
+        'into',
+        'In cosa',
+        o([
+          ['self', 'copie di questa carta'],
+          ['up', 'carte a caso della riserva che costano almeno N in più'],
+          ['same', 'carte a caso della riserva con lo stesso Costo'],
+          ['cost', 'carte a caso della riserva di Costo N'],
+          ['card', 'una carta precisa'],
+        ]),
+      ),
+      { ...int('xn', 'N', 0, 5, 1), showIf: (p) => ['up', 'cost'].includes(str(p, 'into')) },
+      cardParam((p) => str(p, 'into') === 'card'),
+    ],
+    text: (p) => {
+      const one = str(p, 'which') !== 'all' && num(p, 'k') === 1;
+      const n = num(p, 'xn');
+      const into = {
+        self: one ? 'una copia di questa carta' : 'copie di questa carta',
+        up: one ? `una carta a caso della riserva che costa almeno ${n} in più` : `carte a caso della riserva che costano almeno ${n} in più`,
+        same: one ? 'una carta a caso della riserva con lo stesso Costo' : 'carte a caso della riserva con lo stesso Costo',
+        cost: one ? `una carta a caso della riserva di Costo ${n}` : `carte a caso della riserva di Costo ${n}`,
+        card: one ? cardName(str(p, 'code')) : `copie di ${cardName(str(p, 'code'))}`,
+      }[str(p, 'into')];
+      return `Trasforma ${deckNoun(p)} in ${into}.`;
+    },
+    act: (p) => (g, self) => {
+      const side = deckSide(self, p);
+      const sd = g.s.sides[side];
+      const into = str(p, 'into');
+      const n = num(p, 'xn');
+      let done = 0;
+      // Le carte che sono già quello in cui si trasformerebbero non contano fra quelle scelte; a inizio partita
+      // nemmeno questa carta, che è ancora nel mazzo.
+      const same = into === 'self' ? self.code : into === 'card' ? str(p, 'code') : null;
+      const mine = self.data.gs && side === self.side ? self.code : null;
+      // Ogni carta cambia al suo posto: le posizioni delle altre non si muovono.
+      for (const i of pickDeck(g, side, p, (c) => c === same || c === mine)) {
+        const old = sd.deck[i];
+        const c0 = card(g, old).cost;
+        let code: string | null = null;
+        if (into === 'self') code = self.code;
+        else if (into === 'card') code = g.db.cards[str(p, 'code')] ? str(p, 'code') : null;
+        else
+          code = atRandom(
+            g,
+            g.s.pool.filter((x) => {
+              const c = card(g, x).cost;
+              return into === 'up' ? c >= c0 + Math.max(1, n) : into === 'same' ? c === c0 && x !== old : c === n;
+            }),
+          ) ?? null;
+        if (!code || code === old) continue;
+        const t = takeFromDeck(g, side, i);
+        const ci = sd.createdDeck.indexOf(old);
+        if (ci >= 0) sd.createdDeck.splice(ci, 1);
+        insertDeckAt(g, side, i, code, t.c, t.p);
+        sd.createdDeck.push(code);
+        done++;
+      }
+      if (done) log(g, `{0} trasforma ${nCards(done)} di un mazzo.`, [self]);
     },
   },
 ];
@@ -4835,12 +4942,16 @@ export function triggerLabel(on: string, ef?: string, en?: number): string {
   return `${label.slice(0, end)} ${phrase}${label.slice(end)}`;
 }
 
+/** Le azioni che hanno senso a inizio partita, quando nessuna carta è in gioco: mano, mazzi, Dadi, Imprevisti. */
+export const GS_ACTIONS = ['create', 'draw', 'deck_add', 'deck_buff', 'deck_draw', 'deck_remove', 'deck_copy', 'deck_order', 'deck_xform', 'charge_perm', 'reveal'];
+
 export const ON_MOMENTS: { v: string; label: string; moment: MomentKey }[] = [
   { v: 'arrive', label: "All'arrivo", moment: 'arrive' },
   { v: 'endTurn', label: 'A fine turno', moment: 'endTurn' },
   { v: 'nextEnd', label: 'Alla fine del prossimo turno', moment: 'nextEnd' },
   { v: 'startTurn', label: 'A inizio turno', moment: 'startTurn' },
   { v: 'gameEnd', label: 'A fine partita', moment: 'gameEnd' },
+  { v: 'gameStart', label: 'Inizio partita', moment: 'gameStart' },
   { v: 'activate', label: 'Attiva', moment: 'activate' },
   ...TRIGGERS.map((t) => ({ v: t.v, label: t.label, moment: 'react' as MomentKey })),
 ];

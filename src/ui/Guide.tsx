@@ -301,6 +301,12 @@ export function Guide({ compact }: { compact?: boolean }) {
             mazzo può agire solo a una condizione («se all'avversario sono avanzati {W.dice}»).
           </li>
           <li>
+            <b>Inizio partita</b>: le azioni su mano, mazzi, {W.dice} e {W.threats} possono scattare anche a inizio partita, prima della mano
+            iniziale: una carta precisa in mano, carte mescolate nel mazzo, carte dei mazzi più forti o più deboli, gli {W.threats} visti in
+            anticipo. «Trasforma carte di un mazzo» le cambia in copie di questa carta, in una carta precisa o in carte della riserva più
+            costose; i {W.dice} in più possono arrivare da un turno in poi; una carta può riportarti in mano le copie della tua mano iniziale.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

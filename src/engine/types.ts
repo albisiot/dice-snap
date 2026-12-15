@@ -239,6 +239,8 @@ export interface SideState {
   deckMods?: Record<string, DeckMod[]>;
   /** Carte «Spostabili» giocate dalla mano in tutta la partita. */
   movablePlayed?: number;
+  /** Le carte della mano iniziale (dopo le pescate di inizio partita). */
+  opening?: string[];
 }
 
 export interface DeckMod {
