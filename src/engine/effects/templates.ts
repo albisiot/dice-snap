@@ -26,6 +26,7 @@ import {
   discardFromDeck,
   discardFromHand,
   drawCard,
+  enterBlocked,
   makeUnit,
   eliminate,
   exile,
@@ -599,6 +600,278 @@ const discardFilter = (p: P, plural: boolean) => {
   return hf && hf !== 'none' ? ` ${filterPhrase(hf, num(p, 'hn'), plural)}` : '';
 };
 const discardKeep = (g: G, p: P) => (h: HandCard) => handPasses(g, h, str(p, 'hf'), num(p, 'hn'));
+
+// ---------- Riprendere carte eliminate o scartate, mettere in gioco dalla mano o dal mazzo ----------
+
+/** Una carta, e più carte, di quel mucchio. */
+const PILE_ONE: Record<string, string> = {
+  eliminated: 'tua carta eliminata',
+  discard: 'carta dei tuoi scarti',
+  both: 'tua carta eliminata o scartata',
+  foe: 'carta avversaria eliminata o scartata',
+};
+const PILE_MANY: Record<string, string> = {
+  eliminated: 'tue carte eliminate',
+  discard: 'carte dei tuoi scarti',
+  both: 'tue carte eliminate o scartate',
+  foe: 'carte avversarie eliminate o scartate',
+};
+/** «Da poco»: finite lì in questo turno o in quello prima. */
+const PILE_RECENT: Record<string, [string, string]> = {
+  eliminated: ['tua carta eliminata', 'tue carte eliminate'],
+  discard: ['carta finita nei tuoi scarti', 'carte finite nei tuoi scarti'],
+  both: ['tua carta eliminata o scartata', 'tue carte eliminate o scartate'],
+  foe: ['carta avversaria eliminata o scartata', 'carte avversarie eliminate o scartate'],
+};
+const PILE_WHICH: [string, string][] = [
+  ['last', "l'ultima"],
+  ['strong', `quella con più ${W.pres}`],
+  ['weak', `quella con meno ${W.pres}`],
+  ['costly', 'la più costosa'],
+  ['cheap', 'la più economica'],
+  ['random', 'a caso'],
+  ['choose', 'a tua scelta'],
+  ['recent', 'da poco (in questo turno o in quello prima)'],
+  ['each_cost', 'una per ogni Costo diverso'],
+  ['all', 'tutte'],
+];
+/** Le scelte che dicono già quante carte prendere. */
+const PILE_NO_N = ['each_cost', 'all'];
+const PILE_MANY_WHICH: Record<string, string> = {
+  strong: `quelle con più ${W.pres}`,
+  weak: `quelle con meno ${W.pres}`,
+  costly: 'le più costose',
+  cheap: 'le più economiche',
+  random: 'a caso',
+  choose: 'a tua scelta',
+};
+/** Sulle carte da riprendere conta quello che c'è scritto. */
+const PILE_FILTERS = NEXT_FILTERS.filter((f) => f.v !== 'created');
+const PILE_PARAMS = (): ParamDef[] => [
+  en('which', 'Quali', o(PILE_WHICH), 'last'),
+  { ...int('n', 'Quante', 1, 3, 1), showIf: (p) => !PILE_NO_N.includes(str(p, 'which')) },
+  en('rf', 'Solo carte…', PILE_FILTERS, 'none'),
+  { ...int('rn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'rf')) },
+];
+const pileN = (p: P) => (PILE_NO_N.includes(str(p, 'which')) ? 99 : Math.max(1, num(p, 'n') || 1));
+/** «l'ultima tua carta eliminata», «2 carte dei tuoi scarti con Costo 1 (a caso)», «tutte le tue carte eliminate». */
+function pileText(p: P, from: string): { t: string; pl: boolean } {
+  const w = str(p, 'which') || 'last';
+  const n = pileN(p);
+  const rf = str(p, 'rf');
+  const has = !!rf && rf !== 'none';
+  const f = has ? ` ${filterPhrase(rf, num(p, 'rn'), true)}` : '';
+  const among = has ? `, fra quelle ${filterPhrase(rf, num(p, 'rn'), true)}` : '';
+  const one = PILE_ONE[from] ?? PILE_ONE.eliminated;
+  const many = PILE_MANY[from] ?? PILE_MANY.eliminated;
+  const recent = PILE_RECENT[from] ?? PILE_RECENT.eliminated;
+  if (w === 'all') return { t: `tutte le ${many}${f}`, pl: true };
+  if (w === 'each_cost') return { t: `una ${one} per ogni Costo diverso${among}`, pl: true };
+  if (n > 1) {
+    if (w === 'last') return { t: `le ultime ${n} ${many}${f}`, pl: true };
+    if (w === 'recent') return { t: `${n} ${recent[1]}${f} in questo turno o in quello prima`, pl: true };
+    return { t: `${n} ${many}${f} (${PILE_MANY_WHICH[w]})`, pl: true };
+  }
+  const t: Record<string, string> = {
+    last: `l'ultima ${one}`,
+    strong: `la ${one} con più ${W.pres}`,
+    weak: `la ${one} con meno ${W.pres}`,
+    costly: `la ${one} più costosa`,
+    cheap: `la ${one} più economica`,
+    random: `una ${one} a caso`,
+    choose: `una ${one} a tua scelta`,
+    recent: `una ${recent[0]} in questo turno o in quello prima`,
+  };
+  return { t: (t[w] ?? `una ${one}`) + among, pl: false };
+}
+/** Una carta di un mucchio: di chi, quale mucchio, il codice, la posizione e quando è finita lì. */
+interface PileItem {
+  side: Side;
+  pile: 'eliminated' | 'discard';
+  code: string;
+  i: number;
+  rank: number;
+  t: number;
+}
+/**
+ * Le carte dei mucchi indicati che passano il filtro, dalla più vecchia alla più recente. In un mucchio solo conta
+ * la posizione; con due mucchi conta il registro di quando ci sono finite (le copie uguali si equivalgono).
+ */
+function pileItems(g: G, side: Side, from: string, keep: (code: string) => boolean): PileItem[] {
+  const owner = from === 'foe' ? other(side) : side;
+  const sd = g.s.sides[owner];
+  const gone = sd.gone ?? [];
+  const piles: ('eliminated' | 'discard')[] = from === 'eliminated' ? ['eliminated'] : from === 'discard' ? ['discard'] : ['eliminated', 'discard'];
+  const out: PileItem[] = [];
+  for (const pile of piles) {
+    const arr = sd[pile];
+    const seenN = new Map<string, number>();
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const code = arr[i];
+      const j = seenN.get(code) ?? 0;
+      seenN.set(code, j + 1);
+      if (!keep(code)) continue;
+      // La (j+1)-esima voce del registro con quel codice, contando dalla fine.
+      let k = gone.length - 1;
+      for (let left = j; k >= 0; k--) if (gone[k].c === code && left-- === 0) break;
+      out.push({ side: owner, pile, code, i, rank: piles.length === 1 ? i : k, t: k >= 0 ? gone[k].t : -1 });
+    }
+  }
+  return out.sort((a, b) => a.rank - b.rank || a.i - b.i);
+}
+/** Le carte da prendere secondo «quali» e «quante» («a tua scelta» si chiede a parte). */
+function pickPile(g: G, items: PileItem[], w: string, n: number): PileItem[] {
+  const pres = (it: PileItem) => card(g, it.code).presence;
+  const cost = (it: PileItem) => card(g, it.code).cost;
+  const newest = items.slice().reverse();
+  switch (w) {
+    case 'all':
+      return newest;
+    case 'last':
+      return newest.slice(0, n);
+    case 'recent':
+      return newest.filter((it) => it.t >= g.s.turn - 1).slice(0, n);
+    case 'strong':
+      return newest.sort((a, b) => pres(b) - pres(a)).slice(0, n);
+    case 'weak':
+      return newest.sort((a, b) => pres(a) - pres(b)).slice(0, n);
+    case 'costly':
+      return newest.sort((a, b) => cost(b) - cost(a)).slice(0, n);
+    case 'cheap':
+      return newest.sort((a, b) => cost(a) - cost(b)).slice(0, n);
+    case 'random': {
+      const pool = items.slice();
+      const out: PileItem[] = [];
+      while (out.length < n && pool.length) out.push(pool.splice(Math.floor(rand(g) * pool.length), 1)[0]);
+      return out;
+    }
+    case 'each_cost': {
+      const by = new Map<number, PileItem[]>();
+      for (const it of items) by.set(cost(it), [...(by.get(cost(it)) ?? []), it]);
+      return [...by.keys()].sort((a, b) => a - b).map((c) => by.get(c)![Math.floor(rand(g) * by.get(c)!.length)]);
+    }
+  }
+  return [];
+}
+/** Toglie la carta dal suo mucchio (la copia più recente con quel codice). */
+function takePile(g: G, it: PileItem): boolean {
+  const arr = g.s.sides[it.side][it.pile];
+  const i = arr.lastIndexOf(it.code);
+  if (i < 0) return false;
+  arr.splice(i, 1);
+  return true;
+}
+/**
+ * Prende le carte di un mucchio una per una con `one` (che dice se ci è riuscito). «A tua scelta» chiede ogni volta
+ * fra le carte rimaste; le altre scelte si fermano solo quando non ci sono più carte.
+ */
+function eachPile(g: G, self: Unit, p: P, from: string, keep: (code: string) => boolean, title: string, one: (g: G, self: Unit, it: PileItem) => boolean) {
+  const side = self.side;
+  const w = str(p, 'which') || 'last';
+  const n = pileN(p);
+  if (w !== 'choose') {
+    for (const it of pickPile(g, pileItems(g, side, from, keep), w, n)) one(g, self, it);
+    return;
+  }
+  for (let k = 0; k < n; k++) {
+    const items = pileItems(g, side, from, keep).reverse();
+    if (items.length === 0) return;
+    const options = items.map((it) => ({ label: `${card(g, it.code).name} (Costo ${card(g, it.code).cost}, ${W.pres} ${card(g, it.code).presence})` }));
+    const idx =
+      items.length === 1
+        ? 0
+        : g.decide[side](g, side, { title: `${self.name}: ${title}`, options, optional: false }, (g2, j) => void one(g2, findUnit(g2, self.uid) ?? { ...self }, items[j]));
+    if (!one(g, self, items[Math.max(0, Math.min(items.length - 1, idx))])) return;
+  }
+}
+/** «Dove» con più carte: «in rioni a caso» invece di «in un rione a caso». */
+const PLACE_MANY: Record<string, string> = { random: 'in rioni a caso', other: 'in altri rioni a caso' };
+const placeText = (w: string, pl: boolean) => (pl && PLACE_MANY[w]) || Object.fromEntries(PLACE_WHERE)[w] || w;
+const ARRIVE_OPTS = o([
+  ['no', "senza il suo «All'arrivo»"],
+  ['yes', "con il suo «All'arrivo»"],
+]);
+const arriveText = (p: P, pl: boolean) =>
+  str(p, 'arrive') === 'yes' ? (pl ? "con i loro «All'arrivo»" : "con il suo «All'arrivo»") : pl ? "senza i loro «All'arrivo»" : "senza il suo «All'arrivo»";
+
+/** «Mette in gioco dalla mano o dal mazzo»: quale carta. */
+const PUT_WHICH: [string, string][] = [
+  ['costly', 'la più costosa'],
+  ['cheap', 'la più economica'],
+  ['strong', `quella con più ${W.pres}`],
+  ['weak', `quella con meno ${W.pres}`],
+  ['random', 'a caso'],
+  ['first', 'la prima (in mano da più tempo, o in cima al mazzo)'],
+  ['choose', 'a tua scelta'],
+];
+const PUT_ONE: Record<string, string> = {
+  costly: 'la carta più costosa',
+  cheap: 'la carta più economica',
+  strong: `la carta con più ${W.pres}`,
+  weak: `la carta con meno ${W.pres}`,
+  random: 'una carta a caso',
+  choose: 'una carta a tua scelta',
+};
+const PUT_FIRST: Record<string, string> = {
+  hand: 'la prima carta arrivata nella tua mano',
+  deck: 'la carta in cima al tuo mazzo',
+  hand_deck: "la prima carta arrivata nella tua mano o, se non ce n'è, quella in cima al tuo mazzo",
+};
+const PUT_SRC_ONE: Record<string, string> = { hand: 'della tua mano', deck: 'del tuo mazzo', hand_deck: "della tua mano o, se non ce n'è, del tuo mazzo" };
+const PUT_SRC_MANY: Record<string, string> = { hand: 'della tua mano', deck: 'del tuo mazzo', hand_deck: 'della tua mano o, se non bastano, del tuo mazzo' };
+const PUT_MANY: Record<string, string> = {
+  costly: 'le più costose',
+  cheap: 'le più economiche',
+  strong: `quelle con più ${W.pres}`,
+  weak: `quelle con meno ${W.pres}`,
+  random: 'a caso',
+  choose: 'a tua scelta',
+};
+const PUT_FILTERS = HAND_FILTERS.filter((f) => !['created', 'event', 'character'].includes(f.v));
+/** Una carta che si può mettere in gioco: dalla mano (hid) o dal mazzo (posizione), con Costo e Influenza modificati. */
+interface PutItem {
+  hid?: number;
+  i?: number;
+  code: string;
+  cost: number;
+  pres: number;
+}
+/** Le carte (mai Eventi) della mano o del mazzo che passano il filtro, nell'ordine in cui stanno. */
+function putItems(g: G, side: Side, where: 'hand' | 'deck', kind: string, n: number): PutItem[] {
+  const sd = g.s.sides[side];
+  const out: PutItem[] = [];
+  if (where === 'hand') {
+    for (const h of sd.hand)
+      if (!isEventCode(g, h.code) && handPasses(g, h, kind, n)) out.push({ hid: h.hid, code: h.code, cost: card(g, h.code).cost + h.costMod, pres: card(g, h.code).presence + h.presMod });
+  } else
+    sd.deck.forEach((code, i) => {
+      if (isEventCode(g, code) || !g.db.cards[code]) return;
+      const m = deckModAt(g, side, i);
+      const h: HandCard = { hid: -1, code, costMod: m.c, presMod: m.p, drawnTurn: 0 };
+      if (handPasses(g, h, kind, n)) out.push({ i, code, cost: card(g, code).cost + m.c, pres: card(g, code).presence + m.p });
+    });
+  return out;
+}
+/** La carta scelta da «quale» (a parità vince la prima). */
+function pickPut(g: G, list: PutItem[], w: string): PutItem | undefined {
+  if (list.length === 0) return undefined;
+  const best = (score: (it: PutItem) => number) => list.reduce((b, it) => (score(it) > score(b) ? it : b), list[0]);
+  switch (w) {
+    case 'costly':
+      return best((it) => it.cost);
+    case 'cheap':
+      return best((it) => -it.cost);
+    case 'strong':
+      return best((it) => it.pres);
+    case 'weak':
+      return best((it) => -it.pres);
+    case 'random':
+      return atRandom(g, list);
+    case 'first':
+      return list[0];
+  }
+  return list[0];
+}
 
 // =====================================================================
 // Modelli d'azione (All'arrivo, oppure con `on` in altri momenti)
@@ -1236,31 +1509,30 @@ const ACTION_TEMPLATES: TemplateDef[] = [
   {
     id: 'return_own',
     moment: 'arrive',
-    label: 'Riporta in mano una tua carta',
+    label: 'Riporta in mano tue carte eliminate o scartate',
     params: [
-      en('from', 'Da dove', o([['eliminated', 'dalle eliminate'], ['discard', 'dagli scarti']])),
-      int('n', 'Quante', 1, 2, 1),
+      en('from', 'Da dove', o([['eliminated', 'dalle eliminate'], ['discard', 'dagli scarti'], ['both', 'dalle eliminate e dagli scarti']])),
+      ...PILE_PARAMS(),
       int('costMod', 'Modifica al Costo', -2, 0, 0),
+      int('pres', `${W.pres} in più`, 0, 4, 0),
     ],
-    text: (p) =>
-      `Riporta in mano ${
-        str(p, 'from') === 'discard'
-          ? num(p, 'n') === 1
-            ? "l'ultima carta dei tuoi scarti"
-            : `le ultime ${num(p, 'n')} carte dei tuoi scarti`
-          : num(p, 'n') === 1
-            ? "l'ultima tua carta eliminata"
-            : `le ultime ${num(p, 'n')} tue carte eliminate`
-      }${num(p, 'costMod') < 0 ? ` (${num(p, 'n') === 1 ? 'costa' : 'costano'} ${-num(p, 'costMod')} in meno)` : ''}.`,
+    text: (p) => {
+      const { t, pl } = pileText(p, str(p, 'from'));
+      const mods: string[] = [];
+      if (num(p, 'costMod') < 0) mods.push(`${pl ? 'costano' : 'costa'} ${-num(p, 'costMod')} in meno`);
+      if (num(p, 'pres') > 0) mods.push(`+${num(p, 'pres')} ${W.pres}`);
+      return `Riporta in mano ${t}${mods.length ? ` (${mods.join(', ')})` : ''}.`;
+    },
     act: (p) => (g, self) => {
-      const sd = g.s.sides[self.side];
-      const pile = str(p, 'from') === 'discard' ? sd.discard : sd.eliminated;
-      for (let i = 0; i < num(p, 'n'); i++) {
-        const code = pile[pile.length - 1];
-        if (!code) break;
-        if (!addToHand(g, self.side, code, { costMod: num(p, 'costMod') })) break;
-        pile.pop();
-      }
+      const side = self.side;
+      const rf = str(p, 'rf') || 'none';
+      const keep = (code: string) => !!g.db.cards[code] && codePasses(g, code, rf, num(p, 'rn'));
+      eachPile(g, self, p, str(p, 'from'), keep, 'quale carta riprendere in mano?', (gx, _s, it) => {
+        if (gx.s.sides[side].hand.length >= CONFIG.handLimit || !takePile(gx, it)) return false;
+        if (addToHand(gx, side, it.code, { costMod: num(p, 'costMod'), presMod: num(p, 'pres') })) return true;
+        gx.s.sides[it.side][it.pile].push(it.code);
+        return false;
+      });
     },
   },
   {
@@ -3000,6 +3272,160 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         (g, s, t) => returnToHand(g, t, s.side, { costMod: num(p, 'costMod'), presMod: num(p, 'presMod') }),
         'quale carta riportare in mano?',
       );
+    },
+  },
+  {
+    id: 'revive',
+    moment: 'arrive',
+    label: 'Riporta in gioco carte eliminate o scartate',
+    params: [
+      en(
+        'from',
+        'Da dove',
+        o([
+          ['eliminated', 'dalle tue carte eliminate'],
+          ['discard', 'dai tuoi scarti'],
+          ['both', 'dalle tue eliminate e dai tuoi scarti'],
+          ['foe', "dalle eliminate e dagli scarti dell'avversario (dalla tua parte)"],
+        ]),
+      ),
+      ...PILE_PARAMS(),
+      en('where', 'Dove', o(PLACE_WHERE)),
+      en(
+        'pm',
+        W.pres,
+        o([
+          ['same', "com'è scritta"],
+          ['plus', '+N'],
+          ['double', 'raddoppiata'],
+          ['set', 'uguale a N'],
+        ]),
+      ),
+      { ...int('pres', 'N', 1, 8, 2), showIf: (p) => ['plus', 'set'].includes(str(p, 'pm')) },
+      en('arrive', "«All'arrivo»", ARRIVE_OPTS),
+    ],
+    text: (p) => {
+      const from = str(p, 'from');
+      const { t, pl } = pileText(p, from);
+      const mods: string[] = [];
+      const pm = str(p, 'pm');
+      if (pm === 'plus') mods.push(`con +${num(p, 'pres')} ${W.pres}`);
+      else if (pm === 'double') mods.push(`con l'${W.pres} raddoppiata`);
+      else if (pm === 'set') mods.push(`con l'${W.pres} a ${num(p, 'pres')}`);
+      mods.push(arriveText(p, pl));
+      return `Riporta in gioco ${placeText(str(p, 'where'), pl)}${from === 'foe' ? ', dalla tua parte,' : ''} ${t}, ${mods.join(' e ')}.`;
+    },
+    act: (p) => (g, self) => {
+      if ((g.rt.reviveDepth ?? 0) >= 3) return;
+      const side = self.side;
+      const rf = str(p, 'rf') || 'none';
+      // Gli Eventi non restano in gioco: si riportano solo i personaggi.
+      const keep = (code: string) => !!g.db.cards[code] && !isEventCode(g, code) && codePasses(g, code, rf, num(p, 'rn'));
+      const one = (gx: G, sx: Unit, it: PileItem): boolean => {
+        const [z] = placeZones(gx, sx, side, str(p, 'where'));
+        if (z === undefined || freeSlots(gx, side, z) <= 0 || enterBlocked(gx, side, z) || !takePile(gx, it)) return false;
+        const c = card(gx, it.code);
+        const pm = str(p, 'pm');
+        const presMod = pm === 'plus' ? num(p, 'pres') : pm === 'double' ? c.presence : pm === 'set' ? num(p, 'pres') - c.presence : 0;
+        gx.rt.reviveDepth = (gx.rt.reviveDepth ?? 0) + 1;
+        try {
+          const u = putIntoPlay(gx, side, z, it.code, str(p, 'arrive') === 'yes', { presMod });
+          if (!u) gx.s.sides[it.side][it.pile].push(it.code);
+          return !!u;
+        } finally {
+          gx.rt.reviveDepth = (gx.rt.reviveDepth ?? 1) - 1;
+        }
+      };
+      eachPile(g, self, p, str(p, 'from'), keep, 'quale carta riportare in gioco?', one);
+    },
+  },
+  {
+    id: 'put_from',
+    moment: 'arrive',
+    label: 'Mette in gioco carte dalla mano o dal mazzo',
+    params: [
+      en(
+        'src',
+        'Da dove',
+        o([
+          ['hand', 'dalla tua mano'],
+          ['deck', 'dal tuo mazzo'],
+          ['hand_deck', 'dalla tua mano o, se non basta, dal mazzo'],
+        ]),
+      ),
+      en('which', 'Quale', o(PUT_WHICH)),
+      int('n', 'Quante', 1, 3, 1),
+      en('hf', 'Solo carte…', PUT_FILTERS, 'none'),
+      { ...int('hn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'hf')) },
+      en('where', 'Dove', o(PLACE_WHERE)),
+      int('pres', `${W.pres} in più`, 0, 4, 0),
+      en('arrive', "«All'arrivo»", ARRIVE_OPTS),
+    ],
+    text: (p) => {
+      const src = str(p, 'src');
+      const w = str(p, 'which');
+      const n = Math.max(1, num(p, 'n') || 1);
+      const hf = str(p, 'hf');
+      const has = !!hf && hf !== 'none';
+      const pl = n > 1;
+      let t: string;
+      if (pl) {
+        const how = w === 'first' ? (src === 'deck' ? 'dalla cima' : 'le prime arrivate') : PUT_MANY[w];
+        t = `${n} carte${has ? ` ${filterPhrase(hf, num(p, 'hn'), true)}` : ''} ${PUT_SRC_MANY[src]} (${how})`;
+      } else {
+        t = (w === 'first' ? PUT_FIRST[src] : `${PUT_ONE[w]} ${PUT_SRC_ONE[src]}`) + (has ? `, fra quelle ${filterPhrase(hf, num(p, 'hn'), true)}` : '');
+      }
+      const mods = [...(num(p, 'pres') > 0 ? [`con +${num(p, 'pres')} ${W.pres}`] : []), arriveText(p, pl)];
+      return `Mette in gioco ${placeText(str(p, 'where'), pl)} ${t}, ${mods.join(' e ')}.`;
+    },
+    act: (p) => (g, self) => {
+      const side = self.side;
+      const src = str(p, 'src');
+      const w = str(p, 'which');
+      const hf = str(p, 'hf') || 'none';
+      const arrive = str(p, 'arrive') === 'yes';
+      const list = (gx: G): PutItem[] => {
+        if (src === 'deck') return putItems(gx, side, 'deck', hf, num(p, 'hn'));
+        const h = putItems(gx, side, 'hand', hf, num(p, 'hn'));
+        return h.length || src === 'hand' ? h : putItems(gx, side, 'deck', hf, num(p, 'hn'));
+      };
+      const one = (gx: G, sx: Unit, it: PutItem): boolean => {
+        const [z] = placeZones(gx, sx, side, str(p, 'where'));
+        if (z === undefined || freeSlots(gx, side, z) <= 0 || enterBlocked(gx, side, z)) return false;
+        const sd = gx.s.sides[side];
+        if (it.hid !== undefined) {
+          const k = sd.hand.findIndex((h) => h.hid === it.hid);
+          if (k < 0) return false;
+          const [hc] = sd.hand.splice(k, 1);
+          log(gx, `${card(gx, hc.code).name} esce dalla mano.`, undefined, side);
+          if (putIntoPlay(gx, side, z, hc.code, arrive, { presMod: hc.presMod + num(p, 'pres'), created: !!hc.created })) return true;
+          sd.hand.splice(k, 0, hc);
+          return false;
+        }
+        if (it.i === undefined || sd.deck[it.i] !== it.code) return false;
+        const t = takeFromDeck(gx, side, it.i);
+        const ci = sd.createdDeck.indexOf(t.code);
+        if (ci >= 0) sd.createdDeck.splice(ci, 1);
+        log(gx, `${card(gx, t.code).name} esce dal mazzo.`, undefined, side);
+        if (putIntoPlay(gx, side, z, t.code, arrive, { presMod: t.p + num(p, 'pres'), created: ci >= 0 })) return true;
+        sd.deck.splice(it.i, 0, t.code);
+        if (ci >= 0) sd.createdDeck.push(t.code);
+        return false;
+      };
+      for (let k = 0; k < Math.max(1, num(p, 'n') || 1); k++) {
+        const items = list(g);
+        if (items.length === 0) return;
+        let it: PutItem | undefined;
+        if (w === 'choose') {
+          const options = items.map((x) => ({ label: `${card(g, x.code).name} (Costo ${x.cost}, ${W.pres} ${x.pres})${x.hid === undefined ? ' — dal mazzo' : ''}` }));
+          const idx =
+            items.length === 1
+              ? 0
+              : g.decide[side](g, side, { title: `${self.name}: quale carta mettere in gioco?`, options, optional: false }, (g2, j) => void one(g2, findUnit(g2, self.uid) ?? { ...self }, items[j]));
+          it = items[Math.max(0, Math.min(items.length - 1, idx))];
+        } else it = pickPut(g, items, w);
+        if (!it || !one(g, self, it)) return;
+      }
     },
   },
   {

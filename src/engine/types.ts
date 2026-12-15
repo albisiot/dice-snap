@@ -228,6 +228,8 @@ export interface SideState {
   /** L'ultimo turno in cui ha scartato e in quanti turni ha scartato. */
   discardTurn?: number;
   discardTurns?: number;
+  /** Le ultime carte finite fra le eliminate o negli scarti, con il turno: per «l'ultima» e «da poco». */
+  gone?: { c: string; t: number }[];
   /**
    * Modifiche alle carte ancora nel mazzo (Costo e Influenza), per codice: la k-esima copia dall'alto
    * ha la k-esima modifica. Quando la carta esce dal mazzo la modifica va con lei.
@@ -431,6 +433,8 @@ export interface Runtime {
   eventDepth?: number;
   /** Azioni «Allo scarto» dentro altre azioni «Allo scarto»: al massimo 3 di fila. */
   discardDepth?: number;
+  /** Carte riportate in gioco una dentro l'altra (per non girare all'infinito). */
+  reviveDepth?: number;
 }
 
 export interface PrevHit {

@@ -454,6 +454,7 @@ export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolea
   if (u.code) {
     const sd = g.s.sides[u.owner];
     sd.eliminated.push(u.code);
+    noteGone(g, u.owner, u.code);
     const ez = sd.elimZones ?? (sd.elimZones = []);
     if (!ez.includes(u.zone)) ez.push(u.zone);
   }
@@ -875,6 +876,14 @@ export function addToHand(
   return hc;
 }
 
+/** Ricorda la carta appena finita fra le eliminate o negli scarti (le ultime 40). */
+function noteGone(g: G, side: Side, code: string) {
+  const sd = g.s.sides[side];
+  const list = sd.gone ?? (sd.gone = []);
+  list.push({ c: code, t: g.s.turn });
+  if (list.length > 40) list.splice(0, list.length - 40);
+}
+
 /** Conta lo scarto: quante carte e in quanti turni diversi. */
 function noteDiscard(g: G, side: Side) {
   const sd = g.s.sides[side];
@@ -891,6 +900,7 @@ export function discardFromHand(g: G, side: Side, hid: number, by: Side | null):
   if (i < 0) return false;
   const [hc] = sd.hand.splice(i, 1);
   sd.discard.push(hc.code);
+  noteGone(g, side, hc.code);
   noteDiscard(g, side);
   log(g, `${side === 0 ? 'A' : 'B'} scarta ${card(g, hc.code).name}.`, undefined, side);
   fxCode(g, hc.code)?.discarded?.(g, side, hc.code, 'hand');
@@ -911,6 +921,7 @@ export function discardDeckAt(g: G, side: Side, index: number, by: Side | null) 
   const ci = sd.createdDeck.indexOf(code);
   if (ci >= 0) sd.createdDeck.splice(ci, 1);
   sd.discard.push(code);
+  noteGone(g, side, code);
   noteDiscard(g, side);
   fxCode(g, code)?.discarded?.(g, side, code, 'deck');
   emit(g, { type: 'discarded', side, code, by, fromWhere: 'deck' });

@@ -274,6 +274,12 @@ export function Guide({ compact }: { compact?: boolean }) {
             togliere {W.pres} divisa fra le carte avversarie, dare {W.dice}, far pescare, riempire la mano o scartarne un'altra.
           </li>
           <li>
+            <b>Riportare in gioco</b>: una carta può riportare in gioco, o in mano, carte eliminate o scartate: l'ultima, la più forte,
+            la più costosa, una a tua scelta, una finita lì da poco, una per ogni Costo diverso o tutte, anche solo quelle con un
+            certo Costo. Anche le carte eliminate o scartate dell'avversario si possono riportare in gioco: entrano dalla tua parte. Con «Mette in gioco» una
+            carta della tua mano o del tuo mazzo entra subito in un rione, di solito senza il suo «All'arrivo».
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.
