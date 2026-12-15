@@ -259,6 +259,13 @@ export function Guide({ compact }: { compact?: boolean }) {
             copiata resta dov'è. Un filtro sceglie solo certe carte, per esempio quelle con un «All'arrivo».
           </li>
           <li>
+            <b>Un rione preciso</b>: i bersagli possono essere le carte nel {W.zone} a sinistra o a destra, la tua carta più debole (o più
+            forte, o una a caso) in ogni {W.zone}, le tue carte rimaste da sole negli altri rioni. Pedine, carte messe in gioco e copie vanno
+            qui, in un altro {W.zone} a caso, in ogni altro {W.zone}, a sinistra, a destra, al centro o dove hai meno {W.pres}; le pedine anche
+            da tutte e due le parti. Gli spostamenti possono portare qui le carte avversarie, e gli effetti «Sempre» valere solo nel {W.zone} a
+            sinistra o a destra.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

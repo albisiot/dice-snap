@@ -74,6 +74,16 @@ export const TARGET_LABELS: Record<string, string> = {
   foe_all_others: 'le carte avversarie negli altri rioni',
   any_weakest_here: 'la carta più debole qui (di chiunque)',
   all_any: 'tutte le altre carte in gioco',
+  own_all_left: 'le tue carte nel rione a sinistra',
+  own_all_right: 'le tue carte nel rione a destra',
+  foe_all_left: 'le carte avversarie nel rione a sinistra',
+  foe_all_right: 'le carte avversarie nel rione a destra',
+  own_weakest_each: 'la tua carta più debole in ogni rione',
+  own_strongest_each: 'la tua carta più forte in ogni rione',
+  own_random_each: 'una tua carta a caso in ogni rione',
+  foe_weakest_each: 'la carta avversaria più debole in ogni rione',
+  foe_strongest_each: 'la carta avversaria più forte in ogni rione',
+  own_alone_else: 'le tue carte rimaste da sole negli altri rioni',
   any_random_new_here: "un'altra carta a caso, tua o avversaria, giocata qui in questo turno",
   foe_random_new_here: 'una carta avversaria a caso giocata qui in questo turno',
   event_unit: 'quella carta',
@@ -99,7 +109,18 @@ export const T_OWN_ONE = [
   'own_front',
   'own_behind',
 ];
-export const T_OWN_GROUP = ['own_all_here', 'own_all', 'own_neighbors', 'own_all_others'];
+export const T_OWN_GROUP = [
+  'own_all_here',
+  'own_all',
+  'own_neighbors',
+  'own_all_others',
+  'own_all_left',
+  'own_all_right',
+  'own_weakest_each',
+  'own_strongest_each',
+  'own_random_each',
+  'own_alone_else',
+];
 export const T_FOE_ONE = [
   'foe_strongest_here',
   'foe_weakest_here',
@@ -117,7 +138,7 @@ export const T_FOE_ONE = [
   'foe_choose_here',
   'foe_choose_any',
 ];
-export const T_FOE_GROUP = ['foe_all_here', 'foe_all', 'foe_neighbors', 'foe_all_others'];
+export const T_FOE_GROUP = ['foe_all_here', 'foe_all', 'foe_neighbors', 'foe_all_others', 'foe_all_left', 'foe_all_right', 'foe_weakest_each', 'foe_strongest_each'];
 /** Bersagli di entrambe le parti. */
 export const T_ANY = ['all_here', 'all_any', 'any_strongest_here', 'any_weakest_here'];
 
@@ -217,6 +238,21 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
       return s.units.filter((u) => u.side === foe && u.zone !== z);
     case 'any_weakest_here':
       return unitsIn(g, z).filter((u) => u !== self);
+    case 'own_all_left':
+    case 'own_all_right':
+      return unitsIn(g, z + (key === 'own_all_left' ? -1 : 1), mine);
+    case 'foe_all_left':
+    case 'foe_all_right':
+      return unitsIn(g, z + (key === 'foe_all_left' ? -1 : 1), foe);
+    case 'own_weakest_each':
+    case 'own_strongest_each':
+    case 'own_random_each':
+      return s.units.filter((u) => u.side === mine);
+    case 'foe_weakest_each':
+    case 'foe_strongest_each':
+      return s.units.filter((u) => u.side === foe);
+    case 'own_alone_else':
+      return s.units.filter((u) => u.side === mine && u.zone !== z && unitsIn(g, u.zone, mine).length === 1);
     case 'any_random_new_here':
       return unitsIn(g, z).filter((u) => u !== self && u.data.played === s.turn);
     case 'foe_random_new_here':
@@ -262,6 +298,17 @@ export function selectTargets(g: G, self: Unit, key: string, ev?: Ev, filter?: (
   const board = computeBoard(g);
   if (filter) list = list.filter((u) => filter(u, board));
   if (list.length === 0) return [];
+  if (key.split('|')[0].endsWith('_each')) {
+    // Una carta per rione: la più forte, la più debole o una a caso di ognuno.
+    const mode = pickMode(key);
+    const out: Unit[] = [];
+    for (let zi = 0; zi < CONFIG.zones; zi++) {
+      const inZ = list.filter((u) => u.zone === zi);
+      if (inZ.length === 0) continue;
+      out.push(mode === 'strong' ? pickExtreme(inZ, board, true)! : mode === 'weak' ? pickExtreme(inZ, board, false)! : atRandom(g, inZ)!);
+    }
+    return out;
+  }
   switch (pickMode(key)) {
     case 'strong':
       return [pickExtreme(list, board, true)!];
@@ -1047,11 +1094,28 @@ export const ZONE_SCOPES: Opt[] = [
   { v: 'here', label: 'qui' },
   { v: 'neighbors', label: 'nei rioni vicini' },
   { v: 'all', label: 'ovunque' },
+  { v: 'others', label: 'negli altri rioni' },
+  { v: 'left', label: 'nel rione a sinistra' },
+  { v: 'right', label: 'nel rione a destra' },
 ];
 
 export function inScope(self: Unit, zone: number, scope: string): boolean {
   if (scope === 'here') return zone === self.zone;
   if (scope === 'neighbors') return neighbors(self.zone).includes(zone);
   if (scope === 'others') return zone !== self.zone;
+  if (scope === 'left') return zone === self.zone - 1;
+  if (scope === 'right') return zone === self.zone + 1;
+  if (scope === 'center') return zone === 1;
   return true;
 }
+
+/** Come si scrive un ambito di rioni: «qui», «nei rioni vicini», «nel rione a sinistra»… */
+export const SCOPE_TEXT: Record<string, string> = {
+  here: 'qui',
+  neighbors: 'nei rioni vicini',
+  others: 'negli altri rioni',
+  left: 'nel rione a sinistra',
+  right: 'nel rione a destra',
+  center: 'nel rione centrale',
+  all: 'ovunque',
+};

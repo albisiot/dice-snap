@@ -257,7 +257,7 @@ describe('destinazioni', () => {
     const g = table([e('move_foe', { target: 'foe_strongest_here', dest: 'right' })]);
     playFx(g);
     expect(zoneOf(g, 'CHEAP')).toBe(2);
-    expect(specText(e('move_foe', { target: 'foe_strongest_here', dest: 'right' })).body).toBe('Sposta la carta avversaria più forte qui nel rione alla sua destra.');
+    expect(specText(e('move_foe', { target: 'foe_strongest_here', dest: 'right' })).body).toBe('Sposta la carta avversaria più forte qui di un rione a destra.');
   });
 });
 
