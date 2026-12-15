@@ -430,9 +430,18 @@ export function changePresence(g: G, u: Unit, delta: number, by: Side | null): n
   if (d < 0) d = applyLossGuards(g, u, d, by);
   if (d === 0) return 0;
   u.bonus += d;
+  if (d < 0) u.data.hit = 1;
   if (d < 0 && by !== null && by !== u.side) g.s.sides[by].inflicted = (g.s.sides[by].inflicted ?? 0) - d;
   emit(g, { type: d > 0 ? 'gained' : 'lost', unit: u, amount: Math.abs(d), by, zone: u.zone, side: u.side });
   return d;
+}
+
+/** Una tua carta ha rubato Influenza: la ricorda una volta sola (per la meta «N tue carte hanno rubato»). */
+export function noteSteal(g: G, u: Unit) {
+  const sd = g.s.sides[u.side];
+  const key = u.uid >= 0 ? `u${u.uid}` : `c${u.code}`;
+  const list = sd.stealers ?? (sd.stealers = []);
+  if (!list.includes(key)) list.push(key);
 }
 
 export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolean {
@@ -442,7 +451,12 @@ export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolea
     return false;
   }
   removeUnit(g, u);
-  if (u.code) g.s.sides[u.owner].eliminated.push(u.code);
+  if (u.code) {
+    const sd = g.s.sides[u.owner];
+    sd.eliminated.push(u.code);
+    const ez = sd.elimZones ?? (sd.elimZones = []);
+    if (!ez.includes(u.zone)) ez.push(u.zone);
+  }
   if (by !== null && by !== u.side) g.s.sides[by].foesEliminated++;
   log(g, '{0} viene eliminata.', [u]);
   emit(g, { type: 'eliminated', unit: u, zone: u.zone, side: u.side, by });
@@ -492,6 +506,11 @@ export function moveUnit(g: G, u: Unit, to: number, by: Side | null): boolean {
   u.zone = to;
   u.order = g.s.nextOrder++; // arriva nell'ultimo posto libero del nuovo rione
   u.data.moves = (u.data.moves ?? 0) + 1;
+  const sdm = g.s.sides[u.side];
+  sdm.movedCount = (sdm.movedCount ?? 0) + 1;
+  if (by === u.side) sdm.movedByMeTurn = g.s.turn;
+  const mt = g.s.movedTurns ?? (g.s.movedTurns = []);
+  if (!mt.includes(g.s.turn)) mt.push(g.s.turn);
   for (const o of g.s.units) o.data.movedSince = (o.data.movedSince ?? 0) + 1;
   log(g, `{0} si sposta dal ${zoneName(from)} al ${zoneName(to)}.`, [u]);
   emit(g, { type: 'moved', unit: u, from, to, side: u.side, by, zone: to });

@@ -245,6 +245,13 @@ export function Guide({ compact }: { compact?: boolean }) {
             vere tutte e due, per esempio «Nel turno 3, se stai vincendo questo rione, +2 {W.pres}».
           </li>
           <li>
+            <b>Contare quello che è successo</b>: le condizioni guardano anche cosa hai giocato in questo turno (esattamente 2 carte, una con
+            «All'arrivo», una economica o costosa), se una carta è stata spostata ora o nel turno prima, se hai la carta con più {W.pres} in
+            gioco, se l'avversario ha scartato. I conteggi «per ogni…» e le mete degli obiettivi tengono il conto della partita: turni con tutti i
+            {W.dice} spesi o con {W.dice} avanzati, carte giocate nel turno prima, volte che le tue carte sono state spostate, rioni dove hai perso
+            una carta, tue carte che hanno rubato {W.pres} (ognuna conta una volta sola).
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 188 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 194 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -56,6 +56,15 @@ in corso restano salvati sul dispositivo (localStorage).
   (niente posto, niente Influenza); inneschi «Quando giochi un Evento» e «Quando l'avversario gioca un Evento», filtro
   «solo Eventi / niente Eventi» per mano e mazzo, condizione «se in questo turno hai giocato un Evento», obiettivo «avere
   giocato N Eventi». Ogni carta può avere fino a 4 effetti.
+- **Condizioni, conteggi e mete che ricordano la partita**: condizioni «esattamente 2 carte in questo turno», «una carta
+  con All'arrivo / di Costo 1 o meno / di Costo 4 o più in questo turno», «l'avversario ha giocato una carta con più
+  Influenza di questa», «la carta con più Influenza in gioco è tua / è questa», «una carta spostata in questo turno o
+  nel turno prima», «hai spostato una tua carta», «qui hai 2 o più carte di Costo tutto diverso», «l'avversario ha
+  scartato», «non è arrivata in questo turno»; conteggi «per ogni…» nuovi (turni con tutti i Dadi spesi o con Dadi
+  avanzati, turni con 2 o più carte, carte giocate e Dadi avanzati nel turno prima, spostamenti delle tue carte, rioni
+  con tue carte eliminate, valori diversi di Influenza qui, Costi diversi, carte con «All'arrivo», carte a cui è stata
+  tolta Influenza, mazzo avversario, tue carte che hanno rubato), anche per il Costo in mano; mete nuove: N tue carte
+  che hanno rubato Influenza, spostamenti, turni con 2 carte, turni con Dadi avanzati, rioni con tue carte eliminate.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

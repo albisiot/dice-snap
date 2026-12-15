@@ -171,6 +171,8 @@ export function startTurn(g: G) {
     const sd = s.sides[side];
     drawCard(g, side, true);
     sd.charge = Math.max(0, s.turn + sd.chargePerm + (sd.chargeNext[s.turn] ?? 0));
+    sd.playedLast = sd.playedZones.length;
+    sd.leftoverLast = sd.leftover;
     sd.spent = 0;
     sd.leftover = 0;
     sd.playedZones = [];
@@ -518,6 +520,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   u.costMod = pend.hc.costMod;
   u.data.drawnTurn = pend.hc.drawnTurn;
   u.data.cost = pend.cost;
+  u.data.played = s.turn;
   if (pend.hc.doubled) u.data.doubled = 1;
   if (pend.hc.created) {
     u.data.created = 1;
@@ -747,6 +750,8 @@ export function resolveTurn(
     const sd = s.sides[side];
     sd.leftoverStreak = sd.leftover > 0 ? (sd.leftoverStreak ?? 0) + 1 : 0;
     if (sd.charge > 0 && sd.leftover === 0) sd.spentAllTurns = (sd.spentAllTurns ?? 0) + 1;
+    if (sd.leftover > 0) sd.leftoverTurns = (sd.leftoverTurns ?? 0) + 1;
+    if (sd.playedZones.length >= 2) sd.turns2 = (sd.turns2 ?? 0) + 1;
   }
   checkObjectives(g);
 

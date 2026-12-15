@@ -37,6 +37,7 @@ import {
   leadCount,
   log,
   moveUnit,
+  noteSteal,
   other,
   presenceOf,
   isFrontLine,
@@ -1642,6 +1643,31 @@ export const GOALS: Goal[] = [
     label: (n) => `giocare carte create per un Costo totale di almeno ${n}`,
     done: (g, side, _c, _u, n) => (g.s.sides[side].createdCost ?? 0) >= n,
   },
+  {
+    v: 'stole_n',
+    label: (n) => (n === 1 ? `avere almeno una tua carta che ha rubato ${W.pres}` : `avere almeno ${n} tue carte che hanno rubato ${W.pres}`),
+    done: (g, side, _c, _u, n) => (g.s.sides[side].stealers ?? []).length >= n,
+  },
+  {
+    v: 'moves_n',
+    label: (n) => (n === 1 ? 'avere una tua carta spostata almeno una volta' : `avere tue carte spostate almeno ${n} volte`),
+    done: (g, side, _c, _u, n) => (g.s.sides[side].movedCount ?? 0) >= n,
+  },
+  {
+    v: 'turns_2plays_n',
+    label: (n) => `giocare almeno 2 carte ${n === 1 ? 'in un turno' : `in ${n} turni`}`,
+    done: (g, side, _c, _u, n) => (g.s.sides[side].turns2 ?? 0) >= n,
+  },
+  {
+    v: 'leftover_turns_n',
+    label: (n) => `avanzare ${W.dice} ${n === 1 ? 'in un turno' : `in ${n} turni, anche non di fila`}`,
+    done: (g, side, _c, _u, n) => (g.s.sides[side].leftoverTurns ?? 0) >= n,
+  },
+  {
+    v: 'elim_zones_n',
+    label: (n) => (n === 1 ? 'avere una tua carta eliminata' : `avere tue carte eliminate in almeno ${n} rioni diversi`),
+    done: (g, side, _c, _u, n) => (g.s.sides[side].elimZones ?? []).length >= n,
+  },
 ];
 
 interface Reward {
@@ -1749,8 +1775,49 @@ export const REWARDS: Reward[] = [
 ];
 
 const HAND_COUNTS = COUNTS.filter((c) =>
-  ['own_any', 'foe_any', 'own_elim', 'foe_elim', 'discard', 'hand', 'zones_led', 'tokens', 'turn', 'created_any', 'created_played', 'created_hand'].includes(c.v),
+  [
+    'own_any',
+    'foe_any',
+    'own_elim',
+    'foe_elim',
+    'discard',
+    'hand',
+    'zones_led',
+    'tokens',
+    'turn',
+    'created_any',
+    'created_played',
+    'created_hand',
+    'own_boosted',
+    'spent_all_turns',
+    'leftover_turns',
+    'turns_2plays',
+    'played_last',
+    'leftover_last',
+    'own_moves',
+    'elim_zones',
+    'diff_costs',
+    'foe_deck',
+    'stealers',
+  ].includes(c.v),
 );
+
+/** Le condizioni che valgono anche per una carta in mano: guardano la partita, non il posto della carta. */
+const HAND_CONDS = [
+  'trailing',
+  'leading_more',
+  'last_turn',
+  'turn4',
+  'moved_last',
+  'own_moved_any',
+  'foe_discarded_any',
+  'discarded_any',
+  'own_elim_any',
+  'own_strongest',
+  'stole_any',
+  'foe_hand_more',
+  'empty_zone',
+];
 
 const OTHER_TEMPLATES: TemplateDef[] = [
   {
@@ -1834,7 +1901,7 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       en(
         'cond',
         'Condizione',
-        CONDITIONS.filter((c) => ['trailing', 'leading_more', 'last_turn', 'turn4'].includes(c.v) || c.v.startsWith('only_turn_')),
+        CONDITIONS.filter((c) => HAND_CONDS.includes(c.v) || c.v.startsWith('only_turn_')),
       ),
     ],
     text: (p) => `Costa ${num(p, 'cost')} ${condLabel(str(p, 'cond'))}.`,
@@ -2175,6 +2242,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
           const had = Math.max(0, presenceOf(g, t));
           const got = Math.min(had, -changePresence(g, t, -Math.min(n, had), s.side));
           if (got <= 0) return;
+          noteSteal(g, s);
           const [r] = selectTargets(g, s, str(p, 'to'));
           if (r) changePresence(g, r, got, s.side);
         },
@@ -2898,7 +2966,10 @@ const DECK_TEMPLATES: TemplateDef[] = [
         }
       }
       if (idx.length) log(g, `{0} cambia ${nCards(idx.length)} di un mazzo.`, [self]);
-      if (stolen > 0) changePresence(g, self, stolen, self.side);
+      if (stolen > 0) {
+        noteSteal(g, self);
+        changePresence(g, self, stolen, self.side);
+      }
     },
   },
   {

@@ -210,6 +210,19 @@ export interface SideState {
   inflicted?: number;
   /** Eventi giocati in tutta la partita. */
   eventsPlayed?: number;
+  /** Carte giocate e Dadi avanzati nel turno prima. */
+  playedLast?: number;
+  leftoverLast?: number;
+  /** Turni chiusi con Dadi avanzati (anche non di fila); turni in cui hai giocato almeno 2 carte. */
+  leftoverTurns?: number;
+  turns2?: number;
+  /** Volte che una tua carta è stata spostata, da chiunque; ultimo turno in cui ne hai spostata una tu. */
+  movedCount?: number;
+  movedByMeTurn?: number;
+  /** Rioni dove è stata eliminata una tua carta. */
+  elimZones?: number[];
+  /** Tue carte che hanno rubato Influenza («u» + uid in gioco, «c» + codice fuori dal tabellone). */
+  stealers?: string[];
   /**
    * Modifiche alle carte ancora nel mazzo (Costo e Influenza), per codice: la k-esima copia dall'alto
    * ha la k-esima modifica. Quando la carta esce dal mazzo la modifica va con lei.
@@ -264,6 +277,8 @@ export interface State {
   phase: 'plan' | 'over';
   result: Result | null;
   firstThisTurn: Side | null;
+  /** Turni in cui è stata spostata almeno una carta. */
+  movedTurns?: number[];
   /** Solo per lo svelamento: l'Evento appena giocato, da mostrare nel suo rione. */
   showEvent?: { side: Side; zone: number; code: string };
 }

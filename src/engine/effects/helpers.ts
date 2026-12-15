@@ -571,6 +571,21 @@ export const CONDITIONS: Opt[] = [
   { v: 'prev_strong', label: `se la carta colpita ha ${W.pres} scritta 4 o più` },
   { v: 'turn_even', label: 'nei turni pari' },
   { v: 'turn_odd', label: 'nei turni dispari' },
+  { v: 'not_new', label: 'se non è arrivata in questo turno' },
+  { v: 'played_2', label: 'se in questo turno hai giocato esattamente 2 carte' },
+  { v: 'played_arrive_now', label: "se in questo turno hai giocato una carta con un «All'arrivo»" },
+  { v: 'played_cheap_now', label: 'se in questo turno hai giocato una carta di Costo 1 o meno' },
+  { v: 'played_costly_now', label: 'se in questo turno hai giocato una carta di Costo 4 o più' },
+  { v: 'foe_played_stronger', label: `se in questo turno l'avversario ha giocato una carta con più ${W.pres} di questa` },
+  { v: 'own_strongest', label: `se la carta con più ${W.pres} in gioco è tua` },
+  { v: 'self_strongest', label: `se è la carta con più ${W.pres} in gioco` },
+  { v: 'moved_now', label: 'se in questo turno è stata spostata una carta' },
+  { v: 'moved_last', label: 'se nel turno prima è stata spostata una carta' },
+  { v: 'own_moved_any', label: 'se una tua carta è stata spostata in questa partita' },
+  { v: 'own_move_now', label: 'se in questo turno hai spostato una tua carta' },
+  { v: 'costs_diff_here', label: 'se qui hai almeno 2 carte, tutte di Costo diverso' },
+  { v: 'foe_discarded_any', label: "se l'avversario ha scartato almeno una carta in questa partita" },
+  { v: 'stole_any', label: `se una tua carta ha rubato ${W.pres} in questa partita` },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
@@ -613,6 +628,8 @@ const OPPOSITE: [string, string][] = [
   ['hand_full', 'hand_max1'],
   ['leftover', 'spent_all'],
   ['played_alone', 'played_3'],
+  ['played_alone', 'played_2'],
+  ['played_2', 'played_3'],
   ['turn_even', 'turn_odd'],
   ['prev_foe', 'prev_own'],
   ['prev_costly', 'prev_cheap'],
@@ -752,6 +769,47 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.turn % 2 === 0;
     case 'turn_odd':
       return s.turn % 2 === 1;
+    case 'not_new':
+      return s.units.includes(self) && self.arrivedTurn < s.turn;
+    case 'played_2':
+      return s.sides[mine].playedZones.length === 2;
+    case 'played_arrive_now':
+    case 'played_cheap_now':
+    case 'played_costly_now': {
+      const [kind, n] = key === 'played_arrive_now' ? ['arrive', 0] : key === 'played_cheap_now' ? ['cost_le', 1] : ['cost_ge', 4];
+      return s.sides[mine].playedCodes.some((c) => codePasses(g, c, kind as string, n as number));
+    }
+    case 'foe_played_stronger': {
+      if (!s.units.includes(self)) return false;
+      const me = baseOf(g, self);
+      return s.units.some((u) => u.side === foe && u.data.played === s.turn && baseOf(g, u) > me);
+    }
+    case 'own_strongest': {
+      const best = (side: Side) => Math.max(-Infinity, ...s.units.filter((u) => u.side === side).map((u) => baseOf(g, u)));
+      return s.units.some((u) => u.side === mine) && best(mine) > best(foe);
+    }
+    case 'self_strongest': {
+      if (!s.units.includes(self)) return false;
+      const me = baseOf(g, self);
+      return s.units.every((u) => u === self || baseOf(g, u) < me);
+    }
+    case 'moved_now':
+      return (s.movedTurns ?? []).includes(s.turn);
+    case 'moved_last':
+      return (s.movedTurns ?? []).includes(s.turn - 1);
+    case 'own_moved_any':
+      return (s.sides[mine].movedCount ?? 0) > 0;
+    case 'own_move_now':
+      return s.sides[mine].movedByMeTurn === s.turn;
+    case 'costs_diff_here': {
+      if (!inZone) return false;
+      const costs = unitsIn(g, z, mine).filter((u) => u.code).map((u) => card(g, u.code!).cost);
+      return costs.length >= 2 && new Set(costs).size === costs.length;
+    }
+    case 'foe_discarded_any':
+      return s.sides[foe].discarded > 0;
+    case 'stole_any':
+      return (s.sides[mine].stealers ?? []).length > 0;
   }
   if (key.startsWith('only_turn_')) return s.turn === Number(key.slice(10));
   if (key.startsWith('threat_')) {
@@ -800,6 +858,20 @@ export const COUNTS: Opt[] = [
   { v: 'costlier_here', label: 'carta qui con un Costo più alto di questa' },
   { v: 'charge_perm', label: `${W.die} in più per sempre che hai` },
   { v: 'discarded', label: 'carta che hai scartato in questa partita' },
+  { v: 'spent_all_turns', label: `turno in cui hai speso tutti i ${W.dice}` },
+  { v: 'leftover_turns', label: `turno chiuso con ${W.dice} avanzati` },
+  { v: 'turns_2plays', label: 'turno in cui hai giocato almeno 2 carte' },
+  { v: 'played_last', label: 'carta che hai giocato nel turno prima' },
+  { v: 'leftover_last', label: `${W.die} che ti è avanzato nel turno prima` },
+  { v: 'own_moves', label: 'volta che una tua carta è stata spostata' },
+  { v: 'elim_zones', label: 'rione dove una tua carta è stata eliminata' },
+  { v: 'diff_pres_here', label: `valore diverso di ${W.pres} fra le altre carte qui` },
+  { v: 'diff_costs', label: 'Costo diverso fra le tue carte in gioco' },
+  { v: 'own_arrive', label: "altra tua carta con un «All'arrivo»" },
+  { v: 'arrive_any', label: "altra carta in gioco con un «All'arrivo», tua o avversaria" },
+  { v: 'hit_any', label: `carta in gioco a cui è stata tolta ${W.pres}` },
+  { v: 'foe_deck', label: "carta nel mazzo dell'avversario" },
+  { v: 'stealers', label: `tua carta che ha rubato ${W.pres}` },
 ];
 
 /** I conteggi delle azioni: quelli di sempre più le carte colpite dall'effetto prima («se lo fai»). */
@@ -914,6 +986,34 @@ export function count(g: G, self: Unit, key: string): number {
       return s.sides[mine].discarded;
     case 'prev_hits':
       return g.rt.hits;
+    case 'spent_all_turns':
+      return s.sides[mine].spentAllTurns ?? 0;
+    case 'leftover_turns':
+      return s.sides[mine].leftoverTurns ?? 0;
+    case 'turns_2plays':
+      return s.sides[mine].turns2 ?? 0;
+    case 'played_last':
+      return s.sides[mine].playedLast ?? 0;
+    case 'leftover_last':
+      return s.sides[mine].leftoverLast ?? 0;
+    case 'own_moves':
+      return s.sides[mine].movedCount ?? 0;
+    case 'elim_zones':
+      return (s.sides[mine].elimZones ?? []).length;
+    case 'diff_pres_here':
+      return inZone ? new Set(s.units.filter((u) => u.zone === z && u !== self).map((u) => baseOf(g, u))).size : 0;
+    case 'diff_costs':
+      return new Set(s.units.filter((u) => u.side === mine && u.code).map((u) => card(g, u.code!).cost)).size;
+    case 'own_arrive':
+      return s.units.filter((u) => u.side === mine && u !== self && unitPasses(g, u, 'arrive', 0, (x) => baseOf(g, x))).length;
+    case 'arrive_any':
+      return s.units.filter((u) => u !== self && unitPasses(g, u, 'arrive', 0, (x) => baseOf(g, x))).length;
+    case 'hit_any':
+      return s.units.filter((u) => !!u.data.hit).length;
+    case 'foe_deck':
+      return s.sides[foe].deck.length;
+    case 'stealers':
+      return (s.sides[mine].stealers ?? []).length;
   }
   return 0;
 }
