@@ -964,6 +964,30 @@ export const CARDS: CardDef[] = [
       e('create', { n: 1, filter: 'card', code: 'V01' }, { link: 'else' }),
     ],
     'Lava i panni dove l’acqua corre più svelta. Se qualcuno passa le chiuse di fretta, gli racconta tutto senza farsi pagare.'),
+  c('C91', 'Omone della Fiera', 'Grosso, buono e un po’ ingenuo', 'hero', 2, [9, 4, 9, 3, 6, 4, 5, 2, 4, 6, 3, 2], 2, 5,
+    [e('o_debuff', { scope: 'here', amount: 1, dir: 'up' })],
+    'Alza i carri da solo e regge le tende quando tira vento. Dà una mano a tutti, anche a chi non dovrebbe.'),
+  c('C92', 'Paciera della Tregua', 'Ognuno al suo posto', 'hero', 3, [4, 5, 5, 7, 8, 7, 6, 3, 5, 3, 5, 3], 4, 6,
+    [e('summon', { from: 'foe_hand_weak', where: 'here', side: 'foe', arrive: 'no', ps: 'keep', pres: 0 })],
+    'Convoca le bande al tavolo prima che si arrivi ai coltelli. Chi esita viene messo a sedere per primo.'),
+  c('B92', 'Sfilatasche del Corteo', 'Dove passa la folla, passa lei', 'villain', 3, [3, 8, 4, 6, 5, 7, 7, 2, 4, 4, 5, 9], 3, 2,
+    [e('hand_boost', { which: 'all', hf: 'none', amount: 3, dir: 'down', side: 'foe', how: 'spread', to: 'self' })],
+    'Si infila nei cortei delle feste e ne esce con le tasche piene. Nessuno si accorge di niente fino a sera.'),
+  c('B93', 'Strega del Silenzio', 'Una parola, e le altre tacciono', 'villain', 4, [3, 5, 4, 7, 8, 7, 6, 8, 8, 3, 4, 6], 3, 4,
+    [e('hand_mute', { which: 'all', hf: 'cost_ge', hn: 4, side: 'foe' })],
+    'Bisbiglia sui mazzi degli altri prima della partita. Le carte migliori, quando arrivano in tavola, non dicono più niente.'),
+  c('V92', 'Lottatore della Sagra', 'Chi sale sul palco, scende battuto', 'neutral', 3, [9, 5, 8, 3, 6, 5, 5, 2, 3, 8, 3, 3], 3, 6,
+    [
+      e('summon', { from: 'foe_deck_random', where: 'here', side: 'foe', arrive: 'no', ps: 'keep', pres: 0 }),
+      e('eliminate', { target: 'prev_unit', tf: 'weaker_self' }, { link: 'then' }),
+    ],
+    'Sfida chiunque sul palco della sagra. Se lo sfidante è più gracile di lui, finisce fuori dalle corde al primo colpo.'),
+  c('V93', 'Acrobata del Rimbalzo', 'Va e torna, mai a mani vuote', 'neutral', 3, [4, 9, 5, 5, 6, 7, 7, 3, 5, 5, 4, 7], 2, 2,
+    [
+      e('x_effect', { when: 'self_returned', where: 'hand', xc: 'always', what: 'steal_hand', n: 3 }),
+      e('return_board', { target: 'self' }, { on: 'activate' }),
+    ],
+    'Salta dal palco tra il pubblico e torna su con un inchino. Ogni volta qualcuno, in prima fila, ha un borsellino in meno.'),
 ];
 
 /** Le squadre del catalogo: le carte che i filtri «della stessa squadra di…» riconoscono insieme. */

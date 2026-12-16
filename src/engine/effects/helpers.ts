@@ -95,6 +95,7 @@ export const TARGET_LABELS: Record<string, string> = {
   own_last_here: "l'ultima altra tua carta arrivata qui",
   any_last_here: "l'ultima altra carta arrivata qui (di chiunque)",
   own_last_played: "l'ultima altra carta che hai giocato",
+  foe_last_played: "l'ultima carta giocata dall'avversario",
   own_last_moved: "l'ultima tua carta spostata",
   event_unit: 'quella carta',
   prev_unit: 'la stessa carta',
@@ -151,6 +152,7 @@ export const T_FOE_ONE = [
   'foe_cheapest_any',
   'foe_costliest_any',
   'foe_last',
+  'foe_last_played',
   'foe_strongest_else',
   'foe_weakest_else',
   'foe_choose_here',
@@ -296,6 +298,8 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
       return unitsIn(g, z).filter((u) => u !== self);
     case 'own_last_played':
       return s.units.filter((u) => u.side === mine && u !== self && !!u.code && u.data.played !== undefined);
+    case 'foe_last_played':
+      return s.units.filter((u) => u.side === foe && !!u.code && u.data.played !== undefined);
     case 'own_last_moved':
       return s.units.filter((u) => u.side === mine && u.data.movedAt !== undefined);
     case 'foe_cheapest_here':
@@ -343,7 +347,7 @@ function pickMode(key: string): 'strong' | 'weak' | 'cheap' | 'costly' | 'random
   const base = key.split('|')[0];
   if (base === 'own_first_here') return 'first';
   if (base === 'own_last_here' || base === 'any_last_here') return 'last';
-  if (base === 'own_last_played') return 'played';
+  if (base === 'own_last_played' || base === 'foe_last_played') return 'played';
   if (base === 'own_last_moved') return 'moved';
   if (base.includes('_strongest_')) return 'strong';
   if (base.includes('_weakest_')) return 'weak';

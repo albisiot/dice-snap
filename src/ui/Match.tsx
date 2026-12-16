@@ -631,6 +631,7 @@ export function Match({
                       doubled={h.doubled}
                       created={h.created}
                       lockedTurn={h.lockedTurn}
+                      muted={h.muted}
                       selected={sel === h.hid}
                       dim={phase === 'plan' && (h.cost > left || autoplay)}
                       onClick={() => clickHand(h.hid)}

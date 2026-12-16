@@ -339,6 +339,14 @@ export function Guide({ compact }: { compact?: boolean }) {
             parte dell'avversario o con il suo «All'arrivo».
           </li>
           <li>
+            <b>Mano e lato dell'avversario</b>: «Crea carte in mano» può metterle nella mano dell'avversario; «Dà {W.pres}» vale anche per le
+            sue carte (per esempio «l'ultima carta giocata dall'avversario») e un «Sempre» può dare {W.pres} in più alle carte avversarie.
+            «{W.pres} alle carte in mano» vale anche per tutti e due i giocatori, può spargere N punti a caso e passare quelli tolti a questa
+            carta. «Mette in gioco una carta» prende anche una carta del mazzo o della mano dell'avversario e la mette dalla sua parte.
+            «Toglie l'effetto a carte in mano»: quelle carte, quando vengono giocate, entrano senza effetto (segno ∅ in mano); se tornano in
+            mano dal tabellone lo riprendono. Un effetto «Dalla mano o dal mazzo» può scattare quando la carta torna nella tua mano.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

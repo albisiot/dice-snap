@@ -148,6 +148,8 @@ export interface HandCard {
   lockedTurn?: number;
   /** Costo cambiato solo per un po': d in più o in meno dal turno from al turno until (inclusi). */
   tmpCost?: { d: number; from: number; until: number }[];
+  /** Senza effetto: ha perso l'effetto mentre era in mano (entra in gioco senza effetto). */
+  muted?: boolean;
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */

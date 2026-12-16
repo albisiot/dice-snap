@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 272 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 278 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -141,6 +141,10 @@ in corso restano salvati sul dispositivo (localStorage).
   (per esempio i turni iniziati conducendo più rioni); le carte create possono costare 0, avere Influenza in più o in meno,
   oppure prendere l'Influenza della carta dell'innesco o il Costo della carta colpita prima; «Mette in gioco una carta»
   anche in ogni rione o negli altri, dalla parte dell'avversario e con il suo «All'arrivo».
+- **Mano e lato dell'avversario**: carte create nella mano dell'avversario; Influenza data alle carte avversarie (anche
+  «l'ultima carta giocata dall'avversario» e con un «Sempre»); Influenza tolta dalle mani di tutti e due, sparsa a caso o
+  rubata da questa carta; carte del mazzo o della mano avversaria messe in gioco dalla sua parte; «Toglie l'effetto a carte
+  in mano» (giocate, entrano senza effetto); un effetto «Dalla mano o dal mazzo» quando la carta torna nella tua mano.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

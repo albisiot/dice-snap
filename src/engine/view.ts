@@ -71,6 +71,8 @@ export interface HandView {
   created: boolean;
   /** Bloccata: turno in cui non si può giocare (solo se non è passato). */
   lockedTurn: number | null;
+  /** Senza effetto: l'ha perso mentre era in mano. */
+  muted: boolean;
 }
 
 export interface SideView {
@@ -186,6 +188,7 @@ export function buildView(g: G, viewer: Side): SideView {
       doubled: !!h.doubled,
       created: !!h.created,
       lockedTurn: h.lockedTurn !== undefined && h.lockedTurn >= s.turn ? h.lockedTurn : null,
+      muted: !!h.muted,
     })),
     charge: sd.charge,
     deckCount: sd.deck.length,

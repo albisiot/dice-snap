@@ -641,12 +641,12 @@ export function putIntoPlay(
   zone: number,
   code: string,
   runArrive: boolean,
-  opts: { created?: boolean; presMod?: number } = {},
+  opts: { created?: boolean; presMod?: number; muted?: boolean } = {},
 ): Unit | null {
   if (isEventCode(g, code)) {
     // Un Evento non resta in gioco: fa il suo effetto (se l'effetto che lo mette in gioco lo permette) e va negli scarti.
     if (zone < 0 || zone >= CONFIG.zones || g.s.zones[zone].destroyed) return null;
-    if (runArrive) resolveEvent(g, side, zone, code, { created: opts.created });
+    if (runArrive && !opts.muted) resolveEvent(g, side, zone, code, { created: opts.created });
     else {
       g.s.sides[side].discard.push(code);
       log(g, `${card(g, code).name} è un Evento: senza il suo effetto va subito negli scarti.`, undefined, side);
@@ -657,6 +657,7 @@ export function putIntoPlay(
   const c = card(g, code);
   const u = makeUnit(g, side, zone, code, c.name, c.presence + (opts.presMod ?? 0));
   if (opts.created) u.data.created = 1;
+  if (opts.muted) u.silenced = true;
   g.s.units.push(u);
   log(g, `{0} entra in gioco nel ${zoneName(zone)}.`, [u], side);
   emit(g, { type: 'arrived', unit: u, zone, side, played: false });
@@ -703,7 +704,7 @@ export const isEventCode = (g: G, code: string | null | undefined): boolean => !
  * e non resta in gioco: per i suoi effetti è una carta «fuori dal tabellone» (non si colpisce da sola).
  * Restituisce la carta (fuori gioco) che ha agito, o null se non ha potuto.
  */
-export function resolveEvent(g: G, side: Side, zone: number, code: string, opts: { cost?: number; created?: boolean } = {}): Unit | null {
+export function resolveEvent(g: G, side: Side, zone: number, code: string, opts: { cost?: number; created?: boolean; muted?: boolean } = {}): Unit | null {
   if ((g.rt.eventDepth ?? 0) >= 3) return null;
   const s = g.s;
   const sd = s.sides[side];
@@ -712,13 +713,15 @@ export function resolveEvent(g: G, side: Side, zone: number, code: string, opts:
   u.data.event = 1;
   u.data.cost = opts.cost ?? c.cost;
   if (opts.created) u.data.created = 1;
+  if (opts.muted) u.silenced = true;
   sd.eventsPlayed = (sd.eventsPlayed ?? 0) + 1;
   log(g, `${sideName(side)}: Evento {0} nel ${zoneName(zone)}.`, [u], side);
   g.rt.eventDepth = (g.rt.eventDepth ?? 0) + 1;
   try {
     const fx = fxOf(g, u);
     const stop = fx?.arrive ? arriveStopper(g, u) : null;
-    if (stop) log(g, `L'Evento {0} non ha effetto: lo impedisce ${stop.name}.`, [u]);
+    if (opts.muted) log(g, "L'Evento {0} non ha effetto: l'ha perso in mano.", [u]);
+    else if (stop) log(g, `L'Evento {0} non ha effetto: lo impedisce ${stop.name}.`, [u]);
     else if (fx?.arrive) {
       fx.arrive(g, u);
       if (arriveTwice(g, u)) {
@@ -793,7 +796,7 @@ export function deliverHidden(g: G, ev: Ev) {
   for (const side of [0, 1] as Side[]) {
     const sd = g.s.sides[side];
     for (const hc of sd.hand.slice()) {
-      if (!hs.has(hc.code) || !sd.hand.includes(hc)) continue;
+      if (!hs.has(hc.code) || hc.muted || !sd.hand.includes(hc)) continue;
       g.db.fx[hc.code]?.hidden?.(g, side, hc.code, 'hand', ev, { hc });
     }
     for (const code of [...new Set(sd.deck)]) {

@@ -108,6 +108,7 @@ export function HandCard({
   doubled,
   created,
   lockedTurn,
+  muted,
   mine,
   onClick,
 }: {
@@ -123,6 +124,8 @@ export function HandCard({
   doubled?: boolean;
   created?: boolean;
   lockedTurn?: number | null;
+  /** Ha perso l'effetto mentre era in mano. */
+  muted?: boolean;
   /** Una carta creata da te con l'EDITOR (nel catalogo e nei mazzi). */
   mine?: boolean;
   onClick?: () => void;
@@ -131,7 +134,7 @@ export function HandCard({
   const p = presence ?? card.presence;
   const branded = !!brandedBy?.length;
   const locked = lockedTurn !== undefined && lockedTurn !== null;
-  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created || locked || !!mine;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created || locked || !!muted || !!mine;
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
@@ -190,6 +193,11 @@ export function HandCard({
               ⛔ T{lockedTurn}
             </span>
           )}
+          {muted && (
+            <span className="hmark doom" title="Senza effetto: l'ha perso mentre era in mano">
+              ∅ effetto
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -197,8 +205,17 @@ export function HandCard({
 }
 
 /** Le spiegazioni dei segni su una carta in mano (veleno, condanna, marchio, doppio). */
-export function handMarkLines(h: { poison: number; doomTurn: number | null; brandedBy: string[]; doubled: boolean; created?: boolean; lockedTurn?: number | null }): string[] {
+export function handMarkLines(h: {
+  poison: number;
+  doomTurn: number | null;
+  brandedBy: string[];
+  doubled: boolean;
+  created?: boolean;
+  lockedTurn?: number | null;
+  muted?: boolean;
+}): string[] {
   const out: string[] = [];
+  if (h.muted) out.push("Senza effetto: l'ha perso mentre era in mano, quindi entra in gioco senza effetto.");
   if (h.lockedTurn !== undefined && h.lockedTurn !== null) out.push(`Bloccata: non si può giocare nel turno ${h.lockedTurn}.`);
   if (h.created) out.push('Carta creata durante la partita (non era nel tuo mazzo iniziale).');
   if (h.poison) out.push(`Avvelenata: perde ${h.poison} ${W.pres} a ogni fine turno finché resta in mano.`);

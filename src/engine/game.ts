@@ -247,7 +247,7 @@ export function playCost(g: G, side: Side, hc: HandCard, zone: number): number {
     if (r?.costFloor) floor = true;
     if (r?.costCeil) ceil = true;
   }
-  const own = fxCode(g, hc.code);
+  const own = hc.muted ? null : fxCode(g, hc.code);
   if (own?.handCost) cost += own.handCost(g, side, hc);
   cost += threatFx(g, zone)?.cost?.(g, zone, side, hc.code) ?? 0;
   // Costi cambiati solo per un turno (questa carta, o le carte giocate in quel turno).
@@ -623,7 +623,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
     sd.playedTotal = (sd.playedTotal ?? 0) + 1;
     if (fxCode(g, code)?.arrive) sd.playedArrive = (sd.playedArrive ?? 0) + 1;
     sd.playedCodes.push(code);
-    const eu = resolveEvent(g, side, pend.zone, code, { cost: pend.cost, created: pend.hc.created });
+    const eu = resolveEvent(g, side, pend.zone, code, { cost: pend.cost, created: pend.hc.created, muted: pend.hc.muted });
     if (eu && pend.hc.brandBy?.length) brandTriggered(g, eu, pend.hc.brandBy);
     sd.lastPlayed = code;
     return;
@@ -634,6 +634,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   u.data.cost = pend.cost;
   u.data.played = s.turn;
   if (pend.hc.doubled) u.data.doubled = 1;
+  if (pend.hc.muted) u.silenced = true;
   if (pend.hc.created) {
     u.data.created = 1;
     sd.createdPlayed++;
