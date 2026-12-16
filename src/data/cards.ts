@@ -988,6 +988,31 @@ export const CARDS: CardDef[] = [
       e('return_board', { target: 'self' }, { on: 'activate' }),
     ],
     'Salta dal palco tra il pubblico e torna su con un inchino. Ogni volta qualcuno, in prima fila, ha un borsellino in meno.'),
+  c('C93', 'Direttrice della Banda', 'Suona la parte di tutti', 'hero', 4, [4, 5, 5, 7, 8, 7, 6, 5, 6, 3, 6, 3], 4, 4,
+    [e('o_borrow', { who: 'own_here', tf: 'cost_le', tn: 3 })],
+    'Con una bacchetta in mano conosce ogni strumento della banda. Se un musicista manca, la sua parte la suona lei.'),
+  c('C94', 'Factotum della Locanda', 'Oggi una cosa, domani un’altra', 'hero', 2, [5, 6, 5, 6, 6, 7, 6, 3, 4, 4, 6, 4], 2, 2,
+    [
+      e('give', { target: 'self', amount: 3 }, { on: 'activate' }),
+      e('draw', { n: 1 }, { on: 'activate', link: 'turn' }),
+      e('give', { target: 'own_all_here', amount: 1 }, { on: 'activate', link: 'turn' }),
+    ],
+    'Spazza la sala, porta il vino, rattoppa le tende. Non fa mai la stessa cosa due giorni di fila, e una la fa sempre.'),
+  c('B94', 'Truccatrice delle Comparse', 'Tutti con la sua faccia', 'villain', 4, [3, 6, 4, 7, 6, 8, 6, 5, 7, 3, 7, 6], 4, 2,
+    [
+      e('set_text', { target: 'own_all_here', into: 'self' }),
+      e('o_buff', { scope: 'here', amount: 1 }),
+    ],
+    'Dietro le quinte trucca le comparse una dopo l’altra. Quando salgono sul palco, il pubblico vede solo lei, moltiplicata.'),
+  c('B95', 'Ammaliatrice delle Paludi', 'Ti fa dimenticare chi sei', 'villain', 3, [3, 5, 4, 7, 7, 7, 6, 7, 8, 3, 4, 6], 2, 3,
+    [e('deck_buff', { side: 'foe', which: 'random', k: 3, what: 'mute' })],
+    'Canta tra le canne quando cala la sera. Chi la ascolta torna a casa, ma ha scordato metà di quello che sapeva fare.'),
+  c('V94', 'Barattiere delle Chiatte', 'Scambia tutto con tutto', 'neutral', 3, [4, 5, 5, 6, 6, 8, 7, 3, 5, 4, 5, 5], 3, 4,
+    [e('hand_text', { which: 'all', hf: 'no_fx', side: 'own', into: 'same_cost' })],
+    'Lungo il canale baratta un cesto di mele con un ombrello, l’ombrello con un pugnale. Alla fine nessuno ha più quello che aveva.'),
+  c('V95', 'Veggente della Cisterna', 'Legge nell’acqua ferma', 'neutral', 3, [2, 4, 4, 7, 7, 8, 7, 7, 8, 2, 3, 4], 2, 3,
+    [e('copy_fx', { source: 'deck_random', sf: 'cost_eq', sn: 0, sg: 'leftover', mode: 'text' }, { on: 'activate' })],
+    'Si china sulla cisterna e vede chi deve ancora arrivare. Più tempo le lasci, più lontano riesce a guardare.'),
 ];
 
 /** Le squadre del catalogo: le carte che i filtri «della stessa squadra di…» riconoscono insieme. */

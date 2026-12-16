@@ -109,6 +109,7 @@ export function HandCard({
   created,
   lockedTurn,
   muted,
+  textOf,
   mine,
   onClick,
 }: {
@@ -126,6 +127,8 @@ export function HandCard({
   lockedTurn?: number | null;
   /** Ha perso l'effetto mentre era in mano. */
   muted?: boolean;
+  /** Ha il testo di un'altra carta al posto del suo. */
+  textOf?: string | null;
   /** Una carta creata da te con l'EDITOR (nel catalogo e nei mazzi). */
   mine?: boolean;
   onClick?: () => void;
@@ -134,7 +137,7 @@ export function HandCard({
   const p = presence ?? card.presence;
   const branded = !!brandedBy?.length;
   const locked = lockedTurn !== undefined && lockedTurn !== null;
-  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created || locked || !!muted || !!mine;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created || locked || !!muted || !!textOf || !!mine;
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
@@ -198,6 +201,11 @@ export function HandCard({
               ∅ effetto
             </span>
           )}
+          {textOf && (
+            <span className="hmark brand" title={`Ha il testo di ${textOf} al posto del suo`}>
+              ⇄ testo
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -213,9 +221,11 @@ export function handMarkLines(h: {
   created?: boolean;
   lockedTurn?: number | null;
   muted?: boolean;
+  textOf?: string | null;
 }): string[] {
   const out: string[] = [];
   if (h.muted) out.push("Senza effetto: l'ha perso mentre era in mano, quindi entra in gioco senza effetto.");
+  if (h.textOf) out.push(`Ha il testo di ${h.textOf} al posto del suo, anche quando la giochi.`);
   if (h.lockedTurn !== undefined && h.lockedTurn !== null) out.push(`Bloccata: non si può giocare nel turno ${h.lockedTurn}.`);
   if (h.created) out.push('Carta creata durante la partita (non era nel tuo mazzo iniziale).');
   if (h.poison) out.push(`Avvelenata: perde ${h.poison} ${W.pres} a ogni fine turno finché resta in mano.`);
@@ -272,6 +282,11 @@ export function UnitCard({
       title={peek ? `${card.name}: l'avversario la giocherà qui` : card.name}
     >
       {act && <span className={`act ${act === 'on' ? 'on' : ''}`}>{act === 'on' ? 'ON' : 'A'}</span>}
+      {u?.textOf && (
+        <span className="xtra txt" title={`Ha il testo di ${u.textOf} al posto del suo`}>
+          ⇄
+        </span>
+      )}
       {u?.doubled && (
         <span className="dbl" title="Doppio: i suoi «Sempre» contano doppio">
           ×2

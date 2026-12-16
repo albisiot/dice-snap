@@ -347,6 +347,15 @@ export function Guide({ compact }: { compact?: boolean }) {
             mano dal tabellone lo riprendono. Un effetto «Dalla mano o dal mazzo» può scattare quando la carta torna nella tua mano.
           </li>
           <li>
+            <b>Testo delle carte</b>: «Cambia carte in un mazzo» può togliere il testo alle carte del mazzo (giocate, entrano senza effetto).
+            «Cambia il testo di carte in mano» e «Cambia il testo di carte in gioco» danno a quelle carte il testo di questa carta, di una
+            carta precisa o di una carta a caso con lo stesso Costo (segno ⇄): in gioco non rifanno l'«All'arrivo», in mano lo fanno quando le
+            giochi. «Ha i «Sempre» di altre carte» usa come suoi i «Sempre» sull'{W.pres} delle carte scelte, finché è in gioco. «Copia
+            l'effetto di un'altra carta» prende anche una carta a caso del tuo mazzo o fino a 3 carte a caso del catalogo, con un filtro il cui
+            N può crescere (per esempio «Costo N, 1 per ogni {W.die} avanzato»). Due effetti legati possono essere anche «Oppure, a caso» (se
+            ne fa uno solo, a caso) o «A giro» (ogni turno uno diverso, in ordine).
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

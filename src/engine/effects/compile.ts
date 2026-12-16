@@ -1,7 +1,7 @@
 // Dalle specifiche salvate ({ template, params, on?, after? }) agli effetti del motore,
 // più il testo per i giocatori e il controllo dei limiti (lo stesso usato dall'EDITOR).
 import { CONFIG } from '../config';
-import { findUnit, makeUnit, objDone } from '../core';
+import { findUnit, makeUnit, objDone, rand } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, type P } from './helpers';
@@ -26,11 +26,17 @@ export function specConds(spec: EffectSpec): string[] {
 
 export const LIMIT_TEXT: Record<string, string> = { turn: 'una volta per turno', game: 'una volta per partita' };
 
-export const LINKS: { v: 'then' | 'else' | 'or'; label: string; prefix: string }[] = [
+export const LINKS: { v: 'then' | 'else' | 'or' | 'rand' | 'turn'; label: string; prefix: string }[] = [
   { v: 'then', label: "Se lo fai: solo se l'effetto prima ha fatto qualcosa", prefix: 'Se lo fai, ' },
   { v: 'else', label: "Altrimenti: solo se l'effetto prima non ha fatto niente", prefix: 'Altrimenti, ' },
   { v: 'or', label: 'Oppure: chi gioca la carta sceglie uno dei due', prefix: 'Oppure ' },
+  { v: 'rand', label: 'Oppure, a caso: se ne fa uno solo, scelto a caso', prefix: 'Oppure ' },
+  { v: 'turn', label: 'A giro: ogni turno uno diverso, in ordine', prefix: 'Poi ' },
 ];
+/** I legami fra alternative: se ne fa uno solo (scelto da chi gioca, a caso o secondo il turno). */
+const ALT_LINKS = ['or', 'rand', 'turn'];
+const ALT_HEAD: Record<string, string> = { or: 'Scegli: ', rand: 'A caso, uno fra: ', turn: 'Uno diverso per turno, in ordine (dal turno 1): ' };
+const ALT_JOIN: Record<string, string> = { or: '; oppure ', rand: '; oppure ', turn: '; poi ' };
 
 /** Il filtro sulla carta di un innesco, con la carta scelta se serve («named@C01»). */
 export function efKey(spec: EffectSpec): string | undefined {
@@ -77,7 +83,7 @@ export interface SpecText {
   body: string;
   after: boolean;
   /** Legato all'effetto prima («Se lo fai, …», «Altrimenti, …», «Oppure …»). */
-  link?: 'then' | 'else' | 'or';
+  link?: 'then' | 'else' | 'or' | 'rand' | 'turn';
 }
 
 export function specText(spec: EffectSpec): SpecText {
@@ -115,11 +121,12 @@ export function cardTexts(c: CardDef): SpecText[] {
       out.push({ ...txt, link: undefined });
       return;
     }
-    if (txt.link === 'or') {
+    if (ALT_LINKS.includes(txt.link)) {
       const own = TEMPLATES[e.template];
       const body = own ? own.text(withDefaults(own, e.params)) : txt.body;
-      const head = prev.body.startsWith('Scegli: ') ? prev.body : `Scegli: ${lowerFirst(prev.body)}`;
-      prev.body = `${head.replace(/\.$/, '')}; oppure ${lowerFirst(body)}`;
+      const lead = ALT_HEAD[txt.link];
+      const head = prev.body.startsWith(lead) ? prev.body : `${lead}${lowerFirst(prev.body)}`;
+      prev.body = `${head.replace(/\.$/, '')}${ALT_JOIN[txt.link]}${lowerFirst(body)}`;
     } else prev.body = `${prev.body} ${txt.body}`;
   });
   return out;
@@ -203,6 +210,8 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
     const prev = effects[i - 1];
     if (!isActionTemplate(e.template) || !isActionTemplate(prev.template)) return "Si possono legare solo due azioni (i modelli «All'arrivo», anche spostati in altri momenti).";
     if (!sameMoment(prev, e)) return `L'effetto ${i + 1} è legato a quello prima: deve scattare nello stesso momento.`;
+    if (ALT_LINKS.includes(e.link) && ALT_LINKS.includes(prev.link ?? '') && prev.link !== e.link)
+      return `Effetto ${i + 1}: le alternative di uno stesso gruppo vanno legate tutte allo stesso modo («Oppure», «A caso» o «A giro»).`;
   }
   for (let i = 0; i < effects.length; i++) {
     if (usesPrev(effects[i]) && effects[i].link !== 'then')
@@ -572,10 +581,13 @@ function groupAct(group: EffectSpec[]): ActFn {
     const t = TEMPLATES[e.template];
     return t.text(withDefaults(t, e.params));
   });
-  const segs: { when: 'always' | 'then' | 'else'; opts: number[] }[] = [];
+  const segs: { when: 'always' | 'then' | 'else'; opts: number[]; how: string }[] = [];
   group.forEach((e, k) => {
-    if (k > 0 && e.link === 'or') segs[segs.length - 1].opts.push(k);
-    else segs.push({ when: k === 0 ? 'always' : e.link === 'else' ? 'else' : 'then', opts: [k] });
+    if (k > 0 && e.link && ALT_LINKS.includes(e.link)) {
+      const seg = segs[segs.length - 1];
+      seg.opts.push(k);
+      seg.how = e.link;
+    } else segs.push({ when: k === 0 ? 'always' : e.link === 'else' ? 'else' : 'then', opts: [k], how: 'or' });
   });
   return (g, self, ev) => {
     const saved = g.rt.hits;
@@ -586,7 +598,10 @@ function groupAct(group: EffectSpec[]): ActFn {
         if (seg.when === 'then' && !did) continue;
         if (seg.when === 'else' && did) continue;
         let pick = seg.opts[0];
-        if (seg.opts.length > 1) {
+        // A caso, oppure a giro: al turno 1 il primo, al turno 2 il secondo… e poi da capo.
+        if (seg.opts.length > 1 && seg.how === 'rand') pick = seg.opts[Math.floor(rand(g) * seg.opts.length)];
+        else if (seg.opts.length > 1 && seg.how === 'turn') pick = seg.opts[(((g.s.turn - 1) % seg.opts.length) + seg.opts.length) % seg.opts.length];
+        else if (seg.opts.length > 1) {
           const idx = g.decide[self.side](
             g,
             self.side,

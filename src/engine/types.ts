@@ -46,7 +46,7 @@ export interface EffectSpec {
    * Legame con l'effetto prima (stesso momento): «then» = se lo fai, «else» = altrimenti,
    * «or» = oppure (chi gioca la carta sceglie quale dei due).
    */
-  link?: 'then' | 'else' | 'or';
+  link?: 'then' | 'else' | 'or' | 'rand' | 'turn';
   /** Per le reazioni: al massimo una volta per turno o una volta per partita. */
   limit?: 'turn' | 'game';
 }
@@ -126,6 +126,8 @@ export interface Unit {
   data: Record<string, number>;
   /** Carte di cui ha anche il testo (copiato o preso con una fusione). */
   extra?: string[];
+  /** Il testo che ha al posto del suo: quello di questa carta. */
+  text?: string;
 }
 
 export interface HandCard {
@@ -150,6 +152,8 @@ export interface HandCard {
   tmpCost?: { d: number; from: number; until: number }[];
   /** Senza effetto: ha perso l'effetto mentre era in mano (entra in gioco senza effetto). */
   muted?: boolean;
+  /** Il testo che ha al posto del suo (anche quando viene giocata): quello di questa carta. */
+  textOf?: string;
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
@@ -262,6 +266,8 @@ export interface SideState {
 export interface DeckMod {
   c: number;
   p: number;
+  /** Il testo al posto del suo: il codice di un'altra carta, oppure '' (nessun testo). */
+  t?: string;
 }
 
 export interface LogLine {

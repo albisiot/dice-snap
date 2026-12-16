@@ -36,7 +36,6 @@ import {
   isEventCode,
   freeSlots,
   fuseInto,
-  fxCode,
   fxOf,
   leadCount,
   log,
@@ -57,6 +56,8 @@ import {
   unitsIn,
   zoneName,
   inPlay,
+  setDeckText,
+  handFx,
 } from '../core';
 import { CARDS } from '../../data/cards';
 import { W } from '../theme';
@@ -1008,6 +1009,50 @@ function newCardHandMods(g: G, p: P, code: string, ev?: Ev): { costMod: number; 
   return { costMod: str(p, 'cset') === 'zero' ? -(c?.cost ?? 0) : num(p, 'costMod'), presMod: newCardPres(g, p, code, ev) };
 }
 
+// ---------- Testo delle carte ----------
+
+/** Con quale testo si sostituisce quello di una carta. */
+const TEXT_INTO = o([
+  ['self', 'quello di questa carta'],
+  ['card', 'quello di una carta precisa'],
+  ['same_cost', 'quello di una carta a caso del catalogo con lo stesso Costo'],
+]);
+function textIntoText(p: P, plural: boolean): string {
+  switch (str(p, 'into')) {
+    case 'card':
+      return `quello di ${cardName(str(p, 'code'))}`;
+    case 'same_cost':
+      return plural ? 'quello di una carta a caso del catalogo con lo stesso Costo (una per ognuna)' : 'quello di una carta a caso del catalogo con lo stesso Costo';
+  }
+  return 'quello di questa carta';
+}
+/** Il codice del nuovo testo per la carta `code` (undefined se non ce n'è uno). */
+function textIntoCode(g: G, self: Unit, p: P, code: string): string | undefined {
+  switch (str(p, 'into')) {
+    case 'card':
+      return g.db.cards[str(p, 'code')] ? str(p, 'code') : undefined;
+    case 'same_cost': {
+      const cost = card(g, code).cost;
+      return atRandom(
+        g,
+        Object.keys(g.db.cards).filter((c) => c !== code && card(g, c).cost === cost),
+      );
+    }
+  }
+  return self.text ?? self.code ?? undefined;
+}
+
+/** «Ha i Sempre di…»: le carte da cui li prende. */
+const BORROW_WHO: [string, string][] = [
+  ['own_here', 'delle tue altre carte qui'],
+  ['own_all', 'delle tue altre carte in gioco'],
+  ['foe_here', 'delle carte avversarie qui'],
+  ['foe_all', 'delle carte avversarie in gioco'],
+  ['all_here', 'di tutte le altre carte qui'],
+];
+/** Una carta che prende i «Sempre» di un'altra non passa i propri (niente giri infiniti). */
+let borrowing = 0;
+
 /** «Mette in gioco dalla mano o dal mazzo»: quale carta. */
 const PUT_WHICH: [string, string][] = [
   ['costly', 'la più costosa'],
@@ -1802,7 +1847,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       return `Segna «doppio» ${OWN_ONGOING_TEXT[str(p, 'which')]}: quando ${all ? 'le giochi, i loro' : 'la giochi, il suo'} «Sempre» ${all ? 'contano' : 'conta'} doppio.`;
     },
     act: (p) => (g, self) => {
-      const withOngoing = (h: HandCard) => !!fxCode(g, h.code)?.ongoing;
+      const withOngoing = (h: HandCard) => !!handFx(g, h)?.ongoing;
       for (const hc of pickHand(g, self.side, str(p, 'which'), withOngoing)) hc.doubled = true;
     },
   },
@@ -1957,6 +2002,35 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     },
   },
   {
+    id: 'set_text',
+    moment: 'arrive',
+    label: 'Cambia il testo di carte in gioco',
+    params: [
+      en('target', 'A chi', [...TARGETS_OWN, ...targetOpts([...T_FOE_ONE, ...T_FOE_GROUP]), ...targetOpts(['all_here', 'all_any'])], 'own_all_here'),
+      en('into', 'Con quale testo', TEXT_INTO),
+      cardParam((p) => str(p, 'into') === 'card'),
+    ],
+    text: (p) => `Sostituisce il testo ${di(TL(p.target))} con ${textIntoText(p, true)} (senza rifarne l'«All'arrivo»).`,
+    act: (p) => (g, self, ev) => {
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => {
+          if (!t.code || t === s) return;
+          const code = textIntoCode(g, s, p, t.code);
+          if (!code || code === (t.text ?? t.code)) return;
+          if (code === t.code) delete t.text;
+          else t.text = code;
+          log(g, `{0} ha ora il testo di ${card(g, code).name}.`, [t]);
+          noteTouched(g, t.side, t.code);
+        },
+        'a quale carta cambiare il testo?',
+      );
+    },
+  },
+  {
     id: 'summon',
     moment: 'arrive',
     label: 'Mette in gioco una carta',
@@ -2021,12 +2095,15 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         let presMod = 0;
         let created = false;
         let muted = false;
-        // Dal mazzo: la carta esce con le sue modifiche.
+        let text: string | undefined;
+        // Dal mazzo: la carta esce con le sue modifiche (e il suo testo, se è stato cambiato).
         const fromDeck = (from: Side, i: number) => {
           if (i < 0 || i >= g.s.sides[from].deck.length) return;
           const t = takeFromDeck(g, from, i);
           code = t.code;
           presMod = t.p;
+          muted = t.t === '';
+          text = t.t || undefined;
         };
         const best = (deck: string[], score: (c: string) => number) =>
           deck.reduce((bi, c, i) => (bi < 0 || score(c) > score(deck[bi]) ? i : bi), -1);
@@ -2067,6 +2144,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
             presMod = hc.presMod;
             created = !!hc.created;
             muted = !!hc.muted;
+            text = hc.textOf;
             break;
           }
           case 'card':
@@ -2084,7 +2162,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
             code = sd.discard.pop();
             break;
         }
-        if (code) putIntoPlay(g, side, z, code, arrive, { presMod: presMod + newCardPres(g, p, code, ev), created, muted });
+        if (code) putIntoPlay(g, side, z, code, arrive, { presMod: presMod + newCardPres(g, p, code, ev), created, muted, text });
       }
     },
   },
@@ -2414,6 +2492,34 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
     params: [],
     text: () => 'Gli effetti «Sempre» delle tue altre carte qui contano doppio.',
     build: () => ({ doublesOngoing: true }),
+  },
+  {
+    id: 'o_borrow',
+    moment: 'ongoing',
+    label: 'Ha i «Sempre» di altre carte',
+    params: [en('who', 'Di quali carte', o(BORROW_WHO)), ...FILTER_PARAMS()],
+    text: (p) => `Ha anche gli effetti «Sempre» sull'${W.pres} ${Object.fromEntries(BORROW_WHO)[str(p, 'who')]}${groupFilter(p)}.`,
+    build: (p) => ({
+      ongoing: (g, self, add) => {
+        if (borrowing > 0) return;
+        const who = str(p, 'who');
+        const here = who.endsWith('_here');
+        const list = g.s.units.filter(
+          (u) =>
+            u !== self &&
+            !!u.code &&
+            (here ? u.zone === self.zone : true) &&
+            (who.startsWith('own') ? u.side === self.side : who.startsWith('foe') ? u.side !== self.side : true) &&
+            unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), (x) => baseOf(g, x), self),
+        );
+        borrowing++;
+        try {
+          for (const u of list) fxOf(g, u)?.ongoing?.(g, self, add);
+        } finally {
+          borrowing--;
+        }
+      },
+    }),
   },
   {
     id: 'o_cover',
@@ -3301,6 +3407,8 @@ const CODE_SOURCES: Opt[] = [
   { v: 'foe_hand_costliest', label: 'la carta più costosa della mano avversaria' },
   { v: 'foe_hand_cheapest', label: 'la carta più economica della mano avversaria' },
   { v: 'foe_hand', label: 'una carta a caso della mano avversaria' },
+  { v: 'deck_random', label: 'una carta a caso del tuo mazzo' },
+  { v: 'catalog_random', label: 'carte a caso di tutto il catalogo' },
 ];
 const ALL_HAND: Opt = { v: 'own_hand_all', label: 'ogni carta della tua mano' };
 const isCodeSource = (k: string) => k === ALL_HAND.v || CODE_SOURCES.some((x) => x.v === k);
@@ -3344,7 +3452,7 @@ function goneEventCode(g: G, src: string, ev: Ev | undefined, sf: string, sn: nu
 }
 
 /** Per ogni carta fuori dal tabellone indicata dalla fonte (con il filtro), chiama fn col suo codice. */
-function forCodes(g: G, self: Unit, key: string, sf: string, sn: number, fn: (g: G, s: Unit, code: string) => void, title: string) {
+function forCodes(g: G, self: Unit, key: string, sf: string, sn: number, fn: (g: G, s: Unit, code: string) => void, title: string, k = 1) {
   const mine = self.side;
   const sides = g.s.sides;
   const ok = (code: string | undefined): code is string => !!code && codePasses(g, code, sf || 'none', sn);
@@ -3354,6 +3462,13 @@ function forCodes(g: G, self: Unit, key: string, sf: string, sn: number, fn: (g:
   if (key === 'last_played') return one(sides[mine].lastPlayed);
   if (key === 'foe_last_played') return one(sides[other(mine)].lastPlayed);
   if (key === 'deck_top') return one(sides[mine].deck[0]);
+  if (key === 'deck_random') return one(atRandom(g, sides[mine].deck.filter((c) => ok(c))));
+  if (key === 'catalog_random') {
+    // k carte diverse, mai questa.
+    const pool = Object.keys(g.db.cards).filter((c) => c !== self.code && ok(c));
+    for (let i = 0; i < k && pool.length; i++) fn(g, self, pool.splice(Math.floor(rand(g) * pool.length), 1)[0]);
+    return;
+  }
   const hand = sides[key.startsWith('foe_') ? other(mine) : mine].hand.filter((h) => ok(h.code));
   if (hand.length === 0) return;
   const costOf = (h: HandCard) => card(g, h.code).cost + h.costMod;
@@ -3668,13 +3783,26 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         ],
         'own_front',
       ),
+      { ...int('sk', 'Quante carte', 1, 3, 1), showIf: (p) => str(p, 'source') === 'catalog_random' },
       ...SOURCE_FILTER_PARAMS(),
+      {
+        ...en('sg', 'N cresce di 1 per ogni…', [{ v: 'none', label: 'non cresce' }, ...ACT_COUNTS.filter((c) => c.v !== 'pick')], 'none'),
+        showIf: (p) => FILTER_N.includes(str(p, 'sf')) && (isCodeSource(str(p, 'source')) || str(p, 'source') === 'event_unit'),
+      },
       en('mode', 'Che cosa', o([['text', 'ottiene anche il suo testo'], ['arrive', "fa scattare come suo il suo «All'arrivo»"]])),
     ],
-    text: (p) =>
-      str(p, 'mode') === 'arrive'
-        ? `Fa scattare come suo l'«All'arrivo» ${di(sourceText(p))}.`
-        : `Ottiene anche il testo ${di(sourceText(p))}, senza rifarne l'«All'arrivo».`,
+    text: (p) => {
+      const k = num(p, 'sk') || 1;
+      const many = str(p, 'source') === 'catalog_random' && k > 1;
+      const sg = str(p, 'sg');
+      const grows = !!sg && sg !== 'none' && FILTER_N.includes(str(p, 'sf'));
+      // N che cresce: «con Costo N (N: 1 per ogni Dado che ti è avanzato)».
+      let src = grows ? sourceText({ ...p, sn: -999 }).replace('-999', 'N') : sourceText(p);
+      if (str(p, 'source') === 'catalog_random') src = src.replace(/^carte a caso di tutto il catalogo/, many ? `${k} carte a caso del catalogo` : 'una carta a caso del catalogo');
+      if (grows) src += ` (N: ${num(p, 'sn') > 0 ? `${num(p, 'sn')}, più ` : ''}1 per ogni ${countLabel(sg)})`;
+      if (str(p, 'mode') === 'arrive') return many ? `Fa scattare come suoi gli «All'arrivo» ${di(src)}.` : `Fa scattare come suo l'«All'arrivo» ${di(src)}.`;
+      return `Ottiene anche il testo ${di(src)}, senza rifarne l'«All'arrivo».`;
+    },
     act: (p) => (g, self, ev) => {
       const copy = (g: G, s: Unit, code: string, t?: Unit) => {
         const name = t ? '{1}' : card(g, code).name;
@@ -3695,11 +3823,13 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         log(g, `{0} ottiene anche il testo di ${name}.`, refs);
       };
       const src = str(p, 'source');
+      const sg = str(p, 'sg');
+      const sn = num(p, 'sn') + (sg && sg !== 'none' ? count(g, self, sg) : 0);
       if (isCodeSource(src)) {
-        forCodes(g, self, src, str(p, 'sf'), num(p, 'sn'), copy, "di quale carta copiare l'effetto?");
+        forCodes(g, self, src, str(p, 'sf'), sn, copy, "di quale carta copiare l'effetto?", num(p, 'sk') || 1);
         return;
       }
-      const gone = goneEventCode(g, src, ev, str(p, 'sf'), num(p, 'sn'));
+      const gone = goneEventCode(g, src, ev, str(p, 'sf'), sn);
       if (gone !== undefined) {
         if (gone) copy(g, self, gone);
         return;
@@ -3707,7 +3837,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       forTargets(
         g,
         self,
-        withFilter(src, str(p, 'sf'), num(p, 'sn')),
+        withFilter(src, str(p, 'sf'), sn),
         ev,
         (g, s, t) => {
           if (t.code && t !== s) copy(g, s, t.code, t);
@@ -3973,7 +4103,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
           if (k < 0) return false;
           const [hc] = sd.hand.splice(k, 1);
           log(gx, `${card(gx, hc.code).name} esce dalla mano.`, undefined, side);
-          if (putIntoPlay(gx, side, z, hc.code, arrive, { presMod: hc.presMod + num(p, 'pres'), created: !!hc.created })) return true;
+          if (putIntoPlay(gx, side, z, hc.code, arrive, { presMod: hc.presMod + num(p, 'pres'), created: !!hc.created, muted: !!hc.muted, text: hc.textOf })) return true;
           sd.hand.splice(k, 0, hc);
           return false;
         }
@@ -3982,7 +4112,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         const ci = sd.createdDeck.indexOf(t.code);
         if (ci >= 0) sd.createdDeck.splice(ci, 1);
         log(gx, `${card(gx, t.code).name} esce dal mazzo.`, undefined, side);
-        if (putIntoPlay(gx, side, z, t.code, arrive, { presMod: t.p + num(p, 'pres'), created: ci >= 0 })) return true;
+        if (putIntoPlay(gx, side, z, t.code, arrive, { presMod: t.p + num(p, 'pres'), created: ci >= 0, muted: t.t === '', text: t.t || undefined })) return true;
         sd.deck.splice(it.i, 0, t.code);
         if (ci >= 0) sd.createdDeck.push(t.code);
         return false;
@@ -4570,9 +4700,10 @@ const DECK_TEMPLATES: TemplateDef[] = [
           ['set_pres', `${W.pres} a N`],
           ['set_cost', 'Costo a N'],
           ['steal', `ruba N ${W.pres} (le prende questa carta)`],
+          ['mute', 'toglie il testo (giocate, entrano senza effetto)'],
         ]),
       ),
-      int('n', 'N', 0, 9, 1),
+      { ...int('n', 'N', 0, 9, 1), showIf: (p) => str(p, 'what') !== 'mute' },
     ],
     text: (p) => {
       const x = deckNoun(p);
@@ -4590,6 +4721,8 @@ const DECK_TEMPLATES: TemplateDef[] = [
           return `Porta a ${n} il Costo ${di(x)}.`;
         case 'steal':
           return `Ruba ${n} ${W.pres} ${a_(x)} e le dà a questa carta.`;
+        case 'mute':
+          return `Toglie il testo ${a_(x)}: quando vengono giocate, entrano senza effetto.`;
       }
       return `+${n} ${W.pres} ${a_(x)}.`;
     },
@@ -4611,6 +4744,7 @@ const DECK_TEMPLATES: TemplateDef[] = [
         else if (what === 'cost_up') changeDeckCard(g, side, i, Math.max(0, Math.min(n, 9 - cost)), 0);
         else if (what === 'set_pres') changeDeckCard(g, side, i, 0, n - pres);
         else if (what === 'set_cost') changeDeckCard(g, side, i, n - cost, 0);
+        else if (what === 'mute') setDeckText(g, side, i, '');
         else if (what === 'steal') {
           const t = Math.min(n, Math.max(0, pres));
           changeDeckCard(g, side, i, 0, -t);
@@ -5096,6 +5230,34 @@ const RULE_TEMPLATES: TemplateDef[] = [
     act: (p) => (g, self) => {
       const sides: Side[] = str(p, 'side') === 'both' ? [self.side, other(self.side)] : [str(p, 'side') === 'own' ? self.side : other(self.side)];
       for (const side of sides) for (const hc of pickHandP(g, side, p)) hc.muted = true;
+    },
+  },
+  {
+    id: 'hand_text',
+    moment: 'arrive',
+    label: 'Cambia il testo di carte in mano',
+    params: [
+      ...HAND_PARAMS('all'),
+      en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"], ['both', 'di ogni giocatore (ognuno nella sua mano)']])),
+      en('into', 'Con quale testo', TEXT_INTO),
+      cardParam((p) => str(p, 'into') === 'card'),
+    ],
+    text: (p) => {
+      const side = str(p, 'side');
+      const h = handText(p, side === 'foe' ? 'foe' : 'own');
+      const who = side === 'both' ? h.t.replace(/ nella tua mano$/, ' nella mano di ogni giocatore') : h.t;
+      return `Sostituisce il testo ${di(who)} con ${textIntoText(p, h.pl)}.`;
+    },
+    act: (p) => (g, self) => {
+      const sides: Side[] = str(p, 'side') === 'both' ? [self.side, other(self.side)] : [str(p, 'side') === 'foe' ? other(self.side) : self.side];
+      for (const side of sides)
+        for (const hc of pickHandP(g, side, p)) {
+          const code = textIntoCode(g, self, p, hc.code);
+          if (!code) continue;
+          if (code === hc.code) delete hc.textOf;
+          else hc.textOf = code;
+          delete hc.muted;
+        }
     },
   },
   {

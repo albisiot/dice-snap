@@ -632,6 +632,7 @@ export function Match({
                       created={h.created}
                       lockedTurn={h.lockedTurn}
                       muted={h.muted}
+                      textOf={h.textOf}
                       selected={sel === h.hid}
                       dim={phase === 'plan' && (h.cost > left || autoplay)}
                       onClick={() => clickHand(h.hid)}
@@ -742,6 +743,20 @@ export function Match({
                   {detailUnit.doubled && <div style={{ color: '#9ff1fb' }}>Segno «doppio»: i suoi «Sempre» contano doppio.</div>}
                   <div className="muted">{detailUnit.front ? 'In prima linea.' : 'In seconda linea.'}</div>
                   {detailUnit.created && <div className="muted">Carta creata durante la partita.</div>}
+                  {detailUnit.textOf && (
+                    <div style={{ color: '#ffd98a' }}>
+                      Ha il testo di {detailUnit.textOf} al posto del suo.
+                      {(() => {
+                        const c = Object.values(cards).find((x) => x.name === detailUnit.textOf);
+                        return c ? (
+                          <div style={{ marginTop: 4 }}>
+                            <b>{c.name}</b>
+                            <EffectLines card={c} />
+                          </div>
+                        ) : null;
+                      })()}
+                    </div>
+                  )}
                   {detailUnit.extra.length > 0 && (
                     <div style={{ color: '#ffd98a' }}>
                       Ha anche il testo di: {detailUnit.extra.join(', ')}.

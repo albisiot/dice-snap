@@ -28,6 +28,8 @@ export interface UnitView {
   front: boolean;
   /** Nomi delle carte di cui ha anche il testo (copiato o preso con una fusione). */
   extra: string[];
+  /** Il nome della carta di cui ha il testo al posto del suo. */
+  textOf: string | null;
   /** Carta creata durante la partita. */
   created: boolean;
 }
@@ -73,6 +75,8 @@ export interface HandView {
   lockedTurn: number | null;
   /** Senza effetto: l'ha perso mentre era in mano. */
   muted: boolean;
+  /** Il nome della carta di cui ha il testo al posto del suo. */
+  textOf: string | null;
 }
 
 export interface SideView {
@@ -149,6 +153,7 @@ export function buildView(g: G, viewer: Side): SideView {
         canMove: u.side === viewer && s.phase === 'plan' && canMoveNow(g, u),
         front: isFrontLine(g, u),
         extra: hidden ? [] : (u.extra ?? []).map((c) => card(g, c).name),
+        textOf: hidden || !u.text ? null : card(g, u.text).name,
         created: !hidden && !!u.data.created,
       });
     }
@@ -189,6 +194,7 @@ export function buildView(g: G, viewer: Side): SideView {
       created: !!h.created,
       lockedTurn: h.lockedTurn !== undefined && h.lockedTurn >= s.turn ? h.lockedTurn : null,
       muted: !!h.muted,
+      textOf: h.textOf ? card(g, h.textOf).name : null,
     })),
     charge: sd.charge,
     deckCount: sd.deck.length,

@@ -675,6 +675,11 @@ select {
   color: #ffd98a;
 }
 
+/* Testo sostituito: sopra il segno dei testi in più. */
+.ucard .xtra.txt {
+  bottom: 27px;
+}
+
 .ucard.flash {
   animation: flash 0.6s ease;
 }

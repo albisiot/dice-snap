@@ -168,14 +168,21 @@ export function objDone(g: G, side: Side, code: string | null): boolean {
 export function fxOf(g: G, u: Unit): ZoneEffect | null {
   if (!u.code || u.silenced) return null;
   if (g.s.zones[u.zone]?.silenced) return null;
+  // Testo sostituito: quello di un'altra carta al posto del suo.
+  const own = u.text ?? u.code;
   if (u.extra?.length && g.db.combo) {
     // Testo copiato o preso con una fusione: il suo testo più quello delle altre carte, compilati una volta sola.
-    const codes = [u.code, ...u.extra];
+    const codes = [own, ...u.extra];
     const key = codes.join('+');
     if (!g.db.fx[key]) g.db.fx[key] = g.db.combo(codes);
     return g.db.fx[key];
   }
-  return g.db.fx[u.code] ?? null;
+  return g.db.fx[own] ?? null;
+}
+
+/** L'effetto di una carta in mano: niente se l'ha perso, quello di un'altra carta se il testo è stato sostituito. */
+export function handFx(g: G, hc: HandCard): ZoneEffect | null {
+  return hc.muted ? null : (g.db.fx[hc.textOf ?? hc.code] ?? null);
 }
 
 /** L'effetto di una carta fuori dal tabellone (mano, mazzo, scarti). */
@@ -598,6 +605,7 @@ export function transform(g: G, u: Unit, code: string, by: Side | null) {
   u.code = code;
   u.name = c.name;
   u.base = c.presence;
+  delete u.text;
   log(g, '{0} si trasforma.', [u]);
   emit(g, { type: 'transformed', unit: u, zone: u.zone, side: u.side, by, code });
 }
@@ -641,12 +649,12 @@ export function putIntoPlay(
   zone: number,
   code: string,
   runArrive: boolean,
-  opts: { created?: boolean; presMod?: number; muted?: boolean } = {},
+  opts: { created?: boolean; presMod?: number; muted?: boolean; text?: string } = {},
 ): Unit | null {
   if (isEventCode(g, code)) {
     // Un Evento non resta in gioco: fa il suo effetto (se l'effetto che lo mette in gioco lo permette) e va negli scarti.
     if (zone < 0 || zone >= CONFIG.zones || g.s.zones[zone].destroyed) return null;
-    if (runArrive && !opts.muted) resolveEvent(g, side, zone, code, { created: opts.created });
+    if (runArrive && !opts.muted) resolveEvent(g, side, zone, code, { created: opts.created, text: opts.text });
     else {
       g.s.sides[side].discard.push(code);
       log(g, `${card(g, code).name} è un Evento: senza il suo effetto va subito negli scarti.`, undefined, side);
@@ -658,6 +666,7 @@ export function putIntoPlay(
   const u = makeUnit(g, side, zone, code, c.name, c.presence + (opts.presMod ?? 0));
   if (opts.created) u.data.created = 1;
   if (opts.muted) u.silenced = true;
+  if (opts.text) u.text = opts.text;
   g.s.units.push(u);
   log(g, `{0} entra in gioco nel ${zoneName(zone)}.`, [u], side);
   emit(g, { type: 'arrived', unit: u, zone, side, played: false });
@@ -704,7 +713,13 @@ export const isEventCode = (g: G, code: string | null | undefined): boolean => !
  * e non resta in gioco: per i suoi effetti è una carta «fuori dal tabellone» (non si colpisce da sola).
  * Restituisce la carta (fuori gioco) che ha agito, o null se non ha potuto.
  */
-export function resolveEvent(g: G, side: Side, zone: number, code: string, opts: { cost?: number; created?: boolean; muted?: boolean } = {}): Unit | null {
+export function resolveEvent(
+  g: G,
+  side: Side,
+  zone: number,
+  code: string,
+  opts: { cost?: number; created?: boolean; muted?: boolean; text?: string } = {},
+): Unit | null {
   if ((g.rt.eventDepth ?? 0) >= 3) return null;
   const s = g.s;
   const sd = s.sides[side];
@@ -714,6 +729,7 @@ export function resolveEvent(g: G, side: Side, zone: number, code: string, opts:
   u.data.cost = opts.cost ?? c.cost;
   if (opts.created) u.data.created = 1;
   if (opts.muted) u.silenced = true;
+  if (opts.text) u.text = opts.text;
   sd.eventsPlayed = (sd.eventsPlayed ?? 0) + 1;
   log(g, `${sideName(side)}: Evento {0} nel ${zoneName(zone)}.`, [u], side);
   g.rt.eventDepth = (g.rt.eventDepth ?? 0) + 1;
@@ -796,8 +812,9 @@ export function deliverHidden(g: G, ev: Ev) {
   for (const side of [0, 1] as Side[]) {
     const sd = g.s.sides[side];
     for (const hc of sd.hand.slice()) {
-      if (!hs.has(hc.code) || hc.muted || !sd.hand.includes(hc)) continue;
-      g.db.fx[hc.code]?.hidden?.(g, side, hc.code, 'hand', ev, { hc });
+      const tx = hc.textOf ?? hc.code;
+      if (!hs.has(tx) || hc.muted || !sd.hand.includes(hc)) continue;
+      g.db.fx[tx]?.hidden?.(g, side, hc.code, 'hand', ev, { hc });
     }
     for (const code of [...new Set(sd.deck)]) {
       if (!hs.has(code)) continue;
@@ -807,7 +824,7 @@ export function deliverHidden(g: G, ev: Ev) {
         let k = -1;
         let i = -1;
         for (let x = 0; x < sd.deck.length; x++) if (sd.deck[x] === code && ++k === j) i = x;
-        if (i >= 0) g.db.fx[code]?.hidden?.(g, side, code, 'deck', ev, { index: i });
+        if (i >= 0 && deckModAt(g, side, i).t === undefined) g.db.fx[code]?.hidden?.(g, side, code, 'deck', ev, { index: i });
       }
     }
   }
@@ -832,7 +849,19 @@ function rankAt(deck: string[], i: number): number {
 export function deckModAt(g: G, side: Side, i: number): DeckMod {
   const sd = g.s.sides[side];
   const m = sd.deckMods?.[sd.deck[i]]?.[rankAt(sd.deck, i)];
-  return m ? { c: m.c, p: m.p } : { c: 0, p: 0 };
+  return m ? { c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}) } : { c: 0, p: 0 };
+}
+
+/** Cambia il testo della carta in posizione i del mazzo: quello di un'altra carta, oppure '' (nessun testo). */
+export function setDeckText(g: G, side: Side, i: number, t: string) {
+  const sd = g.s.sides[side];
+  const code = sd.deck[i];
+  if (code === undefined) return;
+  const list = ((sd.deckMods ??= {})[code] ??= []);
+  const k = rankAt(sd.deck, i);
+  while (list.length <= k) list.push({ c: 0, p: 0 });
+  list[k].t = t;
+  noteTouched(g, side, code);
 }
 
 /** Cambia Costo e Influenza della carta in posizione i del mazzo (resta coperta). */
@@ -850,7 +879,7 @@ export function changeDeckCard(g: G, side: Side, i: number, dc: number, dp: numb
 }
 
 /** Toglie dal mazzo la carta in posizione i e restituisce il codice con la sua modifica. */
-export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: number; p: number } {
+export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: number; p: number; t?: string } {
   const sd = g.s.sides[side];
   const code = sd.deck[i];
   const k = rankAt(sd.deck, i);
@@ -861,20 +890,21 @@ export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: nu
     if (list.length === 0) delete sd.deckMods![code];
   }
   sd.deck.splice(i, 1);
-  return { code, c: m.c, p: m.p };
+  return { code, c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}) };
 }
 
 /** Mette `code` nella posizione i del mazzo, con la sua modifica (le copie sotto tengono la loro). */
-export function insertDeckAt(g: G, side: Side, i: number, code: string, dc = 0, dp = 0) {
+export function insertDeckAt(g: G, side: Side, i: number, code: string, dc = 0, dp = 0, dt?: string) {
   const sd = g.s.sides[side];
   sd.deck.splice(i, 0, code);
   const k = rankAt(sd.deck, i);
   const list = sd.deckMods?.[code];
-  if (list && list.length > k) list.splice(k, 0, { c: dc, p: dp });
-  else if (dc || dp) {
+  const m: DeckMod = dt !== undefined ? { c: dc, p: dp, t: dt } : { c: dc, p: dp };
+  if (list && list.length > k) list.splice(k, 0, m);
+  else if (dc || dp || dt !== undefined) {
     const l = ((sd.deckMods ??= {})[code] ??= []);
     while (l.length < k) l.push({ c: 0, p: 0 });
-    l.push({ c: dc, p: dp });
+    l.push(m);
   }
   noteTouched(g, side, code);
 }
@@ -909,7 +939,7 @@ export function swapWithDeck(g: G, side: Side, u: Unit, pick: string): boolean {
   const ci = sd.createdDeck.indexOf(t.code);
   if (ci >= 0) sd.createdDeck.splice(ci, 1);
   if (!returnToDeck(g, u, side)) {
-    insertDeckAt(g, side, i, t.code, t.c, t.p);
+    insertDeckAt(g, side, i, t.code, t.c, t.p, t.t);
     if (ci >= 0) sd.createdDeck.push(t.code);
     return false;
   }
@@ -925,6 +955,8 @@ export function drawAt(g: G, side: Side, index: number, from: Side = side, start
   const t = takeFromDeck(g, from, index);
   const code = t.code;
   const hc: HandCard = { hid: newId(g), code, costMod: t.c, presMod: t.p, drawnTurn: g.s.turn };
+  if (t.t === '') hc.muted = true;
+  else if (t.t) hc.textOf = t.t;
   const ci = fd.createdDeck.indexOf(code);
   if (ci >= 0) {
     fd.createdDeck.splice(ci, 1);
@@ -933,7 +965,7 @@ export function drawAt(g: G, side: Side, index: number, from: Side = side, start
   sd.hand.push(hc);
   if (g.s.turn >= 1) sd.drawn++;
   for (const u of g.s.units) if (u.side === side) u.data.drawnSince = (u.data.drawnSince ?? 0) + 1;
-  fxCode(g, code)?.drawn?.(g, side, hc);
+  handFx(g, hc)?.drawn?.(g, side, hc);
   emit(g, { type: 'drawn', side, code, start, pres: card(g, code).presence + t.p });
   return hc;
 }
@@ -986,7 +1018,7 @@ export function discardFromHand(g: G, side: Side, hid: number, by: Side | null):
   noteGone(g, side, hc.code);
   noteDiscard(g, side);
   log(g, `${side === 0 ? 'A' : 'B'} scarta ${card(g, hc.code).name}.`, undefined, side);
-  fxCode(g, hc.code)?.discarded?.(g, side, hc.code, 'hand');
+  handFx(g, hc)?.discarded?.(g, side, hc.code, 'hand');
   emit(g, { type: 'discarded', side, code: hc.code, by, fromWhere: 'hand', pres: card(g, hc.code).presence + hc.presMod });
   return true;
 }
