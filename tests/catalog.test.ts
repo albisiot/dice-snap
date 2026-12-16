@@ -11,10 +11,10 @@ import { ABILITIES } from '../src/engine/types';
 const BANDS: Record<number, [number, number]> = { 1: [1, 3], 2: [1, 4], 3: [1, 4], 4: [2, 5], 5: [3, 5] };
 
 describe('catalogo', () => {
-  it('248 carte, almeno 12 per rarità, codici e nomi unici', () => {
-    expect(CARDS.length).toBe(248);
-    expect(new Set(CARDS.map((c) => c.code)).size).toBe(248);
-    expect(new Set(CARDS.map((c) => c.name)).size).toBe(248);
+  it('254 carte, almeno 12 per rarità, codici e nomi unici', () => {
+    expect(CARDS.length).toBe(254);
+    expect(new Set(CARDS.map((c) => c.code)).size).toBe(254);
+    expect(new Set(CARDS.map((c) => c.name)).size).toBe(254);
     for (let r = 1; r <= 5; r++) expect(CARDS.filter((c) => c.rarity === r).length).toBeGreaterThanOrEqual(12);
   });
   it('ogni carta ha effetti validi, testo leggibile e Costo nella fascia della sua rarità', () => {

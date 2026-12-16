@@ -210,7 +210,7 @@ describe('Costo e Influenza nel mazzo', () => {
 describe('Dalla mano al mazzo', () => {
   it('la prima carta arrivata in mano va in cima, con +3', () => {
     const fx = [e('hand_to_deck', { which: 'first', where: 'top', n: 3 })];
-    expect(text(fx)).toBe("All'arrivo: Mette la prima carta arrivata nella tua mano in cima al tuo mazzo, con +3 Influenza.");
+    expect(text(fx)).toBe("All'arrivo: Mette la carta più a sinistra nella tua mano in cima al tuo mazzo, con +3 Influenza.");
     const g = table(fx);
     addToHand(g, 0, 'D1', { created: true });
     addToHand(g, 0, 'D2');

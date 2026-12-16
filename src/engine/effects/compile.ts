@@ -4,7 +4,7 @@ import { CONFIG } from '../config';
 import { findUnit, makeUnit, objDone } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
-import { FILTER_N, TARGET_FILTERS, cond, condConflict, evPasses, joinCond, str, type P } from './helpers';
+import { EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, joinCond, str, type P } from './helpers';
 import { compileThreat } from './threats';
 import { isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
@@ -169,7 +169,7 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
   if (spec.ef !== undefined && spec.ef !== 'none') {
     const trig = TRIGGERS.find((x) => x.v === spec.on);
     if (!trig?.filterable) return 'Il filtro sulla carta vale solo per le reazioni a una carta (giocata, eliminata, pescata…).';
-    if (!TARGET_FILTERS.some((f) => f.v === spec.ef)) return `Filtro sconosciuto: ${spec.ef}.`;
+    if (!EVENT_FILTERS.some((f) => f.v === spec.ef)) return `Filtro sconosciuto: ${spec.ef}.`;
     if (FILTER_N.includes(spec.ef) && (!Number.isInteger(spec.en) || spec.en! < 0 || spec.en! > 12)) return 'Il numero del filtro va da 0 a 12.';
   }
   if (spec.after !== undefined && spec.after !== 'objective') return 'Valore di «after» non ammesso.';
@@ -327,7 +327,7 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
         const k = `lim${key}`;
         return {
           react: (g, u, ev) => {
-            if (!trig.test(g, u, ev) || (ef && !evPasses(g, ev, ef, en))) return;
+            if (!trig.test(g, u, ev) || (ef && !evPasses(g, ev, ef, en, u))) return;
             // «Una volta per turno / per partita»: la carta ricorda quando è scattata.
             if (lim) {
               const last = u.data[k];

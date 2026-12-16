@@ -314,6 +314,12 @@ export function Guide({ compact }: { compact?: boolean }) {
             dell'avversario o scambiare i mazzi; e una carta può arrivare sempre a un turno preciso, mai prima.
           </li>
           <li>
+            <b>Bersagli precisi</b>: con «Quante carte» un effetto colpisce fino a 4 carte diverse (a caso, le più forti, le più deboli…).
+            Fra i bersagli ci sono anche una tua carta negli altri {W.zones}, la prima o l'ultima carta arrivata qui, l'ultima altra carta che
+            hai giocato e l'ultima tua carta spostata. I filtri possono confrontare con questa carta («con meno {W.pres} di questa carta») o
+            prendere solo le carte con l'{W.pres} più alta, tutte se sono a pari merito. «La carta più a sinistra» della mano è la prima arrivata.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

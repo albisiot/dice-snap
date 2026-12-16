@@ -115,10 +115,10 @@ describe('filtri sui bersagli', () => {
 });
 
 describe('filtro sulla carta degli inneschi', () => {
-  it('«Quando l’avversario gioca una carta con Costo 4 o più qui»', () => {
+  it('«Quando l’avversario gioca qui una carta con Costo 4 o più»', () => {
     const spec = e('draw', { n: 1 }, { on: 'foe_play_here', ef: 'cost_ge', en: 4 });
     expect(validateSpec(spec)).toBeNull();
-    expect(specText(spec).label).toBe("Quando l'avversario gioca una carta con Costo 4 o più qui");
+    expect(specText(spec).label).toBe("Quando l'avversario gioca qui una carta con Costo 4 o più");
     const g = table([spec], [mk('BIG4', 4, 5)]);
     place(g, 0, 1, 'FX');
     const before = g.s.sides[0].hand.length;

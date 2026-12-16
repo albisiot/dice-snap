@@ -7,7 +7,7 @@ import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type CardOverride, type Over
 import { CUSTOM_LIMITS, MAX_CUSTOM, blankCard, checkCustomCard, cleanIncoming, customFor, customRefs, nextCustomCode, uniqueName, usersOf, type MergeResult } from '../data/custom';
 import { CONFIG } from '../engine/config';
 import { EVENT_ARRIVE, EVENT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
-import { FILTER_N, TARGET_FILTERS, type P } from '../engine/effects/helpers';
+import { EVENT_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
 import { DRAW_ACTIONS, GS_ACTIONS, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
 import { familyOf } from '../engine/core';
@@ -738,7 +738,7 @@ function CardForm({
                 <label className="field">
                   <span>Solo se quella carta è…</span>
                   <select value={ed.ef} onChange={(e) => update(i, { ef: e.target.value })}>
-                    {TARGET_FILTERS.map((f) => (
+                    {EVENT_FILTERS.map((f) => (
                       <option key={f.v} value={f.v}>
                         {f.v === 'none' ? 'qualsiasi carta' : f.label}
                       </option>

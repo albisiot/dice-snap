@@ -43,7 +43,7 @@ describe('scartare dalla tua mano con un filtro', () => {
     expect(handCodes(g)).toEqual(['D3', 'D2']);
 
     g = table([e('discard_own', { which: 'first', n: 2 })]);
-    expect(cardPlainText(g.db.cards.FX)).toBe("All'arrivo: Scarti 2 carte dalla tua mano (le prime arrivate).");
+    expect(cardPlainText(g.db.cards.FX)).toBe("All'arrivo: Scarti 2 carte dalla tua mano (le più a sinistra).");
     for (const c of ['D3', 'D5', 'D2']) hand(g, 0, c);
     play(g, 'FX');
     expect(handCodes(g)).toEqual(['D2']);

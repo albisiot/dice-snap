@@ -16,6 +16,7 @@ import {
   objDone,
   other,
   atRandom,
+  randInt,
   unitFamily,
   unitsIn,
   type BoardInfo,
@@ -87,6 +88,14 @@ export const TARGET_LABELS: Record<string, string> = {
   own_alone_else: 'le tue carte rimaste da sole negli altri rioni',
   any_random_new_here: "un'altra carta a caso, tua o avversaria, giocata qui in questo turno",
   foe_random_new_here: 'una carta avversaria a caso giocata qui in questo turno',
+  own_strongest_else: 'la tua carta più forte negli altri rioni',
+  own_random_else: 'una tua carta a caso negli altri rioni',
+  own_choose_else: 'una tua carta negli altri rioni a tua scelta',
+  own_first_here: 'la tua prima altra carta arrivata qui',
+  own_last_here: "l'ultima altra tua carta arrivata qui",
+  any_last_here: "l'ultima altra carta arrivata qui (di chiunque)",
+  own_last_played: "l'ultima altra carta che hai giocato",
+  own_last_moved: "l'ultima tua carta spostata",
   event_unit: 'quella carta',
   prev_unit: 'la stessa carta',
 };
@@ -108,6 +117,13 @@ export const T_OWN_ONE = [
   'own_choose_here',
   'own_last',
   'own_weakest_else',
+  'own_strongest_else',
+  'own_random_else',
+  'own_choose_else',
+  'own_first_here',
+  'own_last_here',
+  'own_last_played',
+  'own_last_moved',
   'own_front',
   'own_behind',
 ];
@@ -170,7 +186,49 @@ function candidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
   if (!f || list.length === 0) return list;
   const [kind, n] = f.split(':');
   const board = computeBoard(g);
-  return list.filter((u) => unitPasses(g, u, kind, Number(n), (x) => board.pres.get(x.uid) ?? 0));
+  const pres = (x: Unit) => board.pres.get(x.uid) ?? 0;
+  const out = list.filter((u) => unitPasses(g, u, kind, Number(n), pres, self));
+  return kind === 'top_pres' ? topOnly(out, pres) : out;
+}
+
+/** «con l'Influenza più alta»: solo le carte che hanno il valore più alto del gruppo (anche a pari merito). */
+export function topOnly(list: Unit[], presOf: (u: Unit) => number): Unit[] {
+  if (list.length === 0) return list;
+  const m = Math.max(...list.map(presOf));
+  return list.filter((u) => presOf(u) === m);
+}
+
+/** «2 altre tue carte a caso», «le 3 carte avversarie più forti qui»: il bersaglio con «Quante carte». */
+const COUNTED: Record<string, (k: number) => string> = {
+  own_random_here: (k) => `${k} altre tue carte a caso qui`,
+  own_random_any: (k) => `${k} altre tue carte a caso`,
+  own_random_else: (k) => `${k} tue carte a caso negli altri rioni`,
+  own_weakest_here: (k) => `le tue ${k} altre carte più deboli qui`,
+  own_strongest_here: (k) => `le tue ${k} altre carte più forti qui`,
+  own_cheapest_here: (k) => `le tue ${k} altre carte più economiche qui`,
+  own_costliest_here: (k) => `le tue ${k} altre carte più costose qui`,
+  own_weakest_else: (k) => `le tue ${k} carte più deboli negli altri rioni`,
+  own_strongest_else: (k) => `le tue ${k} carte più forti negli altri rioni`,
+  foe_random_here: (k) => `${k} carte avversarie a caso qui`,
+  foe_random_any: (k) => `${k} carte avversarie a caso`,
+  foe_strongest_here: (k) => `le ${k} carte avversarie più forti qui`,
+  foe_weakest_here: (k) => `le ${k} carte avversarie più deboli qui`,
+  foe_cheapest_here: (k) => `le ${k} carte avversarie più economiche qui`,
+  foe_costliest_here: (k) => `le ${k} carte avversarie più costose qui`,
+  foe_strongest_any: (k) => `le ${k} carte avversarie più forti`,
+  foe_weakest_any: (k) => `le ${k} carte avversarie più deboli`,
+  foe_cheapest_any: (k) => `le ${k} carte avversarie più economiche`,
+  foe_costliest_any: (k) => `le ${k} carte avversarie più costose`,
+  foe_strongest_else: (k) => `le ${k} carte avversarie più forti negli altri rioni`,
+  foe_weakest_else: (k) => `le ${k} carte avversarie più deboli negli altri rioni`,
+  any_strongest_here: (k) => `le ${k} carte più forti qui (di chiunque)`,
+  any_weakest_here: (k) => `le ${k} carte più deboli qui (di chiunque)`,
+};
+/** I bersagli che accettano «Quante carte». */
+export const COUNTABLE = Object.keys(COUNTED);
+/** L'etichetta di un bersaglio, anche con «Quante carte» («own_random_any#3»). */
+export function countedLabel(base: string, k: number): string {
+  return COUNTED[base]?.(k) ?? TARGET_LABELS[base] ?? base;
 }
 
 function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
@@ -226,8 +284,20 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
     case 'own_last':
       return s.units.filter((u) => u.side === mine && u !== self);
     case 'own_weakest_else':
+    case 'own_strongest_else':
+    case 'own_random_else':
+    case 'own_choose_else':
     case 'own_all_others':
       return s.units.filter((u) => u.side === mine && u.zone !== z);
+    case 'own_first_here':
+    case 'own_last_here':
+      return unitsIn(g, z, mine).filter((u) => u !== self);
+    case 'any_last_here':
+      return unitsIn(g, z).filter((u) => u !== self);
+    case 'own_last_played':
+      return s.units.filter((u) => u.side === mine && u !== self && !!u.code && u.data.played !== undefined);
+    case 'own_last_moved':
+      return s.units.filter((u) => u.side === mine && u.data.movedAt !== undefined);
     case 'foe_cheapest_here':
     case 'foe_costliest_here':
       return unitsIn(g, z, foe);
@@ -269,8 +339,12 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
 const costOfUnit = (g: G, u: Unit) => (u.code ? card(g, u.code).cost : 0);
 
 /** Come si sceglie fra i candidati: la più forte, la più debole, la più economica, a caso, l'ultima arrivata, oppure tutte. */
-function pickMode(key: string): 'strong' | 'weak' | 'cheap' | 'costly' | 'random' | 'last' | 'all' {
+function pickMode(key: string): 'strong' | 'weak' | 'cheap' | 'costly' | 'random' | 'last' | 'first' | 'played' | 'moved' | 'all' {
   const base = key.split('|')[0];
+  if (base === 'own_first_here') return 'first';
+  if (base === 'own_last_here' || base === 'any_last_here') return 'last';
+  if (base === 'own_last_played') return 'played';
+  if (base === 'own_last_moved') return 'moved';
   if (base.includes('_strongest_')) return 'strong';
   if (base.includes('_weakest_')) return 'weak';
   if (base.includes('_cheapest_')) return 'cheap';
@@ -296,6 +370,10 @@ function pickExtreme(list: Unit[], board: BoardInfo, strongest: boolean): Unit |
 
 /** I bersagli (senza scelte della persona). */
 export function selectTargets(g: G, self: Unit, key: string, ev?: Ev, filter?: (u: Unit, b: BoardInfo) => boolean): Unit[] {
+  // «Quante carte»: «own_random_any#3» sceglie 3 carte diverse.
+  const cm = /#(\d+)/.exec(key);
+  const k = cm ? Number(cm[1]) : 1;
+  if (cm) key = key.replace(/#\d+/, '');
   let list = candidates(g, self, key, ev);
   if (list.length === 0) return [];
   const board = computeBoard(g);
@@ -312,7 +390,39 @@ export function selectTargets(g: G, self: Unit, key: string, ev?: Ev, filter?: (
     }
     return out;
   }
+  if (k > 1) {
+    // Le prime k nell'ordine scelto; a parità vince la prima rivelata.
+    const ranked = (score: (u: Unit) => number) =>
+      list
+        .map((u, i) => ({ u, i, s: score(u) }))
+        .sort((a, b) => b.s - a.s || a.i - b.i)
+        .slice(0, k)
+        .map((x) => x.u);
+    const pres = (u: Unit) => board.pres.get(u.uid) ?? 0;
+    switch (pickMode(key)) {
+      case 'strong':
+        return ranked(pres);
+      case 'weak':
+        return ranked((u) => -pres(u));
+      case 'cheap':
+        return ranked((u) => -costOfUnit(g, u));
+      case 'costly':
+        return ranked((u) => costOfUnit(g, u));
+      case 'random': {
+        const pool = list.slice();
+        const out: Unit[] = [];
+        while (pool.length && out.length < k) out.push(pool.splice(randInt(g, pool.length), 1)[0]);
+        return out;
+      }
+    }
+  }
   switch (pickMode(key)) {
+    case 'first':
+      return [list.reduce((a, b) => (b.order < a.order ? b : a))];
+    case 'played':
+      return [list.reduce((a, b) => (b.uid > a.uid ? b : a))];
+    case 'moved':
+      return [list.reduce((a, b) => ((b.data.movedAt ?? 0) > (a.data.movedAt ?? 0) ? b : a))];
     case 'strong':
       return [pickExtreme(list, board, true)!];
     case 'weak':
@@ -392,6 +502,15 @@ export const TARGET_FILTERS: Opt[] = [
 ];
 /** I filtri che usano il numero N. */
 export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'pres_le', 'pres_ge'];
+/** Filtri che confrontano con questa carta (solo per i bersagli e le carte degli inneschi). */
+const SELF_FILTERS: Opt[] = [
+  { v: 'weaker_self', label: `con meno ${W.pres} di questa carta` },
+  { v: 'stronger_self', label: `con più ${W.pres} di questa carta` },
+];
+/** I filtri dei bersagli: anche «con l'Influenza più alta» del gruppo (a pari merito tutte). */
+export const TARGET_FILTERS_REL: Opt[] = [...TARGET_FILTERS, ...SELF_FILTERS, { v: 'top_pres', label: `con l'${W.pres} più alta (anche a pari merito)` }];
+/** I filtri sulla carta di un innesco («Solo se quella carta è…»). */
+export const EVENT_FILTERS: Opt[] = [...TARGET_FILTERS, ...SELF_FILTERS];
 
 /** Il filtro come complemento del bersaglio: «con Costo 3 o meno», «create da un effetto». */
 export function filterPhrase(kind: string, n: number, plural: boolean): string {
@@ -440,6 +559,12 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return 'in seconda linea';
     case 'new':
       return plural ? 'arrivate in questo turno' : 'arrivata in questo turno';
+    case 'weaker_self':
+      return `con meno ${W.pres} di questa carta`;
+    case 'stronger_self':
+      return `con più ${W.pres} di questa carta`;
+    case 'top_pres':
+      return `con l'${W.pres} più alta`;
   }
   return '';
 }
@@ -476,7 +601,7 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
 }
 
 /** Una carta in gioco passa il filtro? presOf dà la sua Influenza (con o senza i «Sempre», secondo chi chiede). */
-export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: Unit) => number): boolean {
+export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: Unit) => number, self?: Unit): boolean {
   const cost = costOfUnit(g, u);
   switch (kind) {
     case 'none':
@@ -519,6 +644,13 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
       return g.s.units.includes(u) && !isFrontLine(g, u);
     case 'new':
       return u.arrivedTurn === g.s.turn;
+    case 'weaker_self':
+      return !!self && u !== self && presOf(u) < presOf(self);
+    case 'stronger_self':
+      return !!self && u !== self && presOf(u) > presOf(self);
+    case 'top_pres':
+      // Si decide sul gruppo intero (topOnly).
+      return true;
   }
   return false;
 }
@@ -563,12 +695,13 @@ export function codePasses(g: G, code: string, kind: string, n: number): boolean
 }
 
 /** La carta di un evento (giocata, eliminata, pescata…) passa il filtro? */
-export function evPasses(g: G, ev: Ev, kind: string, n: number): boolean {
+export function evPasses(g: G, ev: Ev, kind: string, n: number, self?: Unit): boolean {
   if (!kind || kind === 'none') return true;
   if (ev.unit) {
     const board = computeBoard(g);
-    return unitPasses(g, ev.unit, kind, n, (x) => board.pres.get(x.uid) ?? baseOf(g, x));
+    return unitPasses(g, ev.unit, kind, n, (x) => board.pres.get(x.uid) ?? baseOf(g, x), self);
   }
+  if (kind === 'weaker_self' || kind === 'stronger_self') return false;
   return ev.code ? codePasses(g, ev.code, kind, n) : false;
 }
 

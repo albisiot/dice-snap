@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 248 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 254 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -117,6 +117,12 @@ in corso restano salvati sul dispositivo (localStorage).
   Costi o Influenza rimescolati fra le carte di un mazzo, oppure Costo e Influenza scambiati; carte della mano rimesse nel
   mazzo (in cima, in fondo o a caso, anche con Influenza in più); il tuo mazzo che diventa una copia di quello iniziale
   avversario, o i mazzi scambiati; una carta che si pesca a un turno preciso e non prima.
+- **Bersagli precisi**: «Quante carte» per colpire da 1 a 4 carte diverse (a caso, le più forti, le più deboli, le più
+  economiche o costose); nuovi bersagli: una tua carta negli altri rioni (la più forte, a caso o a scelta), la prima o
+  l'ultima carta arrivata qui, l'ultima altra carta che hai giocato, l'ultima tua carta spostata. Filtri «con meno» o «con
+  più Influenza di questa carta» (anche sulla carta di un innesco) e «con l'Influenza più alta» (a pari merito tutte).
+  Eliminare anche carte tue precise o tutte quelle in gioco con un filtro, riportare in mano le tue carte ovunque, fondersi
+  con la carta più economica o l'ultima arrivata qui, copiare l'Influenza dell'ultima carta giocata o con un filtro.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

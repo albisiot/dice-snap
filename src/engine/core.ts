@@ -526,6 +526,7 @@ export function moveUnit(g: G, u: Unit, to: number, by: Side | null): boolean {
   const from = u.zone;
   u.zone = to;
   u.order = g.s.nextOrder++; // arriva nell'ultimo posto libero del nuovo rione
+  u.data.movedAt = u.order; // per «l'ultima tua carta spostata»
   u.data.moves = (u.data.moves ?? 0) + 1;
   const sdm = g.s.sides[u.side];
   sdm.movedCount = (sdm.movedCount ?? 0) + 1;

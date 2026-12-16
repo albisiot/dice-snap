@@ -63,10 +63,14 @@ import {
   ACT_COUNTS,
   CONDITIONS,
   codePasses,
+  COUNTABLE,
   COUNTS,
+  countedLabel,
   FILTER_N,
   TARGET_FILTERS,
+  TARGET_FILTERS_REL,
   TARGET_LABELS,
+  topOnly,
   TARGETS_ANY_ONE,
   TARGETS_DOUBLE,
   TARGETS_FOE,
@@ -186,7 +190,11 @@ export function rememberCardNames(cards: readonly { code: string; name: string }
 export const cardName = (code: string) => `«${CARDS.find((c) => c.code === code)?.name ?? EXTRA_CARDS.get(code) ?? SEEN_NAMES.get(code) ?? code}»`;
 const copiesOf = (n: number, code: string) => (n === 1 ? cardName(code) : `${n} copie di ${cardName(code)}`);
 const COND = (def = 'always') => en('cond', 'Condizione', CONDITIONS, def);
-const TL = (k: string | number) => TARGET_LABELS[String(k).split('|')[0]] ?? String(k);
+const TL = (k: string | number) => {
+  const b = String(k).split('|')[0];
+  const m = /^(.*)#(\d+)$/.exec(b);
+  return m ? countedLabel(m[1], Number(m[2])) : (TARGET_LABELS[b] ?? String(k));
+};
 /** «di» e «a» articolate davanti a un bersaglio: «della carta», «alle tue carte», «di questa carta». */
 const ARTIC: Record<'di' | 'a', Record<string, string>> = {
   di: { il: 'del', lo: 'dello', la: 'della', i: 'dei', gli: 'degli', le: 'delle', "l'": "dell'" },
@@ -209,8 +217,8 @@ const KIND_FILTERS: Opt[] = [
 ];
 const HAND_FILTERS = [...NEXT_FILTERS, ...KIND_FILTERS];
 /** I due campi del filtro: quale filtro e, se serve, il numero N. */
-const FILTER_PARAMS = (): ParamDef[] => [
-  en('tf', 'Solo carte…', TARGET_FILTERS, 'none'),
+const FILTER_PARAMS = (rel = false): ParamDef[] => [
+  en('tf', 'Solo carte…', rel ? TARGET_FILTERS_REL : TARGET_FILTERS, 'none'),
   { ...int('tn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'tf')) },
 ];
 /** « con Costo 3 o meno» dopo un gruppo di carte, oppure niente. */
@@ -419,7 +427,7 @@ const HAND_WHICH = o([
   ['cheap', 'la carta più economica'],
   ['strong', `la carta con più ${W.pres}`],
   ['weak', `la carta con meno ${W.pres}`],
-  ['first', 'la prima carta arrivata in mano'],
+  ['first', 'la più a sinistra (la prima arrivata in mano)'],
   ['last', "l'ultima carta arrivata in mano"],
   ['created', 'le carte create'],
 ]);
@@ -491,7 +499,7 @@ function handText(p: P, side: 'own' | 'foe'): { t: string; pl: boolean } {
           cheap: `le ${k} carte più economiche`,
           strong: `le ${k} carte con più ${W.pres}`,
           weak: `le ${k} carte con meno ${W.pres}`,
-          first: `le prime ${k} carte arrivate`,
+          first: `le ${k} carte più a sinistra`,
           last: `le ultime ${k} carte arrivate`,
         }[w]
       : {
@@ -502,7 +510,7 @@ function handText(p: P, side: 'own' | 'foe'): { t: string; pl: boolean } {
           cheap: 'la carta più economica',
           strong: `la carta con più ${W.pres}`,
           weak: `la carta con meno ${W.pres}`,
-          first: 'la prima carta arrivata',
+          first: 'la carta più a sinistra',
           last: "l'ultima carta arrivata",
         }[w];
   return { t: `${core ?? 'le carte'}${f} ${owner}`, pl };
@@ -551,7 +559,7 @@ const OWN_DISCARD_WHICH: [string, string][] = [
   ['cheap', 'la più economica'],
   ['strong', `quella con più ${W.pres}`],
   ['weak', `quella con meno ${W.pres}`],
-  ['first', 'la prima arrivata in mano'],
+  ['first', 'la più a sinistra (la prima arrivata in mano)'],
   ['last', "l'ultima arrivata in mano"],
   ['choose', 'a tua scelta'],
   ['all', 'tutte'],
@@ -562,7 +570,7 @@ const OWN_DISCARD_ONE: Record<string, string> = {
   cheap: 'la carta più economica della tua mano',
   strong: `la carta con più ${W.pres} della tua mano`,
   weak: `la carta con meno ${W.pres} della tua mano`,
-  first: 'la prima carta arrivata nella tua mano',
+  first: 'la carta più a sinistra della tua mano',
   last: "l'ultima carta arrivata nella tua mano",
   choose: 'una carta a tua scelta dalla tua mano',
 };
@@ -572,7 +580,7 @@ const OWN_DISCARD_MANY: Record<string, string> = {
   cheap: 'le più economiche',
   strong: `quelle con più ${W.pres}`,
   weak: `quelle con meno ${W.pres}`,
-  first: 'le prime arrivate',
+  first: 'le più a sinistra',
   last: 'le ultime arrivate',
   choose: 'a tua scelta',
 };
@@ -806,7 +814,7 @@ const PUT_WHICH: [string, string][] = [
   ['strong', `quella con più ${W.pres}`],
   ['weak', `quella con meno ${W.pres}`],
   ['random', 'a caso'],
-  ['first', 'la prima (in mano da più tempo, o in cima al mazzo)'],
+  ['first', 'la prima (la più a sinistra in mano, o in cima al mazzo)'],
   ['choose', 'a tua scelta'],
 ];
 const PUT_ONE: Record<string, string> = {
@@ -818,9 +826,9 @@ const PUT_ONE: Record<string, string> = {
   choose: 'una carta a tua scelta',
 };
 const PUT_FIRST: Record<string, string> = {
-  hand: 'la prima carta arrivata nella tua mano',
+  hand: 'la carta più a sinistra della tua mano',
   deck: 'la carta in cima al tuo mazzo',
-  hand_deck: "la prima carta arrivata nella tua mano o, se non ce n'è, quella in cima al tuo mazzo",
+  hand_deck: "la carta più a sinistra della tua mano o, se non ce n'è, quella in cima al tuo mazzo",
 };
 const PUT_SRC_ONE: Record<string, string> = { hand: 'della tua mano', deck: 'del tuo mazzo', hand_deck: "della tua mano o, se non ce n'è, del tuo mazzo" };
 const PUT_SRC_MANY: Record<string, string> = { hand: 'della tua mano', deck: 'del tuo mazzo', hand_deck: 'della tua mano o, se non bastano, del tuo mazzo' };
@@ -912,7 +920,17 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: 'Elimina una carta',
     params: [
-      en('target', 'Quale', [...TARGETS_ANY_ONE, ...targetOpts(['foe_all_here', 'own_random_here', 'own_all_here', 'any_weakest_here', 'all_here'])], 'foe_weakest_here'),
+      en(
+        'target',
+        'Quale',
+        [
+          ...TARGETS_ANY_ONE,
+          ...targetOpts(['foe_all_here', 'own_random_here', 'own_all_here', 'any_weakest_here', 'all_here']),
+          ...targetOpts(['own_strongest_here', 'own_cheapest_here', 'own_first_here', 'own_last_here', 'own_weakest_else', 'own_strongest_else', 'own_random_else']),
+          ...targetOpts(['foe_all', 'all_any']),
+        ],
+        'foe_weakest_here',
+      ),
       int('maxPres', `${W.pres} massima (0 = qualsiasi)`, 0, 20, 0),
       COND(),
     ],
@@ -1790,7 +1808,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
           ['created', 'solo le carte create (pedine comprese)'],
         ]),
       ),
-      ...FILTER_PARAMS(),
+      ...FILTER_PARAMS(true),
     ],
     text: (p) => {
       const what = {
@@ -1813,6 +1831,8 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
         const f = str(p, 'filter');
         const fam = self.code ? familyOf(card(g, self.code).stats) : null;
         const fac = self.code ? card(g, self.code).faction : null;
+        const pres = (x: Unit) => baseOf(g, x);
+        const list: Unit[] = [];
         for (const u of g.s.units) {
           if (u === self || u.side !== self.side || !inScope(self, u.zone, str(p, 'scope'))) continue;
           if (f === 'tokens' && u.code) continue;
@@ -1820,9 +1840,10 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
           if (f === 'faction' && (!u.code || card(g, u.code).faction !== fac)) continue;
           if (f === 'cheap' && (!u.code || card(g, u.code).cost > 2)) continue;
           if (f === 'created' && u.code && !u.data.created) continue;
-          if (!unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), (x) => baseOf(g, x))) continue;
-          add(u, amount);
+          if (!unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), pres, self)) continue;
+          list.push(u);
         }
+        for (const u of str(p, 'tf') === 'top_pres' ? topOnly(list, pres) : list) add(u, amount);
       },
     }),
   },
@@ -1830,13 +1851,15 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
     id: 'o_debuff',
     moment: 'ongoing',
     label: 'Indebolisce le carte avversarie',
-    params: [en('scope', 'Dove', ZONE_SCOPES), int('amount', 'Quanto', 1, 3, 1), ...FILTER_PARAMS()],
+    params: [en('scope', 'Dove', ZONE_SCOPES), int('amount', 'Quanto', 1, 3, 1), ...FILTER_PARAMS(true)],
     text: (p) => `Le carte avversarie${groupFilter(p)} ${SCOPE_TEXT[str(p, 'scope')]} hanno −${num(p, 'amount')} ${W.pres}.`,
     build: (p) => ({
       ongoing: (g, self, add) => {
-        for (const u of g.s.units)
-          if (u.side !== self.side && inScope(self, u.zone, str(p, 'scope')) && unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), (x) => baseOf(g, x)))
-            add(u, -num(p, 'amount'));
+        const pres = (x: Unit) => baseOf(g, x);
+        const list = g.s.units.filter(
+          (u) => u.side !== self.side && inScope(self, u.zone, str(p, 'scope')) && unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), pres, self),
+        );
+        for (const u of str(p, 'tf') === 'top_pres' ? topOnly(list, pres) : list) add(u, -num(p, 'amount'));
       },
     }),
   },
@@ -2882,6 +2905,13 @@ const OWN_OTHERS = [
   'own_choose_any',
   'own_last',
   'own_weakest_else',
+  'own_strongest_else',
+  'own_random_else',
+  'own_choose_else',
+  'own_first_here',
+  'own_last_here',
+  'own_last_played',
+  'own_last_moved',
   'own_front',
   'own_behind',
 ];
@@ -2909,6 +2939,9 @@ const COPY_SOURCES = targetOpts([
   'own_behind',
   'foe_choose_any',
   'own_choose_any',
+  'foe_choose_here',
+  'own_last_played',
+  'any_last_here',
   'event_unit',
 ]);
 /** Carte fuori dal tabellone da cui copiare: l'ultima giocata, la cima del mazzo, la mano (tua o avversaria). */
@@ -2916,7 +2949,7 @@ const CODE_SOURCES: Opt[] = [
   { v: 'last_played', label: "l'ultima carta che hai giocato prima di questa" },
   { v: 'foe_last_played', label: "l'ultima carta giocata dall'avversario" },
   { v: 'deck_top', label: 'la carta in cima al tuo mazzo' },
-  { v: 'own_hand_first', label: 'la carta che hai in mano da più tempo' },
+  { v: 'own_hand_first', label: 'la carta più a sinistra della tua mano' },
   { v: 'own_hand_costliest', label: 'la carta più costosa della tua mano' },
   { v: 'own_hand_choose', label: 'una carta della tua mano a tua scelta' },
   { v: 'own_hand', label: 'una carta a caso della tua mano' },
@@ -3051,16 +3084,21 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     id: 'copy_pres',
     moment: 'arrive',
     label: `Copia l'${W.pres} di un'altra carta`,
-    params: [en('source', 'Da chi', COPY_SOURCES, 'any_strongest_here'), en('mode', 'Come', o([['equal', 'prende la stessa'], ['add', 'la aggiunge alla sua']]))],
+    params: [en('source', 'Da chi', COPY_SOURCES, 'any_strongest_here'), ...FILTER_PARAMS(true), en('mode', 'Come', o([['equal', 'prende la stessa'], ['add', 'la aggiunge alla sua']]))],
     text: (p) =>
-      str(p, 'mode') === 'add'
-        ? `Ottiene tanta ${W.pres} quanta ne ha ${TL(p.source)}.`
-        : `La sua ${W.pres} diventa uguale a quella ${di(TL(p.source))}.`,
+      insertFilter(
+        str(p, 'mode') === 'add'
+          ? `Ottiene tanta ${W.pres} quanta ne ha ${TL(p.source)}.`
+          : `La sua ${W.pres} diventa uguale a quella ${di(TL(p.source))}.`,
+        str(p, 'source'),
+        str(p, 'tf'),
+        num(p, 'tn'),
+      ),
     act: (p) => (g, self, ev) => {
       forTargets(
         g,
         self,
-        str(p, 'source'),
+        withFilter(str(p, 'source'), str(p, 'tf'), num(p, 'tn')),
         ev,
         (g, s, t) => {
           if (t === s) return;
@@ -3279,6 +3317,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         'Di chi',
         [
           ...targetOpts(['own_strongest_here', 'own_front', 'own_behind', 'own_choose_any', 'own_last', 'foe_strongest_here', 'foe_choose_any', 'foe_last']),
+          ...targetOpts(['own_cheapest_here', 'own_last_here', 'any_last_here', 'own_last_played']),
           ...targetOpts(['any_strongest_here', 'any_random_new_here', 'event_unit']),
           ...CODE_SOURCES,
         ],
@@ -3411,7 +3450,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: 'Riporta in mano una tua carta in gioco',
     params: [
-      en('target', 'Quale', targetOpts(['self', ...OWN_OTHERS, 'own_all_here', 'event_unit']), 'own_weakest_here'),
+      en('target', 'Quale', targetOpts(['self', ...OWN_OTHERS, 'own_all_here', 'own_all', 'own_all_others', 'event_unit']), 'own_weakest_here'),
       int('costMod', 'Modifica al Costo', -2, 1, 0),
       int('presMod', `Modifica all'${W.pres}`, -2, 3, 0),
     ],
@@ -3750,7 +3789,12 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: "Si unisce con un'altra tua carta",
     params: [
-      en('target', 'Con chi', targetOpts(['own_weakest_here', 'own_strongest_here', 'own_random_here', 'own_front', 'own_behind', 'event_unit']), 'own_weakest_here'),
+      en(
+        'target',
+        'Con chi',
+        targetOpts(['own_weakest_here', 'own_strongest_here', 'own_random_here', 'own_cheapest_here', 'own_costliest_here', 'own_first_here', 'own_last_here', 'own_front', 'own_behind', 'event_unit']),
+        'own_weakest_here',
+      ),
       en('text', 'Prende anche il testo', o([['yes', 'sì'], ['no', 'no']])),
     ],
     text: (p) =>
@@ -4809,7 +4853,7 @@ function withCondText(key: string, body: string): string {
 function insertFilter(text: string, target: string, kind: string, n: number): string {
   if (!kind || kind === 'none' || target === 'self') return text;
   const label = TL(target);
-  const plural = /^(le|tutte|i|gli) /.test(label);
+  const plural = /^(le|tutte|i|gli|\d+) /.test(label);
   let phrase = filterPhrase(kind, n, plural);
   if (target === 'event_unit' || target === 'prev_unit') {
     // «quella carta, se ha Costo 3 o meno»
@@ -4953,15 +4997,26 @@ function withAmountOf(t: TemplateDef) {
   };
 }
 
+/** I modelli che possono colpire N carte diverse («Quante carte»): il loro testo regge anche il plurale. */
+const COUNT_TEMPLATES = ['give', 'take', 'eliminate', 'exile', 'move_foe', 'bounce', 'steal', 'move_own', 'return_board'];
+
 function enhance(t: TemplateDef) {
   withAmountOf(t);
   const ti = t.params.findIndex((d) => d.key === 'target');
   if (t.act && ti >= 0) {
-    t.params.splice(ti + 1, 0, ...FILTER_PARAMS());
+    const counts = COUNT_TEMPLATES.includes(t.id);
+    t.params.splice(
+      ti + 1,
+      0,
+      ...FILTER_PARAMS(true),
+      ...(counts ? [{ ...int('tk', 'Quante carte', 1, 4, 1), showIf: (p: P) => COUNTABLE.includes(str(p, 'target')) }] : []),
+    );
+    // «Quante carte»: il bersaglio diventa «own_random_any#3».
+    const tgt = (p: P) => (counts && num(p, 'tk') > 1 && COUNTABLE.includes(str(p, 'target')) ? `${str(p, 'target')}#${num(p, 'tk')}` : str(p, 'target'));
     const act = t.act;
     const text = t.text;
-    t.act = (p) => act({ ...p, target: withFilter(str(p, 'target'), str(p, 'tf'), num(p, 'tn')) });
-    t.text = (p) => insertFilter(text(p), str(p, 'target'), str(p, 'tf'), num(p, 'tn'));
+    t.act = (p) => act({ ...p, target: withFilter(tgt(p), str(p, 'tf'), num(p, 'tn')) });
+    t.text = (p) => insertFilter(text({ ...p, target: tgt(p) }), tgt(p), str(p, 'tf'), num(p, 'tn'));
   }
   // «Ripeti per ogni…»: ogni azione senza un suo conteggio può ripetersi una volta per ogni …
   if (t.act && !t.params.some((d) => d.key === 'count')) {
@@ -5084,6 +5139,12 @@ export function triggerLabel(on: string, ef?: string, en?: number): string {
   const m = /\b(carta|Evento)\b/.exec(label);
   if (!m) return `${label} una carta ${phrase}`;
   const end = m.index + m[0].length;
+  // «Quando giochi qui un'altra carta con Costo 3 o meno»: il «qui» va prima, così il filtro chiude la frase.
+  if (label.slice(end) === ' qui') {
+    const head = label.slice(0, m.index);
+    const art = /(un'altra |una |un |la )$/.exec(head);
+    if (art) return `${head.slice(0, art.index)}qui ${art[0]}${m[0]} ${phrase}`;
+  }
   return `${label.slice(0, end)} ${phrase}${label.slice(end)}`;
 }
 
