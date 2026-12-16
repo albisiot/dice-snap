@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cloneG, computeBoard, findUnit } from '../src/engine/core';
 import { cardPlainText, specText, validateEffects, validateSpec, withDefaults } from '../src/engine/effects/compile';
-import { GS_ACTIONS, ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
+import { DRAW_ACTIONS, GS_ACTIONS, ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
 import { forcedModes, playTurn, resolveTurn, startTurn, validatePlays, zoneBlock, playCost } from '../src/engine/game';
 import { buildView } from '../src/engine/view';
 import type { EffectSpec, Play } from '../src/engine/types';
@@ -49,6 +49,11 @@ describe('ogni modello funziona in una partita vera', () => {
           // A inizio partita solo le azioni su mano, mazzi, Dadi e Imprevisti.
           if (m.v === 'gameStart' && !GS_ACTIONS.includes(t.id)) {
             expect(validateSpec(spec)).toMatch(/inizio partita/);
+            continue;
+          }
+          // Alla pesca le stesse, più mani e Dadi.
+          if (m.v === 'draw' && !DRAW_ACTIONS.includes(t.id)) {
+            expect(validateSpec(spec)).toMatch(/alla pesca/);
             continue;
           }
           expect(validateSpec(spec)).toBeNull();

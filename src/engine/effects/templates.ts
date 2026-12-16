@@ -47,7 +47,9 @@ import {
   isFrontLine,
   putIntoPlay,
   rand,
-  returnToDeck,
+  randInt,
+  shuffleInPlace,
+  swapWithDeck,
   returnToHand,
   seen,
   silence,
@@ -1008,11 +1010,17 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'draw',
     moment: 'arrive',
     label: 'Pesca carte',
-    params: [int('n', 'Quante', 1, 3, 1), COND()],
-    text: (p) => `${condPrefix(str(p, 'cond'))}${condPrefix(str(p, 'cond')) ? 'peschi' : 'Peschi'} ${carte(num(p, 'n'))}.`,
+    params: [int('n', 'Quante', 1, 3, 1), en('who', 'Chi pesca', o([['me', 'tu'], ['foe', "l'avversario"], ['both', 'ogni giocatore']])), COND()],
+    text: (p) => {
+      const who = str(p, 'who');
+      const subj = who === 'foe' ? "l'avversario pesca" : who === 'both' ? 'ogni giocatore pesca' : 'peschi';
+      return lead(p, `${subj} ${carte(num(p, 'n'))}.`);
+    },
     act: (p) => (g, self) => {
       if (!cond(g, self, str(p, 'cond'))) return;
-      for (let i = 0; i < num(p, 'n'); i++) drawCard(g, self.side);
+      const who = str(p, 'who');
+      const sides = who === 'foe' ? [other(self.side)] : who === 'both' ? [self.side, other(self.side)] : [self.side];
+      for (const side of sides) for (let i = 0; i < num(p, 'n'); i++) drawCard(g, side);
     },
   },
   {
@@ -1327,6 +1335,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['devour', `eliminata: questa carta prende la sua ${W.pres}`],
           ['give_source', `dà +N ${W.pres} a questa carta`],
           ['cover', 'resta coperta fino alla fine'],
+          ['deck_swap', "torna nel mazzo dopo l'arrivo: al suo posto entra una carta a caso del mazzo"],
         ]),
       ),
       int('amount', 'N (per +N)', 1, 6, 2),
@@ -1356,6 +1365,9 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         devour: `${pl ? "vengono eliminate dopo l'arrivo e questa carta prende la loro" : "viene eliminata dopo l'arrivo e questa carta prende la sua"} ${W.pres}`,
         give_source: `${pl ? 'danno' : 'dà'} +${num(p, 'amount')} ${W.pres} a questa carta`,
         cover: `${pl ? 'restano coperte' : 'resta coperta'} per l'altro giocatore fino alla fine della partita`,
+        deck_swap: pl
+          ? "tornano nel mazzo dopo l'arrivo e al loro posto entrano carte a caso del mazzo, senza «All'arrivo»"
+          : "torna nel mazzo dopo l'arrivo e al suo posto entra una carta a caso del mazzo, senza il suo «All'arrivo»",
       }[str(p, 'mode')];
       return `${subj} ${what}.`;
     },
@@ -3787,17 +3799,26 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         'Come',
         o([
           ['hand_here', 'torna in mano e al suo posto entra la tua carta più costosa in mano'],
-          ['deck_here', 'torna nel mazzo e al suo posto entra la prima carta del mazzo'],
+          ['deck_here', 'torna nel mazzo e al suo posto entra una carta del mazzo'],
+          ['deck_last', "l'ultima carta che hai giocato torna nel mazzo e al suo posto entra una carta del mazzo"],
           ['foe_hand', 'una carta della tua mano con una della mano avversaria'],
         ]),
       ),
+      {
+        ...en('pick', 'Quale carta del mazzo', o([['top', 'la prima'], ['random', 'una a caso'], ['ge', 'una a caso che costa uguale o di più']])),
+        showIf: (p) => ['deck_here', 'deck_last'].includes(str(p, 'mode')),
+      },
     ],
-    text: (p) =>
-      ({
+    text: (p) => {
+      const pick =
+        { random: 'una carta a caso del mazzo', ge: 'una carta a caso del mazzo che costa uguale o di più' }[str(p, 'pick')] ?? 'la prima carta del mazzo';
+      return {
         hand_here: "Torna in mano e al suo posto entra la carta più costosa della tua mano, senza il suo «All'arrivo».",
-        deck_here: "Torna nel tuo mazzo e al suo posto entra la prima carta del mazzo, senza il suo «All'arrivo».",
+        deck_here: `Torna nel tuo mazzo e al suo posto entra ${pick}, senza il suo «All'arrivo».`,
+        deck_last: `L'ultima altra carta che hai giocato torna nel tuo mazzo e al suo posto entra ${pick}, senza il suo «All'arrivo».`,
         foe_hand: "Scambia una carta a caso della tua mano con una carta a caso della mano dell'avversario.",
-      })[str(p, 'mode')]!,
+      }[str(p, 'mode')]!;
+    },
     act: (p) => (g, self) => {
       const side = self.side;
       const sd = g.s.sides[side];
@@ -3814,6 +3835,13 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         log(g, `${side === 0 ? 'A' : 'B'} scambia una carta della sua mano con una della mano avversaria.`, undefined, side);
         return;
       }
+      if (mode === 'deck_last') {
+        // L'ultima carta giocata dalla mano (non questa): ha il turno di gioco ed è la più recente.
+        let last: Unit | undefined;
+        for (const u of g.s.units) if (u.side === side && u !== self && u.code && u.data.played !== undefined && (!last || u.uid > last.uid)) last = u;
+        if (last) swapWithDeck(g, side, last, str(p, 'pick'));
+        return;
+      }
       if (!self.code || !g.s.units.includes(self)) return;
       const z = self.zone;
       if (mode === 'hand_here') {
@@ -3827,17 +3855,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         putIntoPlay(g, side, z, hc.code, false, { created: hc.created, presMod: hc.presMod });
         return;
       }
-      const code = sd.deck[0];
-      if (!code) return;
-      sd.deck.shift();
-      const ci = sd.createdDeck.indexOf(code);
-      if (ci >= 0) sd.createdDeck.splice(ci, 1);
-      if (!returnToDeck(g, self, side)) {
-        sd.deck.unshift(code);
-        if (ci >= 0) sd.createdDeck.push(code);
-        return;
-      }
-      putIntoPlay(g, side, z, code, false, { created: ci >= 0 });
+      swapWithDeck(g, side, self, str(p, 'pick'));
     },
   },
   {
@@ -3969,10 +3987,12 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
           ['foe_pool', 'carte della riserva nel mazzo avversario'],
           ['charge', `${W.dice} in più nel primo turno`],
           ['perm_from', `${W.dice} in più per sempre da un turno`],
+          ['draw_turn', 'la peschi a un turno preciso, non prima'],
         ]),
       ),
-      int('n', 'Quante', 1, 2, 1),
+      { ...int('n', 'Quante', 1, 2, 1), showIf: (p) => str(p, 'mode') !== 'draw_turn' },
       { ...int('from', 'Dal turno', 2, 6, 3), showIf: (p) => str(p, 'mode') === 'perm_from' },
+      { ...int('at', 'Al turno', 1, 6, 2), showIf: (p) => str(p, 'mode') === 'draw_turn' },
     ],
     text: (p) => {
       const n = num(p, 'n');
@@ -3981,6 +4001,7 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
         foe_pool: `Mescola ${carte(n)} a caso della riserva nel mazzo dell'avversario.`,
         charge: `+${dadi(n)} nel primo turno.`,
         perm_from: `Dal turno ${num(p, 'from')}, +${dadi(n)} in ogni turno.`,
+        draw_turn: `Peschi questa carta all'inizio del turno ${num(p, 'at')}, non prima.`,
       }[str(p, 'mode')]!;
     },
     build: (p) => ({
@@ -3994,6 +4015,10 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
         if (mode === 'perm_from') {
           const next = g.s.sides[side].chargeNext;
           for (let t = num(p, 'from'); t <= CONFIG.maxTurns; t++) next[t] = (next[t] ?? 0) + n;
+          return;
+        }
+        if (mode === 'draw_turn') {
+          (g.s.sides[side].pinned ??= {})[code] = num(p, 'at');
           return;
         }
         for (let i = 0; i < n; i++) {
@@ -4175,7 +4200,10 @@ const DECK_TEMPLATES: TemplateDef[] = [
         noteSteal(g, self);
         // A inizio partita questa carta è nel mazzo: l'Influenza rubata va lì.
         const at = self.data.gs ? g.s.sides[self.side].deck.indexOf(self.code ?? '') : -1;
+        // Alla pesca questa carta è in mano: l'Influenza rubata va lì.
+        const hc = self.data.hid !== undefined ? g.s.sides[self.side].hand.find((h) => h.hid === self.data.hid) : undefined;
         if (at >= 0) changeDeckCard(g, self.side, at, 0, stolen);
+        else if (hc) hc.presMod += stolen;
         else changePresence(g, self, stolen, self.side);
       }
     },
@@ -4184,11 +4212,13 @@ const DECK_TEMPLATES: TemplateDef[] = [
     id: 'deck_draw',
     moment: 'arrive',
     label: 'Pesca carte scelte da un mazzo',
-    params: deckParams(false),
+    params: deckParams(true).map((d) => (d.key === 'k' ? { ...int('k', 'Quante carte', 1, 6, 1), showIf: d.showIf } : d)),
     text: (p) => (str(p, 'side') === 'foe' ? `Prendi in mano ${deckNoun(p)}.` : `Peschi ${deckNoun(p)}.`),
     act: (p) => (g, self) => {
       const from = deckSide(self, p);
-      const idx = pickDeck(g, from, p);
+      // Con la mano quasi piena si pescano le prime scelte.
+      const room = Math.max(0, CONFIG.handLimit - g.s.sides[self.side].hand.length);
+      const idx = pickDeck(g, from, p).slice(0, room);
       // Dal basso verso l'alto, così le posizioni restano giuste.
       let got = 0;
       for (const i of idx.slice().sort((a, b) => b - a)) if (drawAt(g, self.side, i, from)) got++;
@@ -4251,6 +4281,121 @@ const DECK_TEMPLATES: TemplateDef[] = [
       const side = deckSide(self, p);
       const deck = g.s.sides[side].deck;
       for (const i of pickDeck(g, side, p)) addToHand(g, self.side, deck[i], { costMod: num(p, 'costMod'), created: true });
+    },
+  },
+  {
+    id: 'deck_values',
+    moment: 'arrive',
+    label: `Rimescola o scambia Costo e ${W.pres} nel mazzo`,
+    params: [
+      ...deckParams(true).map((d) =>
+        d.key === 'which' ? { ...d, def: 'all' } : d.key === 'k' ? { ...int('k', 'Quante carte', 2, 6, 3), showIf: d.showIf } : d,
+      ),
+      en('how', 'Che cosa', o([['shuffle_cost', 'rimescola i Costi fra queste carte'], ['shuffle_pres', `rimescola l'${W.pres} fra queste carte`], ['swap', `scambia Costo e ${W.pres} di ogni carta`]])),
+    ],
+    text: (p) => {
+      const x = di(deckNoun(p));
+      return { shuffle_cost: `Rimescola i Costi ${x}.`, shuffle_pres: `Rimescola l'${W.pres} ${x}.` }[str(p, 'how')] ?? `Scambia Costo e ${W.pres} ${x}.`;
+    },
+    act: (p) => (g, self) => {
+      const side = deckSide(self, p);
+      const sd = g.s.sides[side];
+      const idx = pickDeck(g, side, p);
+      if (idx.length === 0) return;
+      const cost = (i: number) => card(g, sd.deck[i]).cost + deckModAt(g, side, i).c;
+      const pres = (i: number) => card(g, sd.deck[i]).presence + deckModAt(g, side, i).p;
+      const how = str(p, 'how');
+      if (how === 'swap') {
+        // Il Costo resta fra 0 e 9; l'Influenza nuova è il vecchio Costo.
+        for (const i of idx) {
+          const c = cost(i);
+          const pr = pres(i);
+          changeDeckCard(g, side, i, Math.min(9, Math.max(0, pr)) - c, Math.max(0, c) - pr);
+        }
+      } else {
+        const val = how === 'shuffle_cost' ? cost : pres;
+        const vals = shuffleInPlace(g, idx.map(val));
+        idx.forEach((i, j) => {
+          const d = vals[j] - val(i);
+          if (d !== 0) changeDeckCard(g, side, i, how === 'shuffle_cost' ? d : 0, how === 'shuffle_pres' ? d : 0);
+        });
+      }
+      log(g, `{0} cambia ${nCards(idx.length)} di un mazzo.`, [self]);
+    },
+  },
+  {
+    id: 'hand_to_deck',
+    moment: 'arrive',
+    label: 'Rimette nel mazzo carte della mano',
+    params: [
+      ...HAND_PARAMS('first'),
+      en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]])),
+      en('where', 'Dove', o([['top', 'in cima al mazzo'], ['bottom', 'in fondo al mazzo'], ['shuffle', 'in un punto a caso del mazzo']])),
+      int('n', `${W.pres} in più (0 = niente)`, 0, 5, 0),
+    ],
+    text: (p) => {
+      const foe = str(p, 'side') === 'foe';
+      const h = handText(p, foe ? 'foe' : 'own');
+      const m = foe ? 'suo mazzo' : 'tuo mazzo';
+      const where = { bottom: `in fondo al ${m}`, shuffle: `nel ${m}, in un punto a caso` }[str(p, 'where')] ?? `in cima al ${m}`;
+      const n = num(p, 'n');
+      return `Mette ${h.t} ${where}${n > 0 ? `, con +${n} ${W.pres}` : ''}.`;
+    },
+    act: (p) => (g, self) => {
+      const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
+      const sd = g.s.sides[side];
+      const n = num(p, 'n');
+      // Alla pesca questa carta è in mano: non rimette sé stessa.
+      const list = pickHandP(g, side, p).filter((h) => h && h.hid !== self.data.hid);
+      const where = str(p, 'where');
+      // In cima la prima scelta resta sopra.
+      for (const hc of where === 'top' ? list.slice().reverse() : list) {
+        const at = sd.hand.indexOf(hc);
+        if (at < 0) continue;
+        sd.hand.splice(at, 1);
+        const i = where === 'top' ? 0 : where === 'bottom' ? sd.deck.length : randInt(g, sd.deck.length + 1);
+        insertDeckAt(g, side, i, hc.code, hc.costMod, hc.presMod + n);
+        if (hc.created) sd.createdDeck.push(hc.code);
+      }
+      if (list.length) log(g, `{0} rimette ${nCards(list.length)} nel mazzo.`, [self]);
+    },
+  },
+  {
+    id: 'deck_swap',
+    moment: 'arrive',
+    label: 'Copia o scambia i mazzi',
+    params: [
+      en('mode', 'Che cosa', o([['copy_start', "il tuo mazzo diventa una copia del mazzo iniziale dell'avversario"], ['swap', "scambi il tuo mazzo con quello dell'avversario"]])),
+      int('costMod', 'Modifica al Costo', -2, 0, 0),
+    ],
+    text: (p) => {
+      const c = num(p, 'costMod') < 0 ? `, e le sue carte costano ${-num(p, 'costMod')} in meno` : '';
+      return str(p, 'mode') === 'swap'
+        ? `Scambi il tuo mazzo con quello dell'avversario${c}.`
+        : `Il tuo mazzo diventa una copia mescolata del mazzo con cui l'avversario ha cominciato la partita${c}.`;
+    },
+    act: (p) => (g, self) => {
+      const side = self.side;
+      const sd = g.s.sides[side];
+      const fd = g.s.sides[other(side)];
+      if (str(p, 'mode') === 'swap') {
+        [sd.deck, fd.deck] = [fd.deck, sd.deck];
+        [sd.createdDeck, fd.createdDeck] = [fd.createdDeck, sd.createdDeck];
+        [sd.deckMods, fd.deckMods] = [fd.deckMods, sd.deckMods];
+        for (const code of new Set([...sd.deck, ...fd.deck])) {
+          noteTouched(g, side, code);
+        }
+      } else {
+        const list = shuffleInPlace(g, (fd.startDeck ?? fd.deck).slice());
+        sd.deck = [];
+        sd.createdDeck = [];
+        delete sd.deckMods;
+        for (const code of list) insertDeckAt(g, side, sd.deck.length, code);
+        sd.createdDeck.push(...list);
+      }
+      const d = num(p, 'costMod');
+      if (d < 0) for (let i = 0; i < sd.deck.length; i++) changeDeckCard(g, side, i, -Math.min(-d, Math.max(0, card(g, sd.deck[i]).cost + deckModAt(g, side, i).c)), 0);
+      log(g, `{0} cambia il mazzo.`, [self]);
     },
   },
   {
@@ -4943,7 +5088,9 @@ export function triggerLabel(on: string, ef?: string, en?: number): string {
 }
 
 /** Le azioni che hanno senso a inizio partita, quando nessuna carta è in gioco: mano, mazzi, Dadi, Imprevisti. */
-export const GS_ACTIONS = ['create', 'draw', 'deck_add', 'deck_buff', 'deck_draw', 'deck_remove', 'deck_copy', 'deck_order', 'deck_xform', 'charge_perm', 'reveal'];
+export const GS_ACTIONS = ['create', 'draw', 'deck_add', 'deck_buff', 'deck_draw', 'deck_remove', 'deck_copy', 'deck_order', 'deck_xform', 'deck_values', 'charge_perm', 'reveal'];
+/** Le azioni che possono scattare quando la carta viene pescata: quelle di inizio partita, più mani e Dadi. */
+export const DRAW_ACTIONS = [...GS_ACTIONS, 'hand_cost', 'hand_boost', 'hand_to_deck', 'discard_foe', 'charge_next', 'deck_swap'];
 
 export const ON_MOMENTS: { v: string; label: string; moment: MomentKey }[] = [
   { v: 'arrive', label: "All'arrivo", moment: 'arrive' },
@@ -4952,6 +5099,7 @@ export const ON_MOMENTS: { v: string; label: string; moment: MomentKey }[] = [
   { v: 'startTurn', label: 'A inizio turno', moment: 'startTurn' },
   { v: 'gameEnd', label: 'A fine partita', moment: 'gameEnd' },
   { v: 'gameStart', label: 'Inizio partita', moment: 'gameStart' },
+  { v: 'draw', label: 'Alla pesca', moment: 'draw' },
   { v: 'activate', label: 'Attiva', moment: 'activate' },
   ...TRIGGERS.map((t) => ({ v: t.v, label: t.label, moment: 'react' as MomentKey })),
 ];

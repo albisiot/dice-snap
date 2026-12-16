@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 242 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 248 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -111,6 +111,12 @@ in corso restano salvati sul dispositivo (localStorage).
   anticipo), anche legate fra loro. «Trasforma carte di un mazzo» in copie di questa carta, in una carta precisa o in carte
   della riserva più costose, con lo stesso Costo o di Costo N. «Dadi in più per sempre da un turno»; copie in mano della
   tua mano iniziale.
+- **Mazzo e pesca**: «Pesca carte» per te, per l'avversario o per tutti e due; pescare fino a 6 carte scelte o tutte quelle
+  che passano un filtro. Momento «Alla pesca» per le azioni su mano, mazzi, Dadi e Imprevisti (senza scrivere nel registro).
+  Scambi col mazzo per l'ultima carta che hai giocato o per la prossima, con una carta a caso o che costa uguale o di più.
+  Costi o Influenza rimescolati fra le carte di un mazzo, oppure Costo e Influenza scambiati; carte della mano rimesse nel
+  mazzo (in cima, in fondo o a caso, anche con Influenza in più); il tuo mazzo che diventa una copia di quello iniziale
+  avversario, o i mazzi scambiati; una carta che si pesca a un turno preciso e non prima.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

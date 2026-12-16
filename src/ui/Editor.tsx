@@ -8,7 +8,7 @@ import { CUSTOM_LIMITS, MAX_CUSTOM, blankCard, checkCustomCard, cleanIncoming, c
 import { CONFIG } from '../engine/config';
 import { EVENT_ARRIVE, EVENT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
 import { FILTER_N, TARGET_FILTERS, type P } from '../engine/effects/helpers';
-import { GS_ACTIONS, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
+import { DRAW_ACTIONS, GS_ACTIONS, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
 import { familyOf } from '../engine/core';
 import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
@@ -49,6 +49,8 @@ const BANDS: Record<Rarity, { cost: string; table: string; note: string }> = {
 function templatesFor(m: MomentKey): TemplateDef[] {
   // A inizio partita nessuna carta è in gioco: solo le azioni su mano, mazzi, Dadi e Imprevisti.
   if (m === 'gameStart') return TEMPLATE_LIST.filter((t) => t.moment === m || GS_ACTIONS.includes(t.id));
+  // Alla pesca la carta è in mano: le stesse azioni, più quelle sulle mani e sui Dadi.
+  if (m === 'draw') return TEMPLATE_LIST.filter((t) => t.moment === m || DRAW_ACTIONS.includes(t.id));
   if (ACTION_MOMENTS.includes(m)) return TEMPLATE_LIST.filter((t) => t.act || t.moment === m);
   return TEMPLATE_LIST.filter((t) => t.moment === m);
 }

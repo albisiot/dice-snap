@@ -874,8 +874,42 @@ export function insertDeckAt(g: G, side: Side, i: number, code: string, dc = 0, 
   noteTouched(g, side, code);
 }
 
+/**
+ * Pesca la prima carta del mazzo. Una carta che si pesca a un turno preciso non esce prima di quel turno,
+ * e da quel turno esce per prima.
+ */
 export function drawCard(g: G, side: Side, start = false): HandCard | null {
-  return drawAt(g, side, 0, side, start);
+  const sd = g.s.sides[side];
+  const pins = sd.pinned;
+  if (!pins) return drawAt(g, side, 0, side, start);
+  const t = g.s.turn;
+  const due = sd.deck.findIndex((c) => pins[c] !== undefined && pins[c] <= t);
+  const i = due >= 0 ? due : sd.deck.findIndex((c) => pins[c] === undefined);
+  return i < 0 ? null : drawAt(g, side, i, side, start);
+}
+
+/**
+ * Una carta in gioco torna nel mazzo di `side` e al suo posto entra una carta di quel mazzo, senza il suo
+ * «All'arrivo»: la prima (`top`), una a caso (`random`) o una a caso che costa uguale o di più (`ge`).
+ */
+export function swapWithDeck(g: G, side: Side, u: Unit, pick: string): boolean {
+  const sd = g.s.sides[side];
+  if (!u.code || !inPlay(g, u)) return false;
+  const c0 = card(g, u.code).cost;
+  const idx = sd.deck.map((_, i) => i).filter((i) => pick !== 'ge' || card(g, sd.deck[i]).cost + deckModAt(g, side, i).c >= c0);
+  if (idx.length === 0) return false;
+  const i = pick === 'top' ? idx[0] : idx[Math.floor(rand(g) * idx.length)];
+  const z = u.zone;
+  const t = takeFromDeck(g, side, i);
+  const ci = sd.createdDeck.indexOf(t.code);
+  if (ci >= 0) sd.createdDeck.splice(ci, 1);
+  if (!returnToDeck(g, u, side)) {
+    insertDeckAt(g, side, i, t.code, t.c, t.p);
+    if (ci >= 0) sd.createdDeck.push(t.code);
+    return false;
+  }
+  putIntoPlay(g, side, z, t.code, false, { created: ci >= 0, presMod: t.p });
+  return true;
 }
 
 /** Pesca la carta in posizione i del mazzo di `from` (il tuo o quello dell'avversario) nella mano di `side`. */

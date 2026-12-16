@@ -6,7 +6,7 @@ import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { FILTER_N, TARGET_FILTERS, cond, condConflict, evPasses, joinCond, str, type P } from './helpers';
 import { compileThreat } from './threats';
-import { isCardCode, rememberCardNames, GS_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
@@ -161,6 +161,8 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     if (!ON_MOMENTS.some((m) => m.v === spec.on)) return `Momento sconosciuto: ${spec.on}.`;
     if (spec.on === 'gameStart' && !GS_ACTIONS.includes(spec.template))
       return `${t.label}: a inizio partita si possono usare solo le azioni su mano, mazzi, ${W.dice} e ${W.threats}.`;
+    if (spec.on === 'draw' && !DRAW_ACTIONS.includes(spec.template))
+      return `${t.label}: alla pesca si possono usare solo le azioni su mano, mazzi, ${W.dice} e ${W.threats}.`;
   }
   if (spec.onEach !== undefined && typeof spec.onEach !== 'boolean') return '«Per ogni…» deve essere vero o falso.';
   if (spec.onCost !== undefined && (!Number.isInteger(spec.onCost) || spec.onCost < 0 || spec.onCost > 6)) return 'Il costo di attivazione va da 0 a 6.';
@@ -285,6 +287,25 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
               act(g, ghost);
             } finally {
               g.rt.quiet = quiet;
+            }
+          },
+        };
+      case 'draw':
+        // La carta è appena arrivata in mano: agisce come una carta «fantasma» senza rione, senza scrivere
+        // nel registro (l'avversario non deve sapere che carta hai pescato).
+        return {
+          drawn: (g, side, hc) => {
+            if ((g.rt.drawDepth ?? 0) >= 3) return;
+            const ghost = makeUnit(g, side, -1, hc.code, g.db.cards[hc.code]?.name ?? hc.code, 0);
+            ghost.data.hid = hc.hid;
+            const quiet = g.rt.quiet;
+            g.rt.quiet = true;
+            g.rt.drawDepth = (g.rt.drawDepth ?? 0) + 1;
+            try {
+              act(g, ghost);
+            } finally {
+              g.rt.quiet = quiet;
+              g.rt.drawDepth = (g.rt.drawDepth ?? 1) - 1;
             }
           },
         };

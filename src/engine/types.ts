@@ -241,6 +241,10 @@ export interface SideState {
   movablePlayed?: number;
   /** Le carte della mano iniziale (dopo le pescate di inizio partita). */
   opening?: string[];
+  /** Il mazzo con cui è cominciata la partita (per «una copia del mazzo iniziale»). */
+  startDeck?: string[];
+  /** Carte che si pescano a un turno preciso e non prima (codice → turno). */
+  pinned?: Record<string, number>;
 }
 
 export interface DeckMod {
@@ -453,6 +457,8 @@ export interface Runtime {
   eventDepth?: number;
   /** Azioni «Allo scarto» dentro altre azioni «Allo scarto»: al massimo 3 di fila. */
   discardDepth?: number;
+  /** Azioni «Alla pesca» dentro altre azioni «Alla pesca»: al massimo 3 di fila. */
+  drawDepth?: number;
   /** Carte riportate in gioco una dentro l'altra (per non girare all'infinito). */
   reviveDepth?: number;
 }

@@ -24,6 +24,7 @@ import {
   returnToHand,
   eliminate,
   shuffleInPlace,
+  swapWithDeck,
   sideName,
   zoneName,
   findUnit,
@@ -141,6 +142,7 @@ export function createGame(db: Db, setup: Setup, deciders?: [Decider, Decider]):
   s.pool = shuffleInPlace(g, candidates).slice(0, CONFIG.poolSize);
 
   for (const sd of s.sides) shuffleInPlace(g, sd.deck);
+  for (const sd of s.sides) sd.startDeck = sd.deck.slice();
 
   // Effetti «Inizio partita», nell'ordine del mazzo, prima il lato A e poi il B.
   for (const side of [0, 1] as Side[]) {
@@ -670,6 +672,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
       case 'double':
       case 'devour':
       case 'give_source':
+      case 'deck_swap':
         posts.push({ mode: m.mode, m });
         break;
     }
@@ -703,6 +706,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
       eliminate(g, u, src!.side);
       if (gain > 0 && inPlay(g, src!)) changePresence(g, src!, gain, src!.side);
     } else if (mode === 'give_source' && srcIn) changePresence(g, src!, m.amount ?? 0, src!.side);
+    else if (mode === 'deck_swap') swapWithDeck(g, u.side, u, 'random');
   }
   sd.lastPlayed = code;
   frame(g, `${sideName(side)}: ${c.name} nel ${zoneName(pend.zone)}`);

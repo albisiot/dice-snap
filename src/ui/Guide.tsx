@@ -307,6 +307,13 @@ export function Guide({ compact }: { compact?: boolean }) {
             costose; i {W.dice} in più possono arrivare da un turno in poi; una carta può riportarti in mano le copie della tua mano iniziale.
           </li>
           <li>
+            <b>Mazzo e pesca</b>: si può far pescare te, l'avversario o tutti e due, e pescare tutte le carte del mazzo che passano un filtro.
+            Le azioni su mano, mazzi, {W.dice} e {W.threats} possono scattare anche <b>Alla pesca</b>, quando peschi la carta. L'ultima carta
+            che hai giocato, o la prossima, può tornare nel mazzo e lasciare il posto a una carta del mazzo; si possono rimescolare i Costi o
+            l'{W.pres} delle carte di un mazzo, oppure scambiarli; rimettere carte della mano nel mazzo; copiare il mazzo iniziale
+            dell'avversario o scambiare i mazzi; e una carta può arrivare sempre a un turno preciso, mai prima.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.
