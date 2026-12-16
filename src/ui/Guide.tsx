@@ -320,6 +320,12 @@ export function Guide({ compact }: { compact?: boolean }) {
             prendere solo le carte con l'{W.pres} più alta, tutte se sono a pari merito. «La carta più a sinistra» della mano è la prima arrivata.
           </li>
           <li>
+            <b>Condizioni e conteggi</b>: «per ogni carta scelta da te» conta le carte che vuoi (tue, avversarie o di chiunque, qui, negli
+            altri {W.zones}, nei {W.zones} vicini o in mano, con un filtro). Una condizione può confrontare un conteggio con un numero («se il
+            Costo totale delle tue altre carte in gioco è almeno 8») e due condizioni si possono legare con «oppure». I filtri riconoscono
+            anche le carte con un effetto «Attiva», le Spostabili e quelle spostate in questo turno.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

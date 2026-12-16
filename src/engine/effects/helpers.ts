@@ -492,6 +492,8 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'arrive', label: "con un «All'arrivo»" },
   { v: 'endturn', label: 'con un effetto «A fine turno»' },
   { v: 'discard_fx', label: 'con un effetto «Allo scarto»' },
+  { v: 'activate', label: 'con un effetto «Attiva»' },
+  { v: 'has_fx', label: 'con un effetto (di qualsiasi tipo)' },
   { v: 'no_fx', label: 'senza effetto (pedine comprese)' },
   { v: 'created', label: 'create (pedine comprese)' },
   { v: 'token', label: 'solo pedine' },
@@ -499,6 +501,8 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'front', label: 'in prima linea' },
   { v: 'back', label: 'in seconda linea' },
   { v: 'new', label: 'arrivate in questo turno' },
+  { v: 'movable', label: 'Spostabili' },
+  { v: 'moved_turn', label: 'spostate in questo turno' },
 ];
 /** I filtri che usano il numero N. */
 export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'pres_le', 'pres_ge'];
@@ -541,6 +545,14 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return 'con un effetto «A fine turno»';
     case 'discard_fx':
       return 'con un effetto «Allo scarto»';
+    case 'activate':
+      return 'con un effetto «Attiva»';
+    case 'has_fx':
+      return 'con un effetto';
+    case 'movable':
+      return plural ? 'Spostabili' : 'Spostabile';
+    case 'moved_turn':
+      return plural ? 'spostate in questo turno' : 'spostata in questo turno';
     case 'no_fx':
       return 'senza effetto';
     case 'event':
@@ -574,6 +586,7 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
   if (kind === 'arrive') return !!fx.arrive;
   if (kind === 'endturn') return !!fx.endTurn;
   if (kind === 'discard_fx') return !!fx.discarded;
+  if (kind === 'activate') return !!fx.activate;
   return !!(
     fx.ongoing ||
     fx.zoneBonus ||
@@ -629,7 +642,14 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
     case 'arrive':
     case 'endturn':
     case 'discard_fx':
+    case 'activate':
       return fxHas(fxOf(g, u), kind);
+    case 'has_fx':
+      return !!u.code && !u.silenced && card(g, u.code).effects.some((e) => e.template !== 'none');
+    case 'movable':
+      return !!fxOf(g, u)?.movable;
+    case 'moved_turn':
+      return u.data.movedTurn === g.s.turn;
     case 'no_fx':
       return !u.code || u.silenced || !card(g, u.code).effects.some((e) => e.template !== 'none');
     case 'created':
@@ -681,7 +701,12 @@ export function codePasses(g: G, code: string, kind: string, n: number): boolean
     case 'arrive':
     case 'endturn':
     case 'discard_fx':
+    case 'activate':
       return fxHas(g.db.fx[code] ?? null, kind);
+    case 'has_fx':
+      return c.effects.some((e) => e.template !== 'none');
+    case 'movable':
+      return !!g.db.fx[code]?.movable;
     case 'no_fx':
       return !c.effects.some((e) => e.template !== 'none');
     case 'event':
@@ -726,6 +751,7 @@ export function bestOption<T>(g: G, side: Side, items: T[], apply: (g: G, item: 
 
 export const CONDITIONS: Opt[] = [
   { v: 'always', label: 'sempre' },
+  { v: 'count_cmp', label: 'se un conteggio arriva a un numero (scegli sotto)' },
   { v: 'winning_here', label: 'se stai vincendo questo rione' },
   { v: 'losing_here', label: 'se stai perdendo questo rione' },
   { v: 'only_card', label: 'se è la tua unica carta qui' },
@@ -792,11 +818,53 @@ export const CONDITIONS: Opt[] = [
   { v: 'discarded_now', label: 'se in questo turno hai scartato una carta' },
   { v: 'played_last_none', label: 'se nel turno prima non hai giocato carte' },
   { v: 'played_last_any', label: 'se nel turno prima hai giocato almeno una carta' },
+  { v: 'spent_all_last', label: `se nel turno prima hai speso tutti i ${W.dice}` },
+  { v: 'spent_all_every', label: `se in ogni turno prima di questo hai speso tutti i ${W.dice}` },
+  { v: 'deck3_more', label: `se le prime 3 carte del tuo mazzo hanno più ${W.pres} scritta di quelle del mazzo avversario` },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
 
-const oneLabel = (key: string) => CONDITIONS.find((c) => c.v === key)?.label ?? key;
+const oneLabel = (key: string) => (key.startsWith('cnt~') ? cmpLabel(key) : (CONDITIONS.find((c) => c.v === key)?.label ?? key));
+
+/** I conteggi che una condizione può confrontare con un numero, con il nome al plurale («le tue altre carte qui»). */
+export const CMP_COUNTS: (Opt & { one?: boolean })[] = [
+  { v: 'own_here', label: 'le tue altre carte qui' },
+  { v: 'foe_here', label: 'le carte avversarie qui' },
+  { v: 'own_any', label: 'le tue altre carte in gioco' },
+  { v: 'foe_any', label: 'le carte avversarie in gioco' },
+  { v: 'hand', label: 'le carte nella tua mano' },
+  { v: 'foe_hand', label: "le carte nella mano dell'avversario" },
+  { v: 'deck', label: 'le carte nel tuo mazzo' },
+  { v: 'discard', label: 'le carte nei tuoi scarti' },
+  { v: 'own_elim', label: 'le tue carte eliminate' },
+  { v: 'own_boosted', label: `le tue altre carte con più ${W.pres} di quella scritta` },
+  { v: 'created_any', label: 'le tue altre carte create in gioco (pedine comprese)' },
+  { v: 'own_front', label: 'le tue carte in prima linea' },
+  { v: 'zones_led', label: 'i rioni che conduci' },
+  { v: 'empty_zones', label: 'i rioni senza carte tue' },
+  { v: 'diff_costs', label: 'i Costi diversi fra le tue carte in gioco' },
+  { v: 'played_turn', label: 'le altre carte che hai giocato in questo turno' },
+  { v: 'played_last', label: 'le carte che hai giocato nel turno prima' },
+  { v: 'discarded', label: 'le carte che hai scartato in questa partita' },
+  { v: 'own_moves', label: 'le volte che una tua carta è stata spostata' },
+  { v: 'leftover', label: `i ${W.dice} che ti sono avanzati` },
+  { v: 'cost_here', label: 'il Costo totale delle tue altre carte qui', one: true },
+  { v: 'cost_any', label: 'il Costo totale delle tue altre carte in gioco', one: true },
+];
+/** Come si confronta il conteggio con N. */
+export const CMP_OPS: Opt[] = [
+  { v: 'ge', label: 'almeno' },
+  { v: 'le', label: 'al massimo' },
+  { v: 'eq', label: 'esattamente' },
+];
+/** «cnt~own_here~ge~2» → «se le tue altre carte qui sono almeno 2». */
+export function cmpLabel(key: string): string {
+  const [, k, c, n] = key.split('~');
+  const def = CMP_COUNTS.find((x) => x.v === k);
+  const op = CMP_OPS.find((x) => x.v === c)?.label ?? 'almeno';
+  return `se ${def?.label ?? k} ${def?.one ? 'è' : 'sono'} ${op} ${Number(n) || 0}`;
+}
 
 /**
  * Due condizioni insieme si scrivono «a&b» (devono essere vere tutte e due).
@@ -804,6 +872,8 @@ const oneLabel = (key: string) => CONDITIONS.find((c) => c.v === key)?.label ?? 
  * «nel turno 3, se stai vincendo questo rione», «se è nel rione centrale e se hai la mano piena».
  */
 export function condLabel(key: string): string {
+  // «Oppure»: basta che una sia vera.
+  if (key.includes('/')) return key.split('/').map(oneLabel).join(' oppure ');
   if (!key.includes('&')) return oneLabel(key);
   const labels = key.split('&').map((k) => ({ k, l: oneLabel(k) }));
   const time = labels.filter((x) => !x.l.startsWith('se ')).map((x) => x.l);
@@ -815,9 +885,9 @@ export function condLabel(key: string): string {
 }
 
 /** Le due condizioni di un effetto in una chiave sola; la seconda conta solo se c'è la prima. */
-export function joinCond(first: string, second: string | undefined): string {
+export function joinCond(first: string, second: string | undefined, or = false): string {
   if (!second || second === 'always' || !first || first === 'always' || second === first) return first || 'always';
-  return `${first}&${second}`;
+  return `${first}${or ? '/' : '&'}${second}`;
 }
 
 const turnOf = (k: string) => (k.startsWith('only_turn_') ? Number(k.slice(10)) : 0);
@@ -865,7 +935,14 @@ export function condPrefix(key: string): string {
 
 export function cond(g: G, self: Unit, key: string): boolean {
   if (!key || key === 'always') return true;
+  if (key.includes('/')) return key.split('/').some((k) => cond(g, self, k));
   if (key.includes('&')) return key.split('&').every((k) => cond(g, self, k));
+  if (key.startsWith('cnt~')) {
+    const [, k, c, nn] = key.split('~');
+    const v = count(g, self, k);
+    const n = Number(nn) || 0;
+    return c === 'le' ? v <= n : c === 'eq' ? v === n : v >= n;
+  }
   const s = g.s;
   const mine = self.side;
   const foe = other(mine);
@@ -949,6 +1026,14 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.sides[foe].hand.length > s.sides[mine].hand.length;
     case 'spent_all':
       return s.sides[mine].spent > 0 && s.sides[mine].leftover === 0;
+    case 'spent_all_last':
+      return s.sides[mine].spentAllLast === s.turn - 1;
+    case 'spent_all_every':
+      return s.turn > 1 && (s.sides[mine].spentAllTurns ?? 0) >= s.turn - 1;
+    case 'deck3_more': {
+      const top3 = (sd: Side) => s.sides[sd].deck.slice(0, 3).reduce((a, c) => a + (g.db.cards[c]?.presence ?? 0), 0);
+      return top3(mine) > top3(foe);
+    }
     case 'played_alone':
       return s.sides[mine].playedZones.length === 1;
     case 'played_3':
@@ -1098,12 +1183,88 @@ export const COUNTS: Opt[] = [
   { v: 'discard_pres', label: `punto di ${W.pres} scritta delle carte nei tuoi scarti` },
   { v: 'deck_top_cost', label: 'punto di Costo della carta in cima al tuo mazzo' },
   { v: 'movable_played', label: 'carta Spostabile che hai giocato in questa partita' },
+  { v: 'cost_any', label: 'punto di Costo delle altre tue carte in gioco' },
+  { v: 'pick', label: 'carta scelta da te (di chi, dove e con quale filtro: scegli sotto)' },
 ];
+
+/** «Per ogni carta scelta da te»: di chi sono. */
+export const PICK_WHO: Opt[] = [
+  { v: 'own', label: 'tue (non questa)' },
+  { v: 'foe', label: "dell'avversario" },
+  { v: 'any', label: 'di chiunque' },
+];
+/** … e dove sono. */
+export const PICK_WHERE: Opt[] = [
+  { v: 'here', label: 'qui' },
+  { v: 'else', label: 'negli altri rioni' },
+  { v: 'any', label: 'in gioco, ovunque' },
+  { v: 'left', label: 'nel rione a sinistra' },
+  { v: 'right', label: 'nel rione a destra' },
+  { v: 'near', label: 'nei rioni vicini' },
+  { v: 'hand', label: 'in mano' },
+  { v: 'here_hand', label: 'qui e in mano' },
+  { v: 'any_hand', label: 'in gioco e in mano' },
+];
+const PICK_PLACE: Record<string, string> = {
+  here: 'qui',
+  else: 'negli altri rioni',
+  any: 'in gioco',
+  left: 'nel rione a sinistra',
+  right: 'nel rione a destra',
+  near: 'nei rioni vicini',
+};
+const PICK_HAND: Record<string, string> = { own: 'nella tua mano', foe: "nella mano dell'avversario", any: 'in mano (tua o avversaria)' };
+
+/** «pick~own~here_hand~cost_ge~5» → «tua altra carta con Costo 5 o più qui o nella tua mano». */
+function pickLabel(key: string): string {
+  const [, who, where, f, n] = key.split('~');
+  const ph = f && f !== 'none' ? ` ${filterPhrase(f, Number(n) || 0, false)}` : '';
+  const noun = where === 'hand' ? 'carta' : who === 'own' ? 'tua altra carta' : who === 'foe' ? 'carta avversaria' : 'carta';
+  const hand = PICK_HAND[who] ?? PICK_HAND.own;
+  const place =
+    where === 'hand' ? hand : where === 'here_hand' ? `qui o ${hand}` : where === 'any_hand' ? `in gioco o ${hand}` : (PICK_PLACE[where] ?? 'qui');
+  const tail = who === 'any' && !where.endsWith('hand') ? ', tua o avversaria' : '';
+  return `${noun}${ph} ${place}${tail}`;
+}
+
+/** Quante sono le carte scelte: in gioco (con l'Influenza senza gli effetti «Sempre») e/o in mano. */
+function pickCount(g: G, self: Unit, key: string): number {
+  const [, who, where, f, nn] = key.split('~');
+  const n = Number(nn) || 0;
+  const mine = self.side;
+  const sides: Side[] = who === 'foe' ? [other(mine)] : who === 'any' ? [mine, other(mine)] : [mine];
+  const z = self.zone;
+  const inZone = z >= 0 && z < CONFIG.zones;
+  const zoneOk = (zz: number) => {
+    switch (where) {
+      case 'here':
+      case 'here_hand':
+        return inZone && zz === z;
+      case 'else':
+        return zz !== z;
+      case 'left':
+        return inZone && zz === z - 1;
+      case 'right':
+        return inZone && zz === z + 1;
+      case 'near':
+        return inZone && neighbors(z).includes(zz);
+      case 'hand':
+        return false;
+    }
+    return true;
+  };
+  const pres = (x: Unit) => baseOf(g, x);
+  let c = g.s.units.filter((u) => sides.includes(u.side) && u !== self && zoneOk(u.zone) && unitPasses(g, u, f, n, pres, self)).length;
+  if (where === 'hand' || where === 'here_hand' || where === 'any_hand')
+    for (const sd of sides) c += g.s.sides[sd].hand.filter((h) => (f === 'created' ? !!h.created : codePasses(g, h.code, f, n))).length;
+  return c;
+}
 
 /** I conteggi delle azioni: quelli di sempre più le carte colpite dall'effetto prima («se lo fai»). */
 export const ACT_COUNTS: Opt[] = [...COUNTS, { v: 'prev_hits', label: "carta colpita dall'effetto prima" }];
 
 export function countLabel(key: string): string {
+  if (key.startsWith('pick~')) return pickLabel(key);
   return ACT_COUNTS.find((c) => c.v === key)?.label ?? key;
 }
 
@@ -1113,9 +1274,12 @@ export function count(g: G, self: Unit, key: string): number {
   const foe = other(mine);
   const z = self.zone;
   const inZone = z >= 0 && z < CONFIG.zones;
+  if (key.startsWith('pick~')) return pickCount(g, self, key);
   switch (key) {
     case 'own_here':
       return inZone ? unitsIn(g, z, mine).filter((u) => u !== self).length : 0;
+    case 'cost_any':
+      return s.units.filter((u) => u.side === mine && u !== self && u.code).reduce((a, u) => a + card(g, u.code!).cost, 0);
     case 'foe_here':
       return inZone ? unitsIn(g, z, foe).length : 0;
     case 'own_any':

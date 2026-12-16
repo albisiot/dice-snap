@@ -73,15 +73,18 @@ describe('due condizioni: in partita', () => {
 });
 
 describe('due condizioni: testo e controlli', () => {
-  it('ogni modello con una condizione ne ha anche una seconda, subito dopo', () => {
+  it('ogni modello con una condizione ne ha anche una seconda, subito dopo (o dopo i campi del conteggio)', () => {
     for (const t of TEMPLATE_LIST) {
       const i = t.params.findIndex((d) => d.key === 'cond');
       if (i < 0) {
         expect(t.params.some((d) => d.key === 'cond2')).toBe(false);
         continue;
       }
-      expect(t.params[i + 1].key).toBe('cond2');
-      expect(t.params[i + 1].def).toBe('always');
+      const j = t.params[i + 1].key === 'qk' ? i + 4 : i + 1;
+      if (j > i + 1) expect(t.params.slice(i + 1, j).map((d) => d.key)).toEqual(['qk', 'qc', 'qn']);
+      expect(t.params[j].key).toBe('cond2');
+      expect(t.params[j].def).toBe('always');
+      expect(t.params[j + 1].key).toBe('cj');
     }
     // vecchie carte senza «cond2»: valgono come prima
     expect(withDefaults(TEMPLATES.give, { cond: 'center' }).cond2).toBe('always');

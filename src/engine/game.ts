@@ -174,6 +174,12 @@ export function startTurn(g: G) {
     const sd = s.sides[side];
     drawCard(g, side, true);
     sd.charge = Math.max(0, s.turn + sd.chargePerm + (sd.chargeNext[s.turn] ?? 0));
+    // «Non riceve i Dadi in più»: la prossima volta che ne avrebbe, restano quelli del turno.
+    if (sd.cancelBonus && sd.charge > s.turn) {
+      sd.charge = s.turn;
+      sd.cancelBonus -= 1;
+      log(g, `${side === 0 ? 'Tu non ricevi' : "L'avversario non riceve"} i ${W.dice} in più di questo turno.`);
+    }
     sd.playedLast = sd.playedZones.length;
     sd.leftoverLast = sd.leftover;
     sd.spent = 0;
@@ -854,7 +860,10 @@ export function resolveTurn(
   for (const side of [0, 1] as Side[]) {
     const sd = s.sides[side];
     sd.leftoverStreak = sd.leftover > 0 ? (sd.leftoverStreak ?? 0) + 1 : 0;
-    if (sd.charge > 0 && sd.leftover === 0) sd.spentAllTurns = (sd.spentAllTurns ?? 0) + 1;
+    if (sd.charge > 0 && sd.leftover === 0) {
+      sd.spentAllTurns = (sd.spentAllTurns ?? 0) + 1;
+      sd.spentAllLast = s.turn;
+    }
     if (sd.leftover > 0) sd.leftoverTurns = (sd.leftoverTurns ?? 0) + 1;
     if (sd.playedZones.length >= 2) sd.turns2 = (sd.turns2 ?? 0) + 1;
   }

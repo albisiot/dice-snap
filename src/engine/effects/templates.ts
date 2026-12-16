@@ -54,6 +54,7 @@ import {
   seen,
   silence,
   transform,
+  unitsIn,
   zoneName,
 } from '../core';
 import { CARDS } from '../../data/cards';
@@ -61,7 +62,12 @@ import { W } from '../theme';
 import type { Ev, G, HandCard, Side, Unit, ZoneEffect } from '../types';
 import {
   ACT_COUNTS,
+  CMP_COUNTS,
+  CMP_OPS,
   CONDITIONS,
+  EVENT_FILTERS,
+  PICK_WHERE,
+  PICK_WHO,
   codePasses,
   COUNTABLE,
   COUNTS,
@@ -208,7 +214,7 @@ function artic(prep: 'di' | 'a', t: string): string {
 const di = (t: string) => artic('di', t);
 const a_ = (t: string) => artic('a', t);
 /** Filtri sulle carte non ancora in gioco (in mano, nel mazzo, la prossima giocata): niente linea né bonus. */
-const CODE_FILTER_KEYS = ['none', 'cost_le', 'cost_ge', 'cost_eq', 'cost_even', 'cost_odd', 'pres_le', 'pres_ge', 'ongoing', 'arrive', 'endturn', 'discard_fx', 'no_fx', 'created'];
+const CODE_FILTER_KEYS = ['none', 'cost_le', 'cost_ge', 'cost_eq', 'cost_even', 'cost_odd', 'pres_le', 'pres_ge', 'ongoing', 'arrive', 'endturn', 'discard_fx', 'activate', 'has_fx', 'movable', 'no_fx', 'created'];
 const NEXT_FILTERS = TARGET_FILTERS.filter((f) => CODE_FILTER_KEYS.includes(f.v));
 /** Per le carte in mano e nel mazzo anche «solo Eventi» e «niente Eventi» («la prossima carta» vale solo per i personaggi). */
 const KIND_FILTERS: Opt[] = [
@@ -221,6 +227,53 @@ const FILTER_PARAMS = (rel = false): ParamDef[] => [
   en('tf', 'Solo carte…', rel ? TARGET_FILTERS_REL : TARGET_FILTERS, 'none'),
   { ...int('tn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'tf')) },
 ];
+/** «Solo nei rioni dove…»: si guarda solo chi c'è (niente totali, così il calcolo non gira in tondo). */
+const ZONE_ONLY: [string, string][] = [
+  ['none', 'in tutti i rioni scelti'],
+  ['own2', 'hai almeno 2 carte'],
+  ['costs_diff', 'hai almeno 2 carte, tutte di Costo diverso'],
+  ['own_full', 'hai tutti i posti pieni'],
+  ['own_more', "hai più carte dell'avversario"],
+  ['foe_none', "l'avversario non ha carte"],
+  ['own_none', 'non hai carte'],
+];
+const ZONE_ONLY_TEXT: Record<string, string> = Object.fromEntries(ZONE_ONLY.slice(1));
+function zoneOnly(g: G, side: Side, z: number, k: string): boolean {
+  if (!k || k === 'none') return true;
+  const mine = unitsIn(g, z, side);
+  const foes = unitsIn(g, z, other(side));
+  switch (k) {
+    case 'own2':
+      return mine.length >= 2;
+    case 'costs_diff': {
+      const costs = mine.filter((u) => u.code).map((u) => card(g, u.code!).cost);
+      return costs.length >= 2 && new Set(costs).size === costs.length;
+    }
+    case 'own_full':
+      return freeSlots(g, side, z) <= 0;
+    case 'own_more':
+      return mine.length > foes.length;
+    case 'foe_none':
+      return foes.length === 0;
+    case 'own_none':
+      return mine.length === 0;
+  }
+  return true;
+}
+
+/** «Per ogni carta scelta da te»: i quattro campi, visibili solo quando il conteggio (in `key`) è «pick». */
+const PICK_PARAMS = (key: string): ParamDef[] => {
+  const on = (p: P) => str(p, key) === 'pick';
+  return [
+    { ...en('kw', 'Carte di chi', PICK_WHO, 'own'), showIf: on },
+    { ...en('kz', 'Dove', PICK_WHERE, 'here'), showIf: on },
+    { ...en('kf', 'Con il filtro', EVENT_FILTERS, 'none'), showIf: on },
+    { ...int('kn', 'N del filtro', 0, 12, 3), showIf: (p) => on(p) && FILTER_N.includes(str(p, 'kf')) },
+  ];
+};
+/** Il conteggio vero: «pick» diventa «pick~own~here~cost_ge~5». */
+const pickKey = (p: P, key: string) =>
+  str(p, key) === 'pick' ? `pick~${str(p, 'kw') || 'own'}~${str(p, 'kz') || 'here'}~${str(p, 'kf') || 'none'}~${num(p, 'kn')}` : str(p, key);
 /** « con Costo 3 o meno» dopo un gruppo di carte, oppure niente. */
 const groupFilter = (p: P) => (str(p, 'tf') && str(p, 'tf') !== 'none' ? ` ${filterPhrase(str(p, 'tf'), num(p, 'tn'), true)}` : '');
 const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
@@ -1535,10 +1588,10 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'gain_per',
     moment: 'arrive',
     label: `Prende ${W.pres} per ogni…`,
-    params: [en('count', 'Per ogni', ACT_COUNTS), int('amount', 'Quanto', 1, 3, 1), int('cap', 'Massimo (0 = nessuno)', 0, 20, 0)],
-    text: (p) => `+${num(p, 'amount')} ${W.pres} per ogni ${countLabel(str(p, 'count'))}${num(p, 'cap') > 0 ? ` (massimo +${num(p, 'cap')})` : ''}.`,
+    params: [en('count', 'Per ogni', ACT_COUNTS), ...PICK_PARAMS('count'), int('amount', 'Quanto', 1, 3, 1), int('cap', 'Massimo (0 = nessuno)', 0, 20, 0)],
+    text: (p) => `+${num(p, 'amount')} ${W.pres} per ogni ${countLabel(pickKey(p, 'count'))}${num(p, 'cap') > 0 ? ` (massimo +${num(p, 'cap')})` : ''}.`,
     act: (p) => (g, self) => {
-      let v = count(g, self, str(p, 'count')) * num(p, 'amount');
+      let v = count(g, self, pickKey(p, 'count')) * num(p, 'amount');
       if (num(p, 'cap') > 0) v = Math.min(v, num(p, 'cap'));
       if (v > 0) changePresence(g, self, v, self.side);
     },
@@ -1778,11 +1831,11 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
     id: 'o_per',
     moment: 'ongoing',
     label: `${W.pres} per ogni…`,
-    params: [en('count', 'Per ogni', COUNTS), int('amount', 'Quanto', 1, 3, 1), int('cap', 'Massimo (0 = nessuno)', 0, 20, 0)],
-    text: (p) => `+${num(p, 'amount')} ${W.pres} per ogni ${countLabel(str(p, 'count'))}${num(p, 'cap') > 0 ? ` (massimo +${num(p, 'cap')})` : ''}.`,
+    params: [en('count', 'Per ogni', COUNTS), ...PICK_PARAMS('count'), int('amount', 'Quanto', 1, 3, 1), int('cap', 'Massimo (0 = nessuno)', 0, 20, 0)],
+    text: (p) => `+${num(p, 'amount')} ${W.pres} per ogni ${countLabel(pickKey(p, 'count'))}${num(p, 'cap') > 0 ? ` (massimo +${num(p, 'cap')})` : ''}.`,
     build: (p) => ({
       ongoing: (g, self, add) => {
-        let v = count(g, self, str(p, 'count')) * num(p, 'amount');
+        let v = count(g, self, pickKey(p, 'count')) * num(p, 'amount');
         if (num(p, 'cap') > 0) v = Math.min(v, num(p, 'cap'));
         if (v) add(self, v);
       },
@@ -2016,13 +2069,17 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
       ),
       en('side', 'Di chi', own),
       int('amount', 'Quanto', -6, 8, 3),
+      en('zw', 'Solo nei rioni dove…', o(ZONE_ONLY), 'none'),
     ],
-    text: (p) =>
-      `${str(p, 'side') === 'foe' ? "Il totale dell'avversario" : 'Il tuo totale'} ${str(p, 'where') === 'all' ? 'in ogni rione' : SCOPE_TEXT[str(p, 'where')]} ha ${signed(num(p, 'amount'))}.`,
+    text: (p) => {
+      const zw = str(p, 'zw');
+      const only = zw && zw !== 'none' ? `, dove ${ZONE_ONLY_TEXT[zw]},` : '';
+      return `${str(p, 'side') === 'foe' ? "Il totale dell'avversario" : 'Il tuo totale'} ${str(p, 'where') === 'all' ? 'in ogni rione' : SCOPE_TEXT[str(p, 'where')]}${only} ha ${signed(num(p, 'amount'))}.`;
+    },
     build: (p) => ({
-      zoneBonus: (_g, self, add) => {
+      zoneBonus: (g, self, add) => {
         const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
-        for (let z = 0; z < CONFIG.zones; z++) if (inScope(self, z, str(p, 'where'))) add(z, side, num(p, 'amount'));
+        for (let z = 0; z < CONFIG.zones; z++) if (inScope(self, z, str(p, 'where')) && zoneOnly(g, self.side, z, str(p, 'zw'))) add(z, side, num(p, 'amount'));
       },
     }),
   },
@@ -3384,6 +3441,39 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     },
   },
   {
+    id: 'dice_bonus',
+    moment: 'arrive',
+    label: `${W.dice} in più dell'avversario`,
+    params: [
+      en(
+        'mode',
+        'Cosa fa',
+        o([
+          ['cancel', `la prossima volta che avrebbe ${W.dice} in più, non li riceve`],
+          ['steal', `gli ruba ${W.dice} in più di questo turno`],
+        ]),
+      ),
+      { ...int('n', 'Quanti (al massimo)', 1, 2, 1), showIf: (p) => str(p, 'mode') === 'steal' },
+    ],
+    text: (p) =>
+      str(p, 'mode') === 'steal'
+        ? `Se in questo turno l'avversario ha ${W.dice} in più, gliene rubi ${num(p, 'n') === 1 ? 'uno' : `fino a ${num(p, 'n')}`}.`
+        : `La prossima volta che l'avversario dovrebbe iniziare un turno con ${W.dice} in più, non li riceve.`,
+    act: (p) => (g, self) => {
+      const foe = g.s.sides[other(self.side)];
+      if (str(p, 'mode') !== 'steal') {
+        foe.cancelBonus = (foe.cancelBonus ?? 0) + 1;
+        return;
+      }
+      // I Dadi in più: quelli oltre il numero del turno.
+      const take = Math.min(num(p, 'n'), Math.max(0, foe.charge - g.s.turn));
+      if (take <= 0) return;
+      foe.charge -= take;
+      addChargeNow(g, self.side, take);
+      log(g, `${self.name} ruba ${dadi(take)} in più.`);
+    },
+  },
+  {
     id: 'copy_card',
     moment: 'arrive',
     label: "Copia un'altra carta",
@@ -3567,7 +3657,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       const pl = n > 1;
       let t: string;
       if (pl) {
-        const how = w === 'first' ? (src === 'deck' ? 'dalla cima' : 'le prime arrivate') : PUT_MANY[w];
+        const how = w === 'first' ? (src === 'deck' ? 'dalla cima' : 'le più a sinistra') : PUT_MANY[w];
         t = `${n} carte${has ? ` ${filterPhrase(hf, num(p, 'hn'), true)}` : ''} ${PUT_SRC_MANY[src]} (${how})`;
       } else {
         t = (w === 'first' ? PUT_FIRST[src] : `${PUT_ONE[w]} ${PUT_SRC_ONE[src]}`) + (has ? `, fra quelle ${filterPhrase(hf, num(p, 'hn'), true)}` : '');
@@ -5022,13 +5112,14 @@ function enhance(t: TemplateDef) {
   if (t.act && !t.params.some((d) => d.key === 'count')) {
     t.params.push(
       en('each', 'Ripeti per ogni…', [{ v: 'none', label: 'una volta sola' }, ...ACT_COUNTS], 'none'),
+      ...PICK_PARAMS('each'),
       { ...int('eachMax', 'Volte al massimo, 0 = senza limite', 0, 6, 0), showIf: (p) => str(p, 'each') !== 'none' },
     );
     const act = t.act;
     const text = t.text;
     t.act = (p) => {
       const a = act(p);
-      const k = str(p, 'each');
+      const k = pickKey(p, 'each');
       if (!k || k === 'none') return a;
       const max = num(p, 'eachMax');
       return (g, self, ev) => {
@@ -5036,7 +5127,7 @@ function enhance(t: TemplateDef) {
         for (let i = 0; i < n; i++) a(g, self, ev);
       };
     };
-    t.text = (p) => withEach(text(p), str(p, 'each'), num(p, 'eachMax'));
+    t.text = (p) => withEach(text(p), pickKey(p, 'each'), num(p, 'eachMax'));
   }
   const hasCond = t.params.some((d) => d.key === 'cond');
   const eligible = !hasCond && (!!t.act || (!!t.build && (t.moment === 'ongoing' || t.moment === 'gameEnd') && !FLAG_ONLY.has(t.id)));
@@ -5061,7 +5152,10 @@ function enhance(t: TemplateDef) {
 TEMPLATE_LIST.forEach(enhance);
 
 /** La condizione di un effetto, con la seconda se c'è («a&b»). */
-export const condKey = (p: P) => joinCond(str(p, 'cond'), p.cond2 === undefined ? undefined : str(p, 'cond2'));
+export const condKey = (p: P) => {
+  const first = str(p, 'cond') === 'count_cmp' ? `cnt~${str(p, 'qk') || 'own_here'}~${str(p, 'qc') || 'ge'}~${num(p, 'qn')}` : str(p, 'cond');
+  return joinCond(first, p.cond2 === undefined ? undefined : str(p, 'cond2'), str(p, 'cj') === 'or');
+};
 
 /**
  * Ogni modello con una condizione ne riceve una seconda («E anche…»): l'effetto scatta solo se sono vere
@@ -5072,15 +5166,32 @@ function addSecondCond(t: TemplateDef) {
   if (i < 0) return;
   const first = t.params[i];
   const canBeAlways = first.options!.some((o) => o.v === 'always');
-  t.params.splice(i + 1, 0, {
-    key: 'cond2',
-    label: 'E anche (seconda condizione)',
-    type: 'enum',
-    options: [{ v: 'always', label: 'nessuna' }, ...first.options!.filter((o) => o.v !== 'always')],
-    def: 'always',
-    ...(canBeAlways ? { showIf: (p: P) => str(p, 'cond') !== 'always' } : {}),
-  });
-  const merged = (p: P): P => (str(p, 'cond2') === 'always' || p.cond2 === undefined ? p : { ...p, cond: condKey(p) });
+  const counted = first.options!.some((o) => o.v === 'count_cmp');
+  const isCmp = (p: P) => str(p, 'cond') === 'count_cmp';
+  t.params.splice(
+    i + 1,
+    0,
+    ...(counted
+      ? [
+          { ...en('qk', 'Conteggio', CMP_COUNTS, 'own_here'), showIf: isCmp },
+          { ...en('qc', 'Confronto', CMP_OPS, 'ge'), showIf: isCmp },
+          { ...int('qn', 'Numero', 0, 20, 2), showIf: isCmp },
+        ]
+      : []),
+    {
+      key: 'cond2',
+      label: 'Seconda condizione',
+      type: 'enum',
+      options: [{ v: 'always', label: 'nessuna' }, ...first.options!.filter((o) => o.v !== 'always' && o.v !== 'count_cmp')],
+      def: 'always',
+      ...(canBeAlways ? { showIf: (p: P) => str(p, 'cond') !== 'always' } : {}),
+    },
+    {
+      ...en('cj', 'Come si legano', o([['and', 'devono essere vere tutte e due'], ['or', 'basta che una sia vera (oppure)']]), 'and'),
+      showIf: (p: P) => (!canBeAlways || str(p, 'cond') !== 'always') && p.cond2 !== undefined && str(p, 'cond2') !== 'always',
+    },
+  );
+  const merged = (p: P): P => ((str(p, 'cond2') === 'always' || p.cond2 === undefined) && !isCmp(p) ? p : { ...p, cond: condKey(p) });
   const text = t.text;
   t.text = (p) => text(merged(p));
   if (t.act) {

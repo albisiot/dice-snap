@@ -208,6 +208,10 @@ export interface SideState {
   /** Turni di fila chiusi con Dadi avanzati; turni in cui hai speso tutti i Dadi. */
   leftoverStreak?: number;
   spentAllTurns?: number;
+  /** L'ultimo turno chiuso dopo aver speso tutti i Dadi. */
+  spentAllLast?: number;
+  /** Quante volte i prossimi Dadi in più di inizio turno vanno persi. */
+  cancelBonus?: number;
   /** Influenza tolta in tutto alle carte avversarie. */
   inflicted?: number;
   /** Eventi giocati in tutta la partita. */

@@ -4,9 +4,9 @@ import { CONFIG } from '../config';
 import { findUnit, makeUnit, objDone } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
-import { EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, joinCond, str, type P } from './helpers';
+import { EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, type P } from './helpers';
 import { compileThreat } from './threats';
-import { isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { condKey, isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
@@ -19,8 +19,8 @@ export function usesPrev(spec: EffectSpec): boolean {
 /** Le condizioni di un effetto (una o due; la seconda conta solo con la prima). */
 export function specConds(spec: EffectSpec): string[] {
   const p = spec.params ?? {};
-  const first = typeof p.cond === 'string' ? p.cond : 'always';
-  return joinCond(first, typeof p.cond2 === 'string' ? p.cond2 : undefined).split('&');
+  if (typeof p.cond !== 'string') return ['always'];
+  return condKey(p).split(/[&/]/);
 }
 
 export const LIMIT_TEXT: Record<string, string> = { turn: 'una volta per turno', game: 'una volta per partita' };
@@ -148,7 +148,8 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     } else if (!d.options!.some((o) => o.v === v)) return `Valore non ammesso per «${d.label}»: ${v}.`;
   }
   if (typeof params.cond === 'string' && typeof params.cond2 === 'string') {
-    const clash = condConflict(params.cond, params.cond2);
+    // Con «oppure» basta che non siano uguali.
+    const clash = params.cj === 'or' ? (params.cond === params.cond2 && params.cond !== 'always' ? 'Le due condizioni sono uguali: scegline due diverse.' : null) : condConflict(params.cond, params.cond2);
     if (clash) return clash;
   }
   if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
@@ -311,7 +312,7 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
         };
       case 'activate': {
         // Con una condizione si può attivare solo quando è vera (niente Dadi spesi a vuoto).
-        const k = t.params.some((d) => d.key === 'cond') ? joinCond(str(p, 'cond'), str(p, 'cond2')) : '';
+        const k = t.params.some((d) => d.key === 'cond') ? condKey(p) : '';
         return {
           activate: (g, u) => act(g, u),
           activateCost: spec.onCost ?? 0,
