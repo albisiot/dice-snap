@@ -1050,6 +1050,16 @@ const BORROW_WHO: [string, string][] = [
   ['foe_all', 'delle carte avversarie in gioco'],
   ['all_here', 'di tutte le altre carte qui'],
 ];
+/** «Segna un rione»: quale. */
+const FLAG_WHICH: [string, string][] = [
+  ['empty', 'un rione a caso dove non hai carte'],
+  ['here', 'questo rione'],
+  ['losing', 'un rione a caso dove stai perdendo'],
+  ['random', 'un rione a caso'],
+];
+/** «Elimina»: i gruppi su cui vale «fino a un Costo totale di N». */
+const ELIM_GROUPS = ['foe_all_here', 'own_all_here', 'all_here', 'foe_all', 'all_any'];
+
 /** Una carta che prende i «Sempre» di un'altra non passa i propri (niente giri infiniti). */
 let borrowing = 0;
 
@@ -1178,12 +1188,32 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         'foe_weakest_here',
       ),
       int('maxPres', `${W.pres} massima (0 = qualsiasi)`, 0, 20, 0),
+      { ...int('cb', 'Fino a un Costo totale di (0 = tutte)', 0, 12, 0), showIf: (p) => ELIM_GROUPS.includes(str(p, 'target')) },
       COND(),
     ],
-    text: (p) =>
-      `${condPrefix(str(p, 'cond'))}${condPrefix(str(p, 'cond')) ? 'elimina' : 'Elimina'} ${TL(p.target)}${num(p, 'maxPres') > 0 ? ` con ${num(p, 'maxPres')} ${W.pres} o meno` : ''}.`,
+    text: (p) => {
+      const lim = num(p, 'maxPres') > 0 ? ` con ${num(p, 'maxPres')} ${W.pres} o meno` : '';
+      const head = condPrefix(str(p, 'cond')) ? 'elimina' : 'Elimina';
+      const cb = ELIM_GROUPS.includes(str(p, 'target')) ? num(p, 'cb') : 0;
+      if (cb > 0) return `${condPrefix(str(p, 'cond'))}${head} carte a caso fra ${TL(p.target)}${lim}, fino a un Costo totale di ${cb}.`;
+      return `${condPrefix(str(p, 'cond'))}${head} ${TL(p.target)}${lim}.`;
+    },
     act: (p) => (g, self, ev) => {
       if (!cond(g, self, str(p, 'cond'))) return;
+      const cb = ELIM_GROUPS.includes(str(p, 'target')) ? num(p, 'cb') : 0;
+      if (cb > 0) {
+        // A caso fra le carte del gruppo, finché il Costo totale non supera il limite.
+        const list = selectTargets(g, self, str(p, 'target'), ev, limitFilter(num(p, 'maxPres')));
+        let left = cb;
+        while (list.length) {
+          const t = list.splice(Math.floor(rand(g) * list.length), 1)[0];
+          const c = t.code ? Math.max(0, card(g, t.code).cost + (t.costMod ?? 0)) : 0;
+          if (c > left || !inPlay(g, t)) continue;
+          left -= c;
+          eliminate(g, t, self.side);
+        }
+        return;
+      }
       forTargets(g, self, str(p, 'target'), ev, (g, s, t) => eliminate(g, t, s.side), 'quale carta eliminare?', limitFilter(num(p, 'maxPres')));
     },
   },
@@ -2002,6 +2032,31 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     },
   },
   {
+    id: 'mark_zone',
+    moment: 'arrive',
+    label: 'Segna un rione (per un obiettivo)',
+    params: [en('which', 'Quale', o(FLAG_WHICH))],
+    text: (p) => `Segna ${Object.fromEntries(FLAG_WHICH)[str(p, 'which')]}, per l'obiettivo «condurre il rione segnato».`,
+    act: (p) => (g, self) => {
+      const side = self.side;
+      const zs = [0, 1, 2].filter((z) => z < CONFIG.zones && !g.s.zones[z].destroyed);
+      const w = str(p, 'which');
+      let pool = zs;
+      // Una carta in mano o nel mazzo non ha un rione: «questo rione» diventa un rione a caso.
+      if (w === 'here' && self.zone >= 0) pool = [self.zone];
+      else if (w === 'empty') pool = zs.filter((z) => !g.s.units.some((u) => u.side === side && u.zone === z));
+      else if (w === 'losing') {
+        const b = computeBoard(g);
+        pool = zs.filter((z) => b.totals[z][side] < b.totals[z][other(side)]);
+      }
+      if (pool.length === 0) pool = zs;
+      const z = atRandom(g, pool);
+      if (z === undefined || !self.code) return;
+      (g.s.sides[side].flags ??= {})[self.code] = z;
+      log(g, `${self.name} segna il ${zoneName(z)}.`, undefined, side);
+    },
+  },
+  {
     id: 'set_text',
     moment: 'arrive',
     label: 'Cambia il testo di carte in gioco',
@@ -2698,6 +2753,19 @@ export const GOALS: Goal[] = [
     done: (g, side, _c, _u, n) => (g.s.sides[side].leftoverTurns ?? 0) >= n,
   },
   {
+    v: 'lost_all_n',
+    label: (n) => `che le carte in gioco perdano in tutto almeno ${n} ${W.pres} (tue o avversarie)`,
+    done: (g, _s, _c, _u, n) => (g.s.lostAll ?? 0) >= n,
+  },
+  {
+    v: 'lead_flag',
+    label: () => 'condurre il rione segnato da questa carta',
+    done: (g, side, code) => {
+      const z = g.s.sides[side].flags?.[code];
+      return z !== undefined && computeBoard(g).leader[z] === side;
+    },
+  },
+  {
     v: 'elim_zones_n',
     label: (n) => (n === 1 ? 'avere una tua carta eliminata' : `avere tue carte eliminate in almeno ${n} rioni diversi`),
     done: (g, side, _c, _u, n) => (g.s.sides[side].elimZones ?? []).length >= n,
@@ -2805,7 +2873,7 @@ export const REWARDS: Reward[] = [
         }
     },
   },
-  { v: 'none', label: () => 'nessuna ricompensa (sblocca solo «se hai completato l\'obiettivo»)', give: () => {} },
+  { v: 'none', label: () => "ricompensa negli effetti «Dopo l'obiettivo»", give: () => {} },
 ];
 
 const HAND_COUNTS = COUNTS.filter((c) =>
@@ -2954,11 +3022,18 @@ const OTHER_TEMPLATES: TemplateDef[] = [
     label: 'Obiettivo con ricompensa',
     params: [
       en('goal', 'Meta', GOALS.map((x) => ({ v: x.v, label: x.label(0).replace(/ 0( |$)/, ' N$1') }))),
-      int('n', 'N', 0, 40, 2),
+      // Le mete senza numero («condurre il rione centrale») non chiedono N.
+      {
+        ...int('n', 'N', 0, 40, 2),
+        showIf: (p) => {
+          const goal = GOALS.find((x) => x.v === str(p, 'goal'));
+          return !goal || goal.label(1, p) !== goal.label(2, p);
+        },
+      },
       { ...en('gf', 'Quali carte', TARGET_FILTERS.filter((f) => f.v !== 'none'), 'cost_ge'), showIf: (p) => str(p, 'goal') === 'filtered_n' },
       { ...int('gn', 'N del filtro', 0, 12, 4), showIf: (p) => str(p, 'goal') === 'filtered_n' && FILTER_N.includes(str(p, 'gf')) },
       en('reward', 'Ricompensa', REWARDS.map((x) => ({ v: x.v, label: x.label(0).replace(/\b0\b/g, 'N') }))),
-      int('amount', 'Quantità della ricompensa', 1, 5, 1),
+      { ...int('amount', 'Quantità della ricompensa', 1, 5, 1), showIf: (p) => str(p, 'reward') !== 'none' },
     ],
     text: (p) => {
       const goal = GOALS.find((x) => x.v === str(p, 'goal'))!;
@@ -3601,7 +3676,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     label: `Ruba ${W.pres}`,
     params: [
       en('target', 'A chi', TARGETS_FOE, 'foe_strongest_here'),
-      int('amount', 'Quanta', 1, 4, 2),
+      int('amount', 'Quanta', 1, 6, 2),
       en('to', 'A chi la dà', targetOpts(['self', 'own_weakest_here', 'own_random_any', 'own_front', 'own_behind']), 'self'),
       COND(),
     ],
@@ -5814,7 +5889,7 @@ export function triggerLabel(on: string, ef?: string, en?: number): string {
 }
 
 /** Le azioni che hanno senso a inizio partita, quando nessuna carta è in gioco: mano, mazzi, Dadi, Imprevisti. */
-export const GS_ACTIONS = ['create', 'draw', 'deck_add', 'deck_buff', 'deck_draw', 'deck_remove', 'deck_copy', 'deck_order', 'deck_xform', 'deck_values', 'charge_perm', 'reveal'];
+export const GS_ACTIONS = ['create', 'draw', 'deck_add', 'deck_buff', 'deck_draw', 'deck_remove', 'deck_copy', 'deck_order', 'deck_xform', 'deck_values', 'charge_perm', 'reveal', 'mark_zone'];
 /** Le azioni che possono scattare quando la carta viene pescata: quelle di inizio partita, più mani e Dadi. */
 export const DRAW_ACTIONS = [...GS_ACTIONS, 'hand_cost', 'hand_boost', 'hand_to_deck', 'discard_foe', 'charge_next', 'deck_swap'];
 

@@ -1013,6 +1013,45 @@ export const CARDS: CardDef[] = [
   c('V95', 'Veggente della Cisterna', 'Legge nell’acqua ferma', 'neutral', 3, [2, 4, 4, 7, 7, 8, 7, 7, 8, 2, 3, 4], 2, 3,
     [e('copy_fx', { source: 'deck_random', sf: 'cost_eq', sn: 0, sg: 'leftover', mode: 'text' }, { on: 'activate' })],
     'Si china sulla cisterna e vede chi deve ancora arrivare. Più tempo le lasci, più lontano riesce a guardare.'),
+  c('C95', 'Vigilessa delle Torri', 'Pianta la bandiera dove serve', 'hero', 2, [5, 6, 6, 5, 7, 8, 5, 3, 4, 4, 5, 4], 2, 3,
+    [
+      e('mark_zone', { which: 'empty' }, { on: 'draw' }),
+      e('objective', { goal: 'lead_flag', n: 1, reward: 'charge_perm', amount: 1 }),
+    ],
+    'Dall’alto delle torri vede quale rione è rimasto sguarnito. Ci pianta una bandierina, e aspetta che qualcuno la difenda.'),
+  c('C96', 'Sorella delle Veglie', 'Non lascia indietro nessuno', 'hero', 3, [3, 4, 6, 6, 8, 6, 6, 6, 6, 2, 4, 3], 2, 3,
+    [
+      e('objective', { goal: 'own_elim_n', n: 2, reward: 'none', amount: 1 }),
+      e('revive', { from: 'eliminated', rf: 'none', where: 'here', pm: 'plus', pres: 3, arrive: 'no' }, { after: 'objective' }),
+    ],
+    'Veglia i caduti tutta la notte, una candela per ognuno. Al mattino, qualcuno si rialza e torna in strada.'),
+  c('B96', 'Esattore delle Decime', 'Un decimo di tutto, e poi il resto', 'villain', 4, [6, 5, 6, 6, 6, 7, 6, 3, 5, 6, 5, 5], 4, 5,
+    [
+      e('create', { n: 2, filter: 'card', code: 'B01' }),
+      e('objective', { goal: 'created_cost_n', n: 2, reward: 'none', amount: 1 }),
+      e('eliminate', { target: 'foe_all', cb: 3 }, { after: 'objective' }),
+    ],
+    'Manda avanti i suoi ragazzi a riscuotere. Quando hanno raccolto abbastanza, passa lui di persona, e qualcuno sparisce.'),
+  c('B97', 'Aizzatrice della Rissa', 'Basta una parola di troppo', 'villain', 3, [6, 6, 5, 5, 5, 7, 6, 2, 4, 6, 4, 6], 2, 2,
+    [
+      e('take', { target: 'all_here', amount: 1 }),
+      e('objective', { goal: 'lost_all_n', n: 6, reward: 'none', amount: 1 }),
+      e('put_from', { src: 'hand', which: 'costly', n: 1, hf: 'none', where: 'here', pres: 0, arrive: 'no' }, { after: 'objective' }),
+    ],
+    'Una spinta qui, un insulto là, e l’osteria diventa un campo di battaglia. Mentre volano le sedie, i suoi amici entrano dalla porta.'),
+  c('V96', 'Pesatrice delle Granaglie', 'Ogni chicco sulla bilancia', 'neutral', 4, [4, 4, 5, 7, 7, 8, 6, 3, 5, 3, 6, 4], 4, 4,
+    [
+      e('objective', { goal: 'filtered_n', n: 2, gf: 'no_fx', gn: 4, reward: 'none', amount: 1 }),
+      e('steal_pres', { target: 'foe_strongest_here', amount: 5, to: 'self' }, { after: 'objective' }),
+    ],
+    'Pesa il grano dei contadini e non sbaglia mai di un chicco. Quando la bilancia pende troppo dall’altra parte, la raddrizza a modo suo.'),
+  c('V97', 'Domatrice del Tendone', 'Lo spettacolo cresce con il pubblico', 'neutral', 3, [5, 6, 6, 5, 6, 7, 6, 4, 5, 5, 4, 4], 3, 3,
+    [
+      e('o_per', { count: 'own_here', amount: 1, cap: 3 }),
+      e('objective', { goal: 'self_pres_n', n: 5, reward: 'none', amount: 1 }),
+      e('give', { target: 'own_random_each', amount: 2 }, { after: 'objective' }),
+    ],
+    'Sotto il tendone fa ballare orsi e cavalli. Quando la folla è al completo, lancia un fiore a qualcuno in ogni fila.'),
 ];
 
 /** Le squadre del catalogo: le carte che i filtri «della stessa squadra di…» riconoscono insieme. */

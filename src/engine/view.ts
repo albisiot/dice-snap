@@ -51,6 +51,8 @@ export interface ZoneView {
   /** Chiusure lasciate dagli effetti, per chi guarda e per l'avversario (vedi zoneClosing). */
   closingMe: Closing;
   closingFoe: Closing;
+  /** I rioni segnati dalle carte: il nome solo per le tue (quelle avversarie restano senza nome). */
+  flags: { side: Side; name: string | null }[];
 }
 
 export type Closing = 'now' | 'next' | 'last' | null;
@@ -172,6 +174,11 @@ export function buildView(g: G, viewer: Side): SideView {
       units,
       closingMe: s.phase === 'plan' && !s.zones[z].destroyed ? zoneClosing(g, viewer, z) : null,
       closingFoe: s.phase === 'plan' && !s.zones[z].destroyed ? zoneClosing(g, foe, z) : null,
+      flags: ([0, 1] as Side[]).flatMap((sd) =>
+        Object.entries(s.sides[sd].flags ?? {})
+          .filter(([, fz]) => fz === z)
+          .map(([code]) => ({ side: sd, name: sd === viewer ? card(g, code).name : null })),
+      ),
     });
   }
   const sd = s.sides[viewer];

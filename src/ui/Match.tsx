@@ -463,6 +463,11 @@ export function Match({
                       {l.short}
                     </div>
                   ))}
+                  {zv.flags.map((f, i) => (
+                    <div key={`f${i}`} className="zflag" title={f.name ? `Rione segnato da ${f.name}` : "Rione segnato da una carta dell'avversario"}>
+                      ⚑ {f.name ?? 'avversario'}
+                    </div>
+                  ))}
                   {zv.destroyed ? (
                     <div className="tname">Distrutto</div>
                   ) : zv.threat ? (

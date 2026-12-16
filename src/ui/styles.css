@@ -1041,6 +1041,13 @@ select {
   line-height: 1.2;
 }
 
+/* Rione segnato da una carta (per un obiettivo). */
+.zflag {
+  font-size: 9px;
+  color: #9ff1fb;
+  line-height: 1.2;
+}
+
 .caption {
   text-align: center;
   font-size: 13px;

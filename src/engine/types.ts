@@ -222,6 +222,8 @@ export interface SideState {
   spentAllLast?: number;
   /** I turni iniziati mentre conducevi più rioni dell'avversario. */
   ledStarts?: number;
+  /** I rioni segnati dalle carte (codice → rione), per la meta «condurre il rione segnato». */
+  flags?: Record<string, number>;
   /** Quante volte i prossimi Dadi in più di inizio turno vanno persi. */
   cancelBonus?: number;
   /** Influenza tolta in tutto alle carte avversarie. */
@@ -307,6 +309,8 @@ export interface State {
   marks: Mark[];
   rng: number;
   nextId: number;
+  /** Influenza tolta in tutto alle carte in gioco, tue e avversarie. */
+  lostAll?: number;
   nextOrder: number;
   log: LogLine[];
   phase: 'plan' | 'over';

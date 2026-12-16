@@ -356,6 +356,13 @@ export function Guide({ compact }: { compact?: boolean }) {
             ne fa uno solo, a caso) o «A giro» (ogni turno uno diverso, in ordine).
           </li>
           <li>
+            <b>Obiettivi</b>: oltre alla ricompensa della lista, ogni effetto con «Solo dopo l'obiettivo» fa da ricompensa: se la carta è in
+            gioco scatta appena l'obiettivo è compiuto, se è in mano quando la giochi (per esempio «riporta qui una carta eliminata con +3» o
+            «ruba 5 {W.pres}»). Nuove mete: «le carte in gioco perdono in tutto N {W.pres}» (tue o avversarie) e «condurre il rione segnato»;
+            «Segna un rione» (anche alla pesca) mette il segno ⚑ su un rione. «Elimina» può prendere carte a caso fino a un Costo totale di N,
+            e «Ruba» arriva fino a 6.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.
