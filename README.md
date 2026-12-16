@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 290 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 297 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -152,6 +152,15 @@ in corso restano salvati sul dispositivo (localStorage).
 - **Obiettivi**: le ricompense possono essere qualsiasi effetto «Solo dopo l'obiettivo» (scatta appena l'obiettivo è
   compiuto, o quando giochi la carta); mete «le carte in gioco perdono N Influenza» e «condurre il rione segnato» (con
   «Segna un rione», anche alla pesca: segno ⚑); «Elimina carte a caso fino a un Costo totale di N»; «Ruba» fino a 6.
+- **Inneschi e spostamenti**: reazioni a un'unione, a un guadagno di Influenza di un'altra tua carta, al tuo lato pieno,
+  a una carta che entra in mano non dal mazzo, a una carta giocata in un altro rione; «quando questa carta guadagna
+  Influenza» anche in mano e nel mazzo; reazioni che migliorano ogni N volte; «Si sposta» nel rione della carta
+  dell'evento, dove vinci o perdi la partita, solo se vinci quel rione, portando con sé una carta; carte messe nel rione
+  da cui una carta si è spostata.
+- **Regole, Dadi e rioni**: «si gioca solo fino al turno N»; rioni chiusi a te, all'avversario o a tutti (anche solo da
+  Costo N in su); carte che si giocano e si spostano ovunque; Dadi persi per sempre o pari all'Influenza; carte messe in
+  gioco coperte; rioni scambiati di posto, Imprevisti copiati o scelti, altri rioni distrutti, Influenza totale divisa in
+  parti uguali; raddoppi di aumenti, riduzioni e sconti; Influenza invertita (anche sotto 0).
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

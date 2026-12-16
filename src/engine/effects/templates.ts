@@ -58,8 +58,11 @@ import {
   inPlay,
   setDeckText,
   handFx,
+  boostHand,
+  cloneG,
 } from '../core';
 import { CARDS } from '../../data/cards';
+import { THREATS } from '../../data/threats';
 import { W } from '../theme';
 import type { Ev, G, HandCard, Side, Unit, ZoneEffect } from '../types';
 import {
@@ -347,11 +350,18 @@ const PLACE_WHERE: [string, string][] = [
   ['right', 'nel rione a destra'],
   ['center', 'nel rione centrale'],
   ['weakest', `nel rione dove hai meno ${W.pres}`],
+  ['ev_zone', 'nel rione di quella carta'],
+  ['ev_from', 'nel rione da cui si è spostata'],
 ];
+/** Il rione della carta dell'evento (per una carta spostata: quello dove è arrivata). */
+function evZoneOf(ev?: Ev): number | undefined {
+  if (!ev) return undefined;
+  return ev.type === 'moved' ? ev.to : (ev.unit?.zone ?? ev.zone);
+}
 /** Dove si mette in gioco una carta: un rione, oppure una per ogni rione indicato. */
 const SUMMON_WHERE: [string, string][] = [...PLACE_WHERE, ['others', 'in ogni altro rione'], ['all', 'in ogni rione']];
 /** I rioni per «where» dal punto di vista di self (per side): un rione solo, oppure tutti quelli indicati. */
-function placeZones(g: G, self: Unit, side: Side, where: string): number[] {
+function placeZones(g: G, self: Unit, side: Side, where: string, ev?: Ev): number[] {
   const all = [0, 1, 2].filter((z) => !g.s.zones[z]?.destroyed);
   const free = all.filter((z) => freeSlots(g, side, z) > 0);
   const one = (z: number | undefined) => (z !== undefined && all.includes(z) ? [z] : []);
@@ -372,6 +382,10 @@ function placeZones(g: G, self: Unit, side: Side, where: string): number[] {
       return one(self.zone + 1);
     case 'center':
       return one(1);
+    case 'ev_zone':
+      return one(evZoneOf(ev));
+    case 'ev_from':
+      return one(ev?.type === 'moved' ? ev.from : undefined);
     case 'weakest': {
       if (free.length === 0) return [];
       const b = computeBoard(g);
@@ -392,12 +406,42 @@ const DEST_TEXT: Record<string, string> = {
   weakest: `nel rione dove hai meno ${W.pres}`,
   emptiest: 'nel rione con meno carte',
   here: 'qui (solo per le carte di altri rioni)',
+  ev_zone: 'nel rione di quella carta',
+  foe_new_stronger: `nel rione di una carta con più ${W.pres} di questa giocata dall'avversario in questo turno`,
+  game_win: "in un rione dove così vinci la partita (se c'è)",
+  game_lose: "in un rione dove così perdi la partita (se c'è)",
 };
+/** Le destinazioni che guardano la partita intera (niente «se così vinci quel rione»). */
+const GAME_DESTS = ['game_win', 'game_lose'];
+
+/** Come andrebbe se t fosse nel rione z (senza eventi): chi conduce quel rione e chi vincerebbe la partita. */
+function whatIf(g: G, t: Unit, z: number): { leader: Side | null; winner: Side | null } {
+  const gc = cloneG(g, { quiet: true });
+  const tc = gc.s.units.find((u) => u.uid === t.uid);
+  if (tc) {
+    tc.zone = z;
+    tc.order = gc.s.nextOrder++;
+  }
+  const b = computeBoard(gc);
+  const led = [0, 1].map((sd) => b.leader.filter((l) => l === sd).length);
+  const need = Math.floor(CONFIG.zones / 2) + 1;
+  const sum = [0, 1].map((sd) => b.totals.reduce((a, x) => a + x[sd], 0));
+  const winner: Side | null = led[0] >= need ? 0 : led[1] >= need ? 1 : sum[0] !== sum[1] ? (sum[0] > sum[1] ? 0 : 1) : null;
+  return { leader: b.leader[z], winner };
+}
 const DESTS = (keys: string[]) => o(keys.map((k) => [k, DEST_TEXT[k]] as [string, string]));
 const MOVE_DESTS = ['random', 'choose', 'center', 'left', 'right', 'weakest', 'emptiest'];
+/** «Porta con sé» per «Si sposta»: una carta del rione da cui parte va con lei. */
+const DRAG: [string, string][] = [
+  ['none', 'niente'],
+  ['foe_random', 'una carta avversaria a caso di qui'],
+  ['foe_strongest', 'la carta avversaria più forte di qui'],
+  ['foe_weakest', 'la carta avversaria più debole di qui'],
+  ['own_random', "un'altra tua carta a caso di qui"],
+];
 
 /** I rioni dove può andare t secondo la destinazione (per «a tua scelta» e «a caso» tutti quelli liberi). */
-function destZones(g: G, t: Unit, dest: string, mine: Side, by: Side): number[] {
+function destZones(g: G, t: Unit, dest: string, mine: Side, by: Side, ev?: Ev): number[] {
   const zones = [0, 1, 2].filter((z) => canMoveInto(g, t, z, by));
   switch (dest) {
     case 'center':
@@ -418,19 +462,45 @@ function destZones(g: G, t: Unit, dest: string, mine: Side, by: Side): number[] 
       const min = Math.min(...zones.map(score));
       return zones.filter((z) => score(z) === min);
     }
+    case 'ev_zone': {
+      const z = evZoneOf(ev);
+      return zones.filter((x) => x === z);
+    }
+    case 'foe_new_stronger': {
+      const b = computeBoard(g);
+      const me = b.pres.get(t.uid) ?? 0;
+      const zs = new Set(g.s.units.filter((u) => u.side !== mine && u.data.played === g.s.turn && (b.pres.get(u.uid) ?? 0) > me).map((u) => u.zone));
+      return zones.filter((z) => zs.has(z));
+    }
+    case 'game_win':
+    case 'game_lose': {
+      const want = dest === 'game_win' ? mine : other(mine);
+      return zones.filter((z) => whatIf(g, t, z).winner === want);
+    }
   }
   return zones;
 }
 
 /** Sposta t secondo la destinazione: a scelta chiede, altrimenti sceglie a caso fra i rioni possibili. */
-function moveTo(g: G, self: Unit, t: Unit, dest: string, title: string, after?: (g: G, s: Unit) => void) {
-  const zones = destZones(g, t, dest, self.side, self.side);
+interface MoveOpts {
+  /** L'evento della reazione (per «nel rione di quella carta»). */
+  ev?: Ev;
+  /** Solo nei rioni dove, arrivata lì, conduci quel rione. */
+  win?: boolean;
+  /** Dopo lo spostamento riuscito, con la carta spostata. */
+  then?: (g: G, moved: Unit) => void;
+}
+
+/** Sposta t secondo la destinazione: a scelta chiede, altrimenti sceglie a caso fra i rioni possibili. */
+function moveTo(g: G, self: Unit, t: Unit, dest: string, title: string, after?: (g: G, s: Unit) => void, x: MoveOpts = {}) {
+  let zones = destZones(g, t, dest, self.side, self.side, x.ev);
+  if (x.win) zones = zones.filter((z) => whatIf(g, t, z).leader === self.side);
   if (dest === 'choose') {
     chooseZone(g, self, zones, title, (g2, s2, z) => {
       const t2 = findUnit(g2, t.uid);
       if (t2) {
         after?.(g2, s2);
-        moveUnit(g2, t2, z, s2.side);
+        if (moveUnit(g2, t2, z, s2.side)) x.then?.(g2, t2);
       }
     });
     return;
@@ -438,8 +508,26 @@ function moveTo(g: G, self: Unit, t: Unit, dest: string, title: string, after?: 
   const z = atRandom(g, zones);
   if (z !== undefined) {
     after?.(g, self);
-    moveUnit(g, t, z, self.side);
+    if (moveUnit(g, t, z, self.side)) x.then?.(g, t);
   }
+}
+
+/** Due rioni si scambiano di posto, con le loro carte, i loro Imprevisti e i segni. */
+function swapZones(g: G, a: number, b: number) {
+  const s = g.s;
+  const sw = <X>(arr: X[]) => {
+    [arr[a], arr[b]] = [arr[b], arr[a]];
+  };
+  const swz = (z: number) => (z === a ? b : z === b ? a : z);
+  sw(s.threats);
+  sw(s.revealed);
+  sw(s.peeked[0]);
+  sw(s.peeked[1]);
+  sw(s.zones);
+  for (const u of s.units) u.zone = swz(u.zone);
+  for (const m of s.marks) if (m.zone !== undefined) m.zone = swz(m.zone);
+  for (const sd of s.sides) if (sd.flags) for (const k of Object.keys(sd.flags)) sd.flags[k] = swz(sd.flags[k]);
+  log(g, `Il ${zoneName(a)} e il ${zoneName(b)} si scambiano di posto.`);
 }
 
 function pickHand(g: G, side: Side, which: string, filter?: (h: HandCard) => boolean): HandCard[] {
@@ -602,6 +690,12 @@ function handText(p: P, side: 'own' | 'foe'): { t: string; pl: boolean } {
   return { t: `${core ?? 'le carte'}${f} ${owner}`, pl };
 }
 const limitFilter = (max: number) => (u: Unit, b: { pres: Map<number, number> }) => max <= 0 || (b.pres.get(u.uid) ?? 0) <= max;
+/** Il filtro di «Elimina»: Influenza massima e, se chiesto, meno Influenza di questa carta. */
+const elimFilter = (p: P, self: Unit) => {
+  const lf = limitFilter(num(p, 'maxPres'));
+  if (str(p, 'weaker') !== 'yes') return lf;
+  return (u: Unit, b: { pres: Map<number, number> }) => lf(u, b) && (b.pres.get(u.uid) ?? 0) < (b.pres.get(self.uid) ?? 0);
+};
 const costFilter = (g: G, max: number) => (u: Unit) => max <= 0 || !u.code || card(g, u.code).cost <= max;
 
 // ---------- Scartare dalla mano ----------
@@ -1058,7 +1152,7 @@ const FLAG_WHICH: [string, string][] = [
   ['random', 'un rione a caso'],
 ];
 /** «Elimina»: i gruppi su cui vale «fino a un Costo totale di N». */
-const ELIM_GROUPS = ['foe_all_here', 'own_all_here', 'all_here', 'foe_all', 'all_any'];
+const ELIM_GROUPS = ['foe_all_here', 'own_all_here', 'all_here', 'foe_all', 'all_any', 'foe_all_others', 'own_all_others'];
 
 /** Una carta che prende i «Sempre» di un'altra non passa i propri (niente giri infiniti). */
 let borrowing = 0;
@@ -1183,16 +1277,17 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ...TARGETS_ANY_ONE,
           ...targetOpts(['foe_all_here', 'own_random_here', 'own_all_here', 'any_weakest_here', 'all_here']),
           ...targetOpts(['own_strongest_here', 'own_cheapest_here', 'own_first_here', 'own_last_here', 'own_weakest_else', 'own_strongest_else', 'own_random_else']),
-          ...targetOpts(['foe_all', 'all_any']),
+          ...targetOpts(['foe_all', 'all_any', 'foe_all_others', 'own_all_others']),
         ],
         'foe_weakest_here',
       ),
       int('maxPres', `${W.pres} massima (0 = qualsiasi)`, 0, 20, 0),
+      en('weaker', `Solo carte con meno ${W.pres} di questa`, o([['no', 'no'], ['yes', 'sì']])),
       { ...int('cb', 'Fino a un Costo totale di (0 = tutte)', 0, 12, 0), showIf: (p) => ELIM_GROUPS.includes(str(p, 'target')) },
       COND(),
     ],
     text: (p) => {
-      const lim = num(p, 'maxPres') > 0 ? ` con ${num(p, 'maxPres')} ${W.pres} o meno` : '';
+      const lim = (num(p, 'maxPres') > 0 ? ` con ${num(p, 'maxPres')} ${W.pres} o meno` : '') + (str(p, 'weaker') === 'yes' ? ` con meno ${W.pres} di questa` : '');
       const head = condPrefix(str(p, 'cond')) ? 'elimina' : 'Elimina';
       const cb = ELIM_GROUPS.includes(str(p, 'target')) ? num(p, 'cb') : 0;
       if (cb > 0) return `${condPrefix(str(p, 'cond'))}${head} carte a caso fra ${TL(p.target)}${lim}, fino a un Costo totale di ${cb}.`;
@@ -1203,7 +1298,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const cb = ELIM_GROUPS.includes(str(p, 'target')) ? num(p, 'cb') : 0;
       if (cb > 0) {
         // A caso fra le carte del gruppo, finché il Costo totale non supera il limite.
-        const list = selectTargets(g, self, str(p, 'target'), ev, limitFilter(num(p, 'maxPres')));
+        const list = selectTargets(g, self, str(p, 'target'), ev, elimFilter(p, self));
         let left = cb;
         while (list.length) {
           const t = list.splice(Math.floor(rand(g) * list.length), 1)[0];
@@ -1214,7 +1309,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         }
         return;
       }
-      forTargets(g, self, str(p, 'target'), ev, (g, s, t) => eliminate(g, t, s.side), 'quale carta eliminare?', limitFilter(num(p, 'maxPres')));
+      forTargets(g, self, str(p, 'target'), ev, (g, s, t) => eliminate(g, t, s.side), 'quale carta eliminare?', elimFilter(p, self));
     },
   },
   {
@@ -1362,10 +1457,31 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'charge_perm',
     moment: 'arrive',
     label: `${W.dice} in più per sempre`,
-    params: [int('n', 'Quanti', 1, 2, 1), COND()],
-    text: (p) => `${condPrefix(str(p, 'cond'))}+${dadi(num(p, 'n'))} in ogni turno successivo.`,
+    params: [
+      en('mode', 'Come', o([['add', 'N in più in ogni turno successivo'], ['lose', 'N in meno in ogni turno successivo'], ['set', `pari all'${W.pres} di questa carta`]])),
+      { ...int('n', 'Quanti', 1, 2, 1), showIf: (p) => str(p, 'mode') !== 'set' },
+      COND(),
+    ],
+    text: (p) => {
+      const pre = condPrefix(str(p, 'cond'));
+      const m = str(p, 'mode');
+      if (m === 'set') return `${pre}${pre ? 'i' : 'I'} tuoi ${W.dice} di base diventano pari all'${W.pres} di questa carta (poi crescono di 1 a ogni turno, come sempre).`;
+      if (m === 'lose') return `${pre}${pre ? 'hai' : 'Hai'} ${dadi(num(p, 'n'))} in meno in ogni turno successivo.`;
+      return `${pre}+${dadi(num(p, 'n'))} in ogni turno successivo.`;
+    },
     act: (p) => (g, self) => {
-      if (cond(g, self, str(p, 'cond'))) g.s.sides[self.side].chargePerm += num(p, 'n');
+      if (!cond(g, self, str(p, 'cond'))) return;
+      const sd = g.s.sides[self.side];
+      const m = str(p, 'mode');
+      if (m !== 'set') {
+        sd.chargePerm += m === 'lose' ? -num(p, 'n') : num(p, 'n');
+        return;
+      }
+      if (!inPlay(g, self)) return;
+      // Nel prossimo turno ne avrai tanti quanti la sua Influenza, più 1 (come ogni turno).
+      const pres = presenceOf(g, self);
+      sd.chargePerm = pres - g.s.turn;
+      log(g, `{0}: i ${W.dice} di base diventano ${pres}.`, [self]);
     },
   },
   {
@@ -1575,8 +1691,8 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const now = (hc: HandCard) => card(g, hc.code).presence + hc.presMod;
       let taken = 0;
       // Toglie al massimo quello che la carta ha (l'Influenza non scende sotto 0).
-      const hit = (hc: HandCard, d: number) => {
-        if (!down) return void (hc.presMod += d);
+      const hit = (side: Side, hc: HandCard, d: number) => {
+        if (!down) return void boostHand(g, side, hc, d);
         const lost = Math.min(d, Math.max(0, now(hc)));
         hc.presMod -= lost;
         taken += lost;
@@ -1587,9 +1703,9 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           for (let i = 0; i < n; i++) {
             const pool = down ? picked.filter((hc) => now(hc) > 0) : picked;
             const hc = atRandom(g, pool);
-            if (hc) hit(hc, 1);
+            if (hc) hit(side, hc, 1);
           }
-        } else for (const hc of picked) hit(hc, n);
+        } else for (const hc of picked) hit(side, hc, n);
       }
       if (taken > 0 && str(p, 'to') === 'self' && inPlay(g, self)) changePresence(g, self, taken, self.side);
     },
@@ -1896,12 +2012,20 @@ const ACTION_TEMPLATES: TemplateDef[] = [
   {
     id: 'destroy_zone',
     moment: 'arrive',
-    label: 'Distrugge questo rione',
-    params: [COND()],
-    text: (p) =>
-      `${condPrefix(str(p, 'cond'))}${condPrefix(str(p, 'cond')) ? 'distrugge' : 'Distrugge'} questo rione: tutte le carte qui vengono eliminate, anche quelle protette e anche questa. Il rione non sarà di nessuno.`,
+    label: 'Distrugge questo rione o gli altri',
+    params: [en('which', 'Quali', o([['here', 'questo rione'], ['others', 'gli altri rioni']])), COND()],
+    text: (p) => {
+      const pre = condPrefix(str(p, 'cond'));
+      const v = pre ? 'distrugge' : 'Distrugge';
+      if (str(p, 'which') === 'others')
+        return `${pre}${v} gli altri rioni: tutte le carte lì vengono eliminate, anche quelle protette. Quei rioni non saranno di nessuno.`;
+      return `${pre}${v} questo rione: tutte le carte qui vengono eliminate, anche quelle protette e anche questa. Il rione non sarà di nessuno.`;
+    },
     act: (p) => (g, self) => {
-      if (cond(g, self, str(p, 'cond'))) destroyZone(g, self.zone);
+      if (!cond(g, self, str(p, 'cond'))) return;
+      if (str(p, 'which') !== 'others') return void destroyZone(g, self.zone);
+      if (self.zone < 0) return;
+      for (const z of [0, 1, 2]) if (z !== self.zone && !g.s.zones[z].destroyed) destroyZone(g, z);
     },
   },
   {
@@ -1953,15 +2077,52 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: 'Si sposta',
     params: [
-      en('dest', 'Dove', DESTS(['random', 'losing', 'choose', 'center', 'left', 'right', 'weakest', 'emptiest'])),
+      en('dest', 'Dove', DESTS(['random', 'losing', 'choose', 'center', 'left', 'right', 'weakest', 'emptiest', 'ev_zone', 'foe_new_stronger', 'game_win', 'game_lose'])),
+      { ...en('win', 'Solo se così vinci quel rione', o([['no', 'no'], ['yes', 'sì']])), showIf: (p) => !GAME_DESTS.includes(str(p, 'dest')) },
+      en('drag', 'Porta con sé', o(DRAG)),
     ],
-    text: (p) => `Si sposta ${DEST_TEXT[str(p, 'dest')]}.`,
-    act: (p) => (g, self) => {
+    text: (p) => {
+      const dest = str(p, 'dest');
+      const win = str(p, 'win') === 'yes' && !GAME_DESTS.includes(dest) ? ', se così vinci quel rione' : '';
+      const drag = str(p, 'drag');
+      const along = drag && drag !== 'none' ? ` e porta con sé ${Object.fromEntries(DRAG)[drag]}` : '';
+      return `Si sposta ${DEST_TEXT[dest]}${win}${along}.`;
+    },
+    act: (p) => (g, self, ev) => {
       // «Si sposta ancora» vale al massimo una volta per turno per ogni carta.
       if (self.data.selfMoveTurn === g.s.turn) return;
-      moveTo(g, self, self, str(p, 'dest'), 'dove spostarsi?', (_g, s2) => {
-        s2.data.selfMoveTurn = g.s.turn;
-      });
+      // «Porta con sé»: la carta si sceglie prima di partire, nel rione da cui parte.
+      const drag = str(p, 'drag');
+      let dragUid: number | undefined;
+      if (drag && drag !== 'none' && inPlay(g, self)) {
+        const pool = unitsIn(g, self.zone, drag.startsWith('foe_') ? other(self.side) : self.side).filter((u) => u !== self);
+        if (pool.length) {
+          const b = computeBoard(g);
+          const pr = (u: Unit) => b.pres.get(u.uid) ?? 0;
+          const best = drag === 'foe_strongest' ? Math.max(...pool.map(pr)) : drag === 'foe_weakest' ? Math.min(...pool.map(pr)) : undefined;
+          dragUid = atRandom(g, best === undefined ? pool : pool.filter((u) => pr(u) === best))?.uid;
+        }
+      }
+      const win = str(p, 'win') === 'yes' && !GAME_DESTS.includes(str(p, 'dest'));
+      moveTo(
+        g,
+        self,
+        self,
+        str(p, 'dest'),
+        'dove spostarsi?',
+        (_g, s2) => {
+          s2.data.selfMoveTurn = g.s.turn;
+        },
+        {
+          ev,
+          win,
+          then: (g2, moved) => {
+            if (dragUid === undefined) return;
+            const d = findUnit(g2, dragUid);
+            if (d && inPlay(g2, d) && d.zone !== moved.zone) moveUnit(g2, d, moved.zone, moved.side);
+          },
+        },
+      );
     },
   },
   {
@@ -2106,6 +2267,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['foe_hand_random', "un personaggio a caso della mano dell'avversario"],
           ['card', 'una carta precisa (creata)'],
           ['pick', 'un personaggio a caso, con un filtro (creato; scegli sotto)'],
+          ['self_copy', 'una copia di questa carta (creata)'],
         ]),
       ),
       cardParam((p) => str(p, 'from') === 'card'),
@@ -2135,6 +2297,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
                 foe_deck_random: "una carta a caso del mazzo dell'avversario",
                 foe_hand_weak: `il personaggio con meno ${W.pres} nella mano dell'avversario`,
                 foe_hand_random: "un personaggio a caso della mano dell'avversario",
+                self_copy: 'una copia di questa carta',
               }[from];
       const side = str(p, 'side') !== 'foe' ? '' : from.startsWith('foe_') ? ' dalla sua parte' : " dalla parte dell'avversario";
       const pres = num(p, 'pres') !== 0 ? `, con ${signed(num(p, 'pres'))} ${W.pres}` : '';
@@ -2144,7 +2307,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const sd = g.s.sides[self.side];
       const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
       const arrive = str(p, 'arrive') === 'yes';
-      for (const z of placeZones(g, self, side, str(p, 'where'))) {
+      for (const z of placeZones(g, self, side, str(p, 'where'), ev)) {
         if (freeSlots(g, side, z) <= 0) continue;
         let code: string | undefined;
         let presMod = 0;
@@ -2204,6 +2367,10 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           }
           case 'card':
             if (g.db.cards[str(p, 'code')]) code = str(p, 'code');
+            created = true;
+            break;
+          case 'self_copy':
+            if (self.code) code = self.code;
             created = true;
             break;
           case 'pick':
@@ -2425,16 +2592,29 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
   {
     id: 'o_lock',
     moment: 'ongoing',
-    label: "Chiude il rione all'avversario",
-    params: [int('maxCost', 'Solo fino al Costo (0 = tutte)', 0, 9, 0), en('moves', 'Anche gli spostamenti', o([['no', 'no'], ['yes', 'sì']]))],
-    text: (p) =>
-      `L'avversario non può giocare carte${num(p, 'maxCost') > 0 ? ` con Costo ${num(p, 'maxCost')} o meno` : ''} qui${str(p, 'moves') === 'yes' ? ' né spostarne qui' : ''}.`,
+    label: 'Chiude il rione',
+    params: [
+      en('who', 'A chi', o([['foe', "all'avversario"], ['own', 'a te'], ['both', 'a tutti e due']])),
+      int('maxCost', 'Costo N (0 = tutte le carte)', 0, 9, 0),
+      { ...en('cm', 'Quali carte', o([['le', 'con Costo N o meno'], ['ge', 'con Costo N o più']])), showIf: (p) => num(p, 'maxCost') > 0 },
+      { ...en('moves', 'Anche gli spostamenti', o([['no', 'no'], ['yes', 'sì']])), showIf: (p) => str(p, 'who') !== 'own' },
+    ],
+    text: (p) => {
+      const who = str(p, 'who');
+      const n = num(p, 'maxCost');
+      const filt = n > 0 ? ` con Costo ${n} o ${str(p, 'cm') === 'ge' ? 'più' : 'meno'}` : '';
+      const subj = who === 'own' ? 'Non puoi più giocare' : who === 'both' ? 'Nessuno può giocare' : "L'avversario non può giocare";
+      const moves = who !== 'own' && str(p, 'moves') === 'yes' ? ' né spostarne qui' : '';
+      return `${subj} carte${filt} qui${moves}.`;
+    },
     build: (p) => ({
       playRule: (g, self, side, zone, code) => {
-        if (side === self.side || zone !== self.zone) return null;
+        const who = str(p, 'who');
+        if (zone !== self.zone || (who === 'foe' && side === self.side) || (who === 'own' && side !== self.side)) return null;
         const c = code && g.db.cards[code] ? g.db.cards[code].cost : 0;
-        if (num(p, 'maxCost') > 0 && c > num(p, 'maxCost')) return null;
-        return { blocked: true, blocksMoves: str(p, 'moves') === 'yes' } as { blocked: boolean };
+        const n = num(p, 'maxCost');
+        if (n > 0 && (str(p, 'cm') === 'ge' ? c < n : c > n)) return null;
+        return { blocked: true, blocksMoves: who !== 'own' && str(p, 'moves') === 'yes' } as { blocked: boolean };
       },
     }),
   },
@@ -2810,7 +2990,7 @@ export const REWARDS: Reward[] = [
     v: 'hand_boost',
     label: (n) => `+${n} ${W.pres} alle carte nella tua mano`,
     give: (g, side, _c, _u, n) => {
-      for (const h of g.s.sides[side].hand) h.presMod += n;
+      for (const h of g.s.sides[side].hand.slice()) boostHand(g, side, h, n);
     },
   },
   {
@@ -2832,7 +3012,7 @@ export const REWARDS: Reward[] = [
     label: (n) => `questa carta ha +${n} ${W.pres}`,
     give: (g, side, code, u, n) => {
       if (u) changePresence(g, u, n, side);
-      else for (const h of selfHandEntries(g, side, code)) h.presMod += n;
+      else for (const h of selfHandEntries(g, side, code)) boostHand(g, side, h, n);
     },
   },
   {
@@ -3125,6 +3305,7 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       { ...en('zf', 'Quale carta', TARGET_FILTERS.filter((f) => f.v !== 'none'), 'cost_eq'), showIf: (p) => PLAY_WITH.includes(str(p, 'zc')) },
       { ...int('zn', 'N del filtro', 0, 12, 1), showIf: (p) => PLAY_WITH.includes(str(p, 'zc')) && FILTER_N.includes(str(p, 'zf')) },
       int('fromTurn', 'Dal turno', 1, 6, 1),
+      int('toTurn', 'Fino al turno (0 = fino alla fine)', 0, 6, 0),
       en('pc', 'Solo se', PLAY_CONDS, 'always'),
     ],
     text: (p) => {
@@ -3137,6 +3318,7 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       const w = playWhereText(p);
       if (w) pos.push(`solo nei rioni ${w}`);
       if (num(p, 'fromTurn') > 1) pos.push(`solo dal turno ${num(p, 'fromTurn')}`);
+      if (num(p, 'toTurn') > 0) pos.push(`solo fino al turno ${num(p, 'toTurn')}`);
       const pc = str(p, 'pc');
       if (pc && pc !== 'always') pos.push(`solo ${condLabel(pc)}`);
       if (!pos.length && !neg) return 'Si gioca ovunque.';
@@ -3147,6 +3329,7 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       // Vale quando la giochi (non si ricontrolla allo svelamento).
       playSelf: (g, side, zone, code) => {
         if (g.s.turn < num(p, 'fromTurn')) return false;
+        if (num(p, 'toTurn') > 0 && g.s.turn > num(p, 'toTurn')) return false;
         const zk = str(p, 'zones');
         const only = { left: 0, center: 1, right: 2 }[zk as 'left'];
         if (only !== undefined && zone !== only) return false;
@@ -3348,7 +3531,7 @@ const OTHER_TEMPLATES: TemplateDef[] = [
     build: (p) => ({
       drawn: (g, side, hc) => {
         const n = num(p, 'n');
-        if (str(p, 'mode') === 'boost') hc.presMod += n;
+        if (str(p, 'mode') === 'boost') boostHand(g, side, hc, n);
         else if (str(p, 'mode') === 'cheaper') hc.costMod -= n;
         else addChargeNext(g, side, n);
       },
@@ -4095,14 +4278,14 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       mods.push(arriveText(p, pl));
       return `Riporta in gioco ${placeText(str(p, 'where'), pl)}${from === 'foe' ? ', dalla tua parte,' : ''} ${t}, ${mods.join(' e ')}.`;
     },
-    act: (p) => (g, self) => {
+    act: (p) => (g, self, ev) => {
       if ((g.rt.reviveDepth ?? 0) >= 3) return;
       const side = self.side;
       const rf = str(p, 'rf') || 'none';
       // Gli Eventi non restano in gioco: si riportano solo i personaggi.
       const keep = (code: string) => !!g.db.cards[code] && !isEventCode(g, code) && codePasses(g, code, rf, num(p, 'rn'));
       const one = (gx: G, sx: Unit, it: PileItem): boolean => {
-        const [z] = placeZones(gx, sx, side, str(p, 'where'));
+        const [z] = placeZones(gx, sx, side, str(p, 'where'), ev);
         if (z === undefined || freeSlots(gx, side, z) <= 0 || enterBlocked(gx, side, z) || !takePile(gx, it)) return false;
         const c = card(gx, it.code);
         const pm = str(p, 'pm');
@@ -4140,6 +4323,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       en('where', 'Dove', o(PLACE_WHERE)),
       int('pres', `${W.pres} in più`, 0, 4, 0),
       en('arrive', "«All'arrivo»", ARRIVE_OPTS),
+      en('cover', "Coperta per l'avversario", o([['no', 'no'], ['yes', 'sì, fino alla fine della partita']])),
     ],
     text: (p) => {
       const src = str(p, 'src');
@@ -4156,29 +4340,32 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         t = (w === 'first' ? PUT_FIRST[src] : `${PUT_ONE[w]} ${PUT_SRC_ONE[src]}`) + (has ? `, fra quelle ${filterPhrase(hf, num(p, 'hn'), true)}` : '');
       }
       const mods = [...(num(p, 'pres') > 0 ? [`con +${num(p, 'pres')} ${W.pres}`] : []), arriveText(p, pl)];
-      return `Mette in gioco ${placeText(str(p, 'where'), pl)} ${t}, ${mods.join(' e ')}.`;
+      const cover = str(p, 'cover') === 'yes' ? `, ${pl ? 'coperte' : 'coperta'} per l'avversario fino alla fine della partita` : '';
+      return `Mette in gioco ${placeText(str(p, 'where'), pl)} ${t}, ${mods.join(' e ')}${cover}.`;
     },
-    act: (p) => (g, self) => {
+    act: (p) => (g, self, ev) => {
       const side = self.side;
       const src = str(p, 'src');
       const w = str(p, 'which');
       const hf = str(p, 'hf') || 'none';
       const arrive = str(p, 'arrive') === 'yes';
+      // Coperta: l'avversario non deve leggerne il nome nemmeno nel registro.
+      const cover = str(p, 'cover') === 'yes';
       const list = (gx: G): PutItem[] => {
         if (src === 'deck') return putItems(gx, side, 'deck', hf, num(p, 'hn'));
         const h = putItems(gx, side, 'hand', hf, num(p, 'hn'));
         return h.length || src === 'hand' ? h : putItems(gx, side, 'deck', hf, num(p, 'hn'));
       };
       const one = (gx: G, sx: Unit, it: PutItem): boolean => {
-        const [z] = placeZones(gx, sx, side, str(p, 'where'));
+        const [z] = placeZones(gx, sx, side, str(p, 'where'), ev);
         if (z === undefined || freeSlots(gx, side, z) <= 0 || enterBlocked(gx, side, z)) return false;
         const sd = gx.s.sides[side];
         if (it.hid !== undefined) {
           const k = sd.hand.findIndex((h) => h.hid === it.hid);
           if (k < 0) return false;
           const [hc] = sd.hand.splice(k, 1);
-          log(gx, `${card(gx, hc.code).name} esce dalla mano.`, undefined, side);
-          if (putIntoPlay(gx, side, z, hc.code, arrive, { presMod: hc.presMod + num(p, 'pres'), created: !!hc.created, muted: !!hc.muted, text: hc.textOf })) return true;
+          log(gx, cover ? 'Una carta esce dalla mano.' : `${card(gx, hc.code).name} esce dalla mano.`, undefined, side);
+          if (putIntoPlay(gx, side, z, hc.code, arrive, { presMod: hc.presMod + num(p, 'pres'), created: !!hc.created, muted: !!hc.muted, text: hc.textOf, covered: cover })) return true;
           sd.hand.splice(k, 0, hc);
           return false;
         }
@@ -4186,8 +4373,8 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         const t = takeFromDeck(gx, side, it.i);
         const ci = sd.createdDeck.indexOf(t.code);
         if (ci >= 0) sd.createdDeck.splice(ci, 1);
-        log(gx, `${card(gx, t.code).name} esce dal mazzo.`, undefined, side);
-        if (putIntoPlay(gx, side, z, t.code, arrive, { presMod: t.p + num(p, 'pres'), created: ci >= 0, muted: t.t === '', text: t.t || undefined })) return true;
+        log(gx, cover ? 'Una carta esce dal mazzo.' : `${card(gx, t.code).name} esce dal mazzo.`, undefined, side);
+        if (putIntoPlay(gx, side, z, t.code, arrive, { presMod: t.p + num(p, 'pres'), created: ci >= 0, muted: t.t === '', text: t.t || undefined, covered: cover })) return true;
         sd.deck.splice(it.i, 0, t.code);
         if (ci >= 0) sd.createdDeck.push(t.code);
         return false;
@@ -4223,25 +4410,71 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: `Cambia un ${W.threat}`,
     params: [
-      en('mode', 'Come', o([['replace', 'lo sostituisce con uno di riserva'], ['swap', 'lo scambia con quello di un altro rione']])),
-      en('where', 'Quale', o([['here', 'di questo rione'], ['other', 'di un altro rione a caso']])),
+      en(
+        'mode',
+        'Come',
+        o([
+          ['replace', 'lo sostituisce con uno di riserva'],
+          ['swap', 'lo scambia con quello di un altro rione'],
+          ['pick', `lo sostituisce con un ${W.threat} preciso`],
+          ['copy', `gli altri rioni prendono l'${W.threat} di questo`],
+        ]),
+      ),
+      { ...en('tid', `Quale ${W.threat}`, o(THREATS.map((t) => [t.id, `${t.name} (${t.place})`] as [string, string]))), showIf: (p) => str(p, 'mode') === 'pick' },
+      { ...en('where', 'Quale', o([['here', 'di questo rione'], ['other', 'di un altro rione a caso']])), showIf: (p) => str(p, 'mode') !== 'copy' },
+      COND(),
     ],
-    text: (p) =>
-      str(p, 'mode') === 'swap'
-        ? `Scambia l'${W.threat} ${str(p, 'where') === 'here' ? 'di questo rione' : 'di un altro rione a caso'} con quello di un altro rione.`
-        : `L'${W.threat} ${str(p, 'where') === 'here' ? 'di questo rione' : 'di un altro rione a caso'} viene sostituito da uno di riserva.`,
+    text: (p) => {
+      const pre = condPrefix(str(p, 'cond'));
+      const cap = (x: string) => (pre ? x : x.charAt(0).toUpperCase() + x.slice(1));
+      const wh = str(p, 'where') === 'here' ? 'di questo rione' : 'di un altro rione a caso';
+      switch (str(p, 'mode')) {
+        case 'swap':
+          return pre + cap(`scambia l'${W.threat} ${wh} con quello di un altro rione.`);
+        case 'pick':
+          return pre + cap(`l'${W.threat} ${wh} diventa «${THREATS.find((t) => t.id === str(p, 'tid'))?.name ?? str(p, 'tid')}».`);
+        case 'copy':
+          return pre + cap(`gli altri rioni prendono l'${W.threat} di questo rione (con le sue regole, se è scoperto).`);
+      }
+      return pre + cap(`l'${W.threat} ${wh} viene sostituito da uno di riserva.`);
+    },
     act: (p) => (g, self) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
       const s = g.s;
       const alive = [0, 1, 2].filter((z) => !s.zones[z].destroyed);
-      const z = str(p, 'where') === 'here' ? self.zone : atRandom(g, alive.filter((x) => x !== self.zone));
-      if (z === undefined || z < 0 || s.zones[z].destroyed) return;
       // Chi aveva sbirciato un Imprevisto coperto non sa più cosa c'è.
       const forget = (zz: number) => {
         if (!s.revealed[zz]) for (const side of [0, 1] as Side[]) s.peeked[side][zz] = false;
       };
       const say = (zz: number) =>
         log(g, s.revealed[zz] ? `Nel ${zoneName(zz)} ora c'è un altro ${W.threat}: ${s.threats[zz].name}.` : `L'${W.threat} coperto del ${zoneName(zz)} cambia.`);
-      if (str(p, 'mode') === 'swap') {
+      const mode = str(p, 'mode');
+      if (mode === 'copy') {
+        if (self.zone < 0 || s.zones[self.zone].destroyed) return;
+        for (const z of alive) {
+          if (z === self.zone) continue;
+          s.reserve.push(s.threats[z]);
+          s.threats[z] = s.threats[self.zone];
+          s.revealed[z] = s.revealed[self.zone];
+          forget(z);
+          say(z);
+        }
+        return;
+      }
+      const z = str(p, 'where') === 'here' ? self.zone : atRandom(g, alive.filter((x) => x !== self.zone));
+      if (z === undefined || z < 0 || s.zones[z].destroyed) return;
+      if (mode === 'pick') {
+        const nt = g.db.threats.find((t) => t.id === str(p, 'tid'));
+        if (!nt || s.threats[z].id === nt.id) return;
+        const ri = s.reserve.findIndex((t) => t.id === nt.id);
+        if (ri >= 0) s.reserve.splice(ri, 1);
+        s.reserve.push(s.threats[z]);
+        s.threats[z] = nt;
+        forget(z);
+        say(z);
+        return;
+      }
+      if (mode === 'swap') {
         const z2 = atRandom(g, alive.filter((x) => x !== z));
         if (z2 === undefined) return;
         [s.threats[z], s.threats[z2]] = [s.threats[z2], s.threats[z]];
@@ -4834,7 +5067,7 @@ const DECK_TEMPLATES: TemplateDef[] = [
         // Alla pesca questa carta è in mano: l'Influenza rubata va lì.
         const hc = self.data.hid !== undefined ? g.s.sides[self.side].hand.find((h) => h.hid === self.data.hid) : undefined;
         if (at >= 0) changeDeckCard(g, self.side, at, 0, stolen);
-        else if (hc) hc.presMod += stolen;
+        else if (hc) boostHand(g, self.side, hc, stolen);
         else changePresence(g, self, stolen, self.side);
       }
     },
@@ -5111,6 +5344,7 @@ const HIDDEN_WHEN: Record<string, string> = {
   turn_end: 'A fine turno',
   game_end: 'A fine partita, prima del conteggio',
   self_returned: 'Quando questa carta torna nella tua mano dal tabellone',
+  self_gained: `Quando questa carta guadagna ${W.pres}`,
 };
 /** Gli inneschi con una carta in gioco (hanno un rione: «entra in quel rione»). */
 const HIDDEN_UNIT = ['own_elim', 'own_play', 'foe_play', 'own_moved'];
@@ -5126,7 +5360,7 @@ const X_CONDS = CONDITIONS.filter(
     ['leftover', 'foe_leftover', 'spent_all', 'played_alone', 'played_2', 'played_3', 'event_turn'].includes(c.v),
 );
 
-function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' | 'deck', ev: Ev, hc?: HandCard): boolean {
+function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' | 'deck', ev: Ev, hc?: HandCard, index?: number): boolean {
   const isPlay = ev.type === 'arrived' && !!ev.played;
   switch (when) {
     case 'own_elim':
@@ -5154,6 +5388,10 @@ function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' 
       const hand = g.s.sides[side].hand;
       return hand[hand.length - 1] === hc;
     }
+    case 'self_gained':
+      // Proprio questa copia: in mano per hid, nel mazzo per posizione.
+      if (ev.type !== 'gained' || ev.unit || ev.side !== side || ev.code !== code) return false;
+      return where === 'hand' ? ev.fromWhere === 'hand' && ev.hid === hc?.hid : ev.fromWhere === 'deck' && ev.index === index;
   }
   return false;
 }
@@ -5197,8 +5435,10 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
           ['cheaper', 'costa N in meno'],
           ['draw_self', 'dal mazzo finisce in mano'],
           ['steal_hand', `ruba N ${W.pres} alle carte nella mano avversaria (solo se è in mano)`],
+          ['create', 'aggiunge alla tua mano una carta precisa (creata)'],
         ]),
       ),
+      cardParam((p) => str(p, 'what') === 'create'),
       { ...en('arrive', "Con il suo «All'arrivo»", o([['no', 'no'], ['yes', 'sì']])), showIf: (p) => ['there', 'weakest', 'random'].includes(str(p, 'what')) },
       { ...int('n', 'N', 1, 4, 1), showIf: (p) => ['boost', 'cheaper', 'steal_hand'].includes(str(p, 'what')) },
     ],
@@ -5222,6 +5462,7 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
         cheaper: `costa ${num(p, 'n')} in meno`,
         draw_self: 'finisce nella tua mano',
         steal_hand: `ruba ${num(p, 'n')} ${W.pres}, un punto alla volta, a carte a caso nella mano avversaria`,
+        create: `aggiunge alla tua mano ${cardName(str(p, 'code'))}`,
       }[what];
       if (when === 'self_returned') return `${head}${cl ? `, ${cl}` : ''}, ${body}.`;
       return `${head}, se questa carta è ${HIDDEN_WHERE[where]}${extra}, ${body}.`;
@@ -5233,16 +5474,20 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
         const when = str(p, 'when');
         const handOnly = what === 'steal_hand' || when === 'self_returned';
         if (what === 'draw_self' ? where !== 'deck' : handOnly ? where !== 'hand' : w !== 'both' && w !== where) return;
-        if (!hiddenTest(when, g, side, code, where, ev, ref.hc)) return;
+        if (!hiddenTest(when, g, side, code, where, ev, ref.hc, ref.index)) return;
         const xf = str(p, 'xf');
         if (HIDDEN_CARD.includes(when) && xf && xf !== 'none' && !evPasses(g, ev, xf, num(p, 'xn'))) return;
         const xc = str(p, 'xc');
         if (xc && xc !== 'always' && !cond(g, pseudoUnit(side, code, card(g, code).name), xc)) return;
         const sd = g.s.sides[side];
         const n = num(p, 'n');
+        if (what === 'create') {
+          if (g.db.cards[str(p, 'code')]) addToHand(g, side, str(p, 'code'), { created: true });
+          return;
+        }
         if (what === 'boost' || what === 'cheaper') {
           if (where === 'hand' && ref.hc) {
-            if (what === 'boost') ref.hc.presMod += n;
+            if (what === 'boost') boostHand(g, side, ref.hc, n);
             else ref.hc.costMod -= n;
           } else if (ref.index !== undefined) changeDeckCard(g, side, ref.index, what === 'cheaper' ? -n : 0, what === 'boost' ? n : 0);
           return;
@@ -5406,6 +5651,11 @@ const RULE_TEMPLATES: TemplateDef[] = [
           ['one_play', 'si gioca al massimo N carte per turno'],
           ['free_play', 'nessun effetto ti chiude un rione'],
           ['move_only_here', 'qui si entra e si esce solo spostandosi'],
+          ['free_self', 'questa carta si gioca e si sposta ovunque'],
+          ['split_total', `la tua ${W.pres} totale si divide in parti uguali fra i rioni`],
+          ['amp_self', `gli aumenti di ${W.pres} di questa carta valgono doppio`],
+          ['amp_own', `gli aumenti di ${W.pres} delle tue altre carte valgono doppio`],
+          ['amp_foe', `le riduzioni di ${W.pres} alle carte avversarie valgono doppio`],
         ]),
       ),
       {
@@ -5443,6 +5693,16 @@ const RULE_TEMPLATES: TemplateDef[] = [
         }
         case 'free_play':
           return 'Nessun effetto può impedirti di giocare le tue carte in un rione: bastano i posti liberi.';
+        case 'free_self':
+          return 'Questa carta si può giocare e spostare anche dove un effetto lo vieta (rioni chiusi o bloccati): bastano i posti liberi.';
+        case 'split_total':
+          return `La tua ${W.pres} totale si divide in parti uguali fra i rioni (quella che avanza va prima al centro).`;
+        case 'amp_self':
+          return `Gli aumenti di ${W.pres} di questa carta valgono doppio (anche quelli dei «Sempre»).`;
+        case 'amp_own':
+          return `Gli aumenti di ${W.pres} delle tue altre carte valgono doppio (anche quelli dei «Sempre»).`;
+        case 'amp_foe':
+          return `Le riduzioni di ${W.pres} alle carte avversarie valgono doppio (anche quelle dei «Sempre»).`;
         case 'move_only_here':
           return 'Qui le carte entrano ed escono solo spostandosi: nessuno può giocarle qui, niente arriva qui in altro modo e niente le elimina, le rimanda in mano o le fa cambiare lato.';
       }
@@ -5473,6 +5733,16 @@ const RULE_TEMPLATES: TemplateDef[] = [
         }
         case 'free_play':
           return { freePlay: (_g, self, side) => side === self.side };
+        case 'free_self':
+          return { freeSelf: true };
+        case 'split_total':
+          return { splitTotal: true };
+        case 'amp_self':
+          return { amplify: 'self_gain' as const };
+        case 'amp_own':
+          return { amplify: 'own_gain' as const };
+        case 'amp_foe':
+          return { amplify: 'foe_loss' as const };
         case 'move_only_here':
           return {
             playRule: (_g, self, _side, zone) => (zone === self.zone ? { blocked: true } : null),
@@ -5485,7 +5755,68 @@ const RULE_TEMPLATES: TemplateDef[] = [
   },
 ];
 
-export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION_TEMPLATES, ...DECK_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES, ...MORE_OTHER_TEMPLATES, ...HIDDEN_TEMPLATES, ...RULE_TEMPLATES];
+// ---------- Rioni scambiati, Influenza invertita, Costi ridotti il doppio ----------
+
+const LAST_TEMPLATES: TemplateDef[] = [
+  {
+    id: 'zones_swap',
+    moment: 'arrive',
+    label: 'Scambia di posto due rioni',
+    params: [en('which', 'Quali', o([['others', 'gli altri due rioni'], ['here', 'questo rione e un altro a caso']])), COND()],
+    text: (p) => {
+      const pre = condPrefix(str(p, 'cond'));
+      const what = str(p, 'which') === 'here' ? 'questo rione e un altro rione a caso' : 'gli altri due rioni';
+      return `${pre}${pre ? 'scambia' : 'Scambia'} di posto ${what}, con le loro carte e i loro ${W.threats}.`;
+    },
+    act: (p) => (g, self) => {
+      if (!cond(g, self, str(p, 'cond')) || self.zone < 0) return;
+      const others = [0, 1, 2].filter((z) => z !== self.zone);
+      if (str(p, 'which') === 'here') {
+        const z = atRandom(g, others);
+        if (z !== undefined) swapZones(g, self.zone, z);
+      } else swapZones(g, others[0], others[1]);
+    },
+  },
+  {
+    id: 'invert_pres',
+    moment: 'arrive',
+    label: `Inverte l'${W.pres}`,
+    params: [en('target', 'A chi', [{ v: 'low_all', label: `le altre carte con meno ${W.pres} qui (tutte quelle a pari merito)` }, ...TARGETS_ANY_ONE], 'low_all'), COND()],
+    text: (p) => {
+      const pre = condPrefix(str(p, 'cond'));
+      const who = str(p, 'target') === 'low_all' ? `delle altre carte con meno ${W.pres} qui (tutte quelle a pari merito)` : di(TL(p.target));
+      return `${pre}${pre ? 'inverte' : 'Inverte'} l'${W.pres} ${who}: se è positiva diventa negativa, e viceversa.`;
+    },
+    act: (p) => (g, self, ev) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
+      // L'Influenza di quel momento cambia segno: da +3 a −3 (e da −3 a +3). Una carta invertita può scendere sotto 0.
+      const flip = (gx: G, by: Side, t: Unit) => {
+        const now = presenceOf(gx, t);
+        if (now === 0 || !inPlay(gx, t)) return;
+        const had = t.data.neg;
+        t.data.neg = 1;
+        if (changePresence(gx, t, -2 * now, by) === 0 && !had) delete t.data.neg;
+      };
+      if (str(p, 'target') !== 'low_all') return void forTargets(g, self, str(p, 'target'), ev, (gx, s, t) => flip(gx, s.side, t), `a chi invertire l'${W.pres}?`);
+      if (!inPlay(g, self)) return;
+      const b = computeBoard(g);
+      const pool = unitsIn(g, self.zone).filter((u) => u !== self);
+      if (pool.length === 0) return;
+      const min = Math.min(...pool.map((u) => b.pres.get(u.uid) ?? 0));
+      for (const t of pool.filter((u) => (b.pres.get(u.uid) ?? 0) === min)) flip(g, self.side, t);
+    },
+  },
+  {
+    id: 'h_cut_double',
+    moment: 'hand',
+    label: 'Le riduzioni di Costo valgono doppio',
+    params: [],
+    text: () => 'Le riduzioni di Costo di questa carta valgono doppio.',
+    build: () => ({ handCost: (_g, _side, hc) => Math.min(0, hc.costMod) }),
+  },
+];
+
+export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION_TEMPLATES, ...DECK_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES, ...MORE_OTHER_TEMPLATES, ...HIDDEN_TEMPLATES, ...RULE_TEMPLATES, ...LAST_TEMPLATES];
 
 // ---------- Filtri e condizione per tutti i modelli ----------
 
@@ -5836,6 +6167,11 @@ TEMPLATE_LIST.forEach(addCardFilters);
 
 export const TEMPLATES: Record<string, TemplateDef> = Object.fromEntries(TEMPLATE_LIST.map((t) => [t.id, t]));
 
+/** Il numero principale di un modello d'azione, quello che «migliora» ogni N volte: «Quanto» o «Quanti». */
+export function amountKey(t: TemplateDef): string | undefined {
+  return t.params.find((d) => d.type === 'int' && (d.key === 'amount' || d.key === 'n'))?.key;
+}
+
 // ---------- Momenti alternativi (`on`) per i modelli d'azione ----------
 
 export interface Trigger {
@@ -5869,6 +6205,19 @@ export const TRIGGERS: Trigger[] = [
   { v: 'self_lost', label: `Quando perde ${W.pres}`, test: (_g, s, e) => e.type === 'lost' && e.unit?.uid === s.uid },
   { v: 'any_returned', label: 'Quando una carta torna in mano', test: (_g, _s, e) => e.type === 'returned' , filterable: true },
   { v: 'any_silenced', label: "Quando una carta perde l'effetto", test: (_g, s, e) => e.type === 'silenced' && e.unit?.uid !== s.uid , filterable: true },
+  { v: 'self_fused', label: "Quando si unisce con un'altra carta", test: (_g, s, e) => e.type === 'fused' && (e.unit?.uid === s.uid || e.other?.uid === s.uid) },
+  { v: 'own_gained', label: `Quando un'altra tua carta guadagna ${W.pres}`, test: (_g, s, e) => e.type === 'gained' && !!e.unit && e.unit.side === s.side && e.unit.uid !== s.uid, filterable: true },
+  {
+    v: 'side_full',
+    label: 'Quando il tuo lato qui si riempie',
+    test: (g, s, e) => (e.type === 'arrived' || e.type === 'moved' || e.type === 'side_changed') && !!e.unit && e.unit.side === s.side && e.unit.zone === s.zone && freeSlots(g, s.side, s.zone) <= 0,
+  },
+  {
+    v: 'own_hand_in',
+    label: 'Quando una carta entra nella tua mano non dal tuo mazzo',
+    test: (_g, s, e) => (e.type === 'hand_added' && e.side === s.side) || (e.type === 'returned' && !!e.unit?.code && e.unit.owner === s.side),
+  },
+  { v: 'own_play_else', label: "Quando giochi un'altra carta in un altro rione", test: (_g, s, e) => isPlay(e) && e.unit!.side === s.side && e.unit!.zone !== s.zone, filterable: true },
 ];
 
 /** L'etichetta dell'innesco con il filtro sulla carta: «Quando giochi un'altra carta con Costo 3 o meno qui». */

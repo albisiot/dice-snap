@@ -363,6 +363,22 @@ export function Guide({ compact }: { compact?: boolean }) {
             e «Ruba» arriva fino a 6.
           </li>
           <li>
+            <b>Inneschi e spostamenti</b>: nuove reazioni «Quando si unisce con un'altra carta», «Quando un'altra tua carta guadagna{' '}
+            {W.pres}», «Quando il tuo lato qui si riempie», «Quando una carta entra nella tua mano non dal tuo mazzo» e «Quando giochi
+            un'altra carta in un altro rione»; «Quando questa carta guadagna {W.pres}» vale anche in mano e nel mazzo. Una reazione può
+            «migliorare col tempo» (+1 ogni N volte che scatta). «Si sposta» può andare nel rione della carta dell'evento, nel rione di una
+            carta più forte appena giocata dall'avversario, dove così vinci (o perdi) la partita, solo se così vinci quel rione, e può portare
+            con sé una carta di qui; le carte messe in gioco possono andare nel rione di quella carta o in quello da cui si è spostata.
+          </li>
+          <li>
+            <b>Regole, {W.dice} e rioni</b>: «Si gioca solo fino al turno N»; «Chiude il rione» a te, all'avversario o a tutti, anche solo per
+            le carte con Costo N o più; «questa carta si gioca e si sposta ovunque» (contano solo i posti liberi); {W.dice} in meno per sempre o
+            pari all'{W.pres} della carta; carte messe in gioco coperte fino alla fine. Si possono scambiare di posto due rioni, dare agli altri
+            rioni l'{W.threat} di questo, metterne uno preciso, distruggere gli altri rioni e dividere la tua {W.pres} totale in parti uguali.
+            Poi i raddoppi (aumenti di questa carta o delle tue, riduzioni alle avversarie, riduzioni di Costo) e «Inverte l'{W.pres}»: una
+            carta invertita può scendere sotto 0.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

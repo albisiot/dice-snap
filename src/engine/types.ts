@@ -49,6 +49,8 @@ export interface EffectSpec {
   link?: 'then' | 'else' | 'or' | 'rand' | 'turn';
   /** Per le reazioni: al massimo una volta per turno o una volta per partita. */
   limit?: 'turn' | 'game';
+  /** Per le reazioni: ogni N volte che scatta, il suo numero principale cresce di 1 («dopo N volte migliora»). */
+  grow?: number;
 }
 
 export interface CardDef {
@@ -359,7 +361,9 @@ export type EvType =
   /** Una carta toccata da un effetto senza altri eventi (es. nel mazzo): conta per «se lo fai». */
   | 'touched'
   /** Un Evento giocato (o messo in gioco da un effetto), dopo il suo effetto. */
-  | 'event_played';
+  | 'event_played'
+  /** Due carte si uniscono: unit è quella che resta, other quella che si unisce a lei. */
+  | 'fused';
 
 export interface Ev {
   type: EvType;
@@ -377,6 +381,11 @@ export interface Ev {
   fromWhere?: 'hand' | 'deck';
   /** L'Influenza della carta in quel momento (eliminata, scartata, pescata). */
   pres?: number;
+  /** L'altra carta dell'evento (la carta che si unisce). */
+  other?: Unit;
+  /** Una carta in mano (hid) o nel mazzo (index) che guadagna Influenza. */
+  hid?: number;
+  index?: number;
 }
 
 // ---------- Effetti compilati ----------
@@ -438,6 +447,12 @@ export interface ZoneEffect {
   /** «Sempre»: quella carta lascia il suo rione solo spostandosi (niente eliminazioni, ritorni in mano, cambi di lato). */
   anchors?(g: G, self: Unit, unit: Unit): boolean;
   fixed?: boolean;
+  /** Questa carta si gioca e si sposta anche dove un effetto lo vieta (servono solo posti liberi). */
+  freeSelf?: boolean;
+  /** La tua Influenza totale si divide in parti uguali fra i rioni. */
+  splitTotal?: boolean;
+  /** Raddoppia gli aumenti di Influenza di questa carta o delle tue altre carte, o le riduzioni alle carte avversarie. */
+  amplify?: 'self_gain' | 'own_gain' | 'foe_loss';
 }
 
 // ---------- Scelte dentro gli effetti ----------

@@ -869,6 +869,7 @@ export const CONDITIONS: Opt[] = [
   { v: 'spent_all_every', label: `se in ogni turno prima di questo hai speso tutti i ${W.dice}` },
   { v: 'deck3_more', label: `se le prime 3 carte del tuo mazzo hanno più ${W.pres} scritta di quelle del mazzo avversario` },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
+  ...[2, 3, 4, 5].map((n) => ({ v: `upto_turn_${n}`, label: `fino al turno ${n}` })),
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
 
@@ -1171,6 +1172,7 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return (s.sides[mine].stealers ?? []).length > 0;
   }
   if (key.startsWith('only_turn_')) return s.turn === Number(key.slice(10));
+  if (key.startsWith('upto_turn_')) return s.turn <= Number(key.slice(10));
   if (key.startsWith('threat_')) {
     const a = key.slice(7) as Ability;
     return inZone && s.revealed[z] && s.threats[z].abilities.includes(a);

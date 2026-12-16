@@ -229,8 +229,10 @@ export function zoneClosing(g: G, side: Side, zone: number): 'now' | 'next' | 'l
   const closedAt = (t: number) => ms.some((m) => m.from <= t && t <= m.until);
   if (closedAt(s.turn)) return 'now';
   // Una carta in gioco che chiude il rione finché resta («qui nessuno può più giocare carte»): vale anche per la carta più cara.
-  const probe = Object.values(g.db.cards).reduce((a, c) => (c.cost > a.cost ? c : a)).code;
-  if (s.units.some((p) => fxOf(g, p)?.playRule?.(g, p, side, zone, probe)?.blocked)) return 'now';
+  // (Con la carta più cara e con la più economica: «solo le carte con Costo N o più» non chiude il rione.)
+  const all = Object.values(g.db.cards);
+  const probes = [all.reduce((a, c) => (c.cost > a.cost ? c : a)).code, all.reduce((a, c) => (c.cost < a.cost ? c : a)).code];
+  if (probes.every((probe) => s.units.some((p) => fxOf(g, p)?.playRule?.(g, p, side, zone, probe)?.blocked))) return 'now';
   if (s.turn >= s.lastTurn || !closedAt(s.turn + 1)) return null;
   for (let t = s.turn + 2; t <= s.lastTurn; t++) if (!closedAt(t)) return 'next';
   return 'last';
@@ -308,6 +310,9 @@ export function zoneBlock(g: G, side: Side, zone: number, code: string, reveal =
   if (s.zones[zone].destroyed) return 'Il rione è distrutto.';
   if (hasFreePlay(g, side)) return null;
   const c = card(g, code);
+  const own = fxCode(g, code);
+  // «Si gioca e si sposta ovunque»: valgono solo i posti liberi e le regole della carta stessa.
+  if (own?.freeSelf) return !reveal && own.playSelf && !own.playSelf(g, side, zone, code) ? 'Questa carta non si può giocare qui ora.' : null;
   for (const p of s.units) {
     const r = fxOf(g, p)?.playRule?.(g, p, side, zone, code);
     if (r?.blocked) return `${p.name} impedisce di giocare qui.`;
@@ -319,7 +324,6 @@ export function zoneBlock(g: G, side: Side, zone: number, code: string, reveal =
     if (m.zone !== undefined && m.zone !== zone) continue;
     if (m.maxCost === undefined || c.cost <= m.maxCost) return 'Un effetto chiude questo rione.';
   }
-  const own = fxCode(g, code);
   if (!reveal && own?.playSelf && !own.playSelf(g, side, zone, code)) return 'Questa carta non si può giocare qui ora.';
   return null;
 }

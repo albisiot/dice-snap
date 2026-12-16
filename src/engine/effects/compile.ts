@@ -6,7 +6,7 @@ import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, type P } from './helpers';
 import { compileThreat } from './threats';
-import { condKey, isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { amountKey, condKey, isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
@@ -70,7 +70,10 @@ export function specLabel(spec: EffectSpec): string {
       const parts = [cost > 0 ? `${cost} ${cost === 1 ? W.die : W.dice}` : 'gratis', spec.onEach ? 'ogni turno' : 'una volta'];
       return `Attiva (${parts.join(', ')})`;
     }
-    if (TRIGGERS.some((t) => t.v === spec.on)) return triggerLabel(spec.on, efKey(spec), spec.en) + (spec.limit ? ` (${LIMIT_TEXT[spec.limit]})` : '');
+    if (TRIGGERS.some((t) => t.v === spec.on)) {
+      const extra = [spec.limit ? LIMIT_TEXT[spec.limit] : '', spec.grow ? `migliora di 1 ogni ${spec.grow === 1 ? 'volta' : `${spec.grow} volte`}` : ''].filter(Boolean);
+      return triggerLabel(spec.on, efKey(spec), spec.en) + (extra.length ? ` (${extra.join('; ')})` : '');
+    }
     return ON_MOMENTS.find((m) => m.v === spec.on)?.label ?? spec.on;
   }
   return MOMENTS[t.moment].label;
@@ -170,6 +173,11 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     if (typeof spec.limit !== 'string' || !Object.hasOwn(LIMIT_TEXT, spec.limit)) return `Limite sconosciuto: ${String(spec.limit)}.`;
     if (!TRIGGERS.some((tr) => tr.v === spec.on)) return '«Una volta per turno» e «una volta per partita» valgono solo per le reazioni («Quando…»).';
   }
+  if (spec.grow !== undefined) {
+    if (typeof spec.grow !== 'number' || !Number.isInteger(spec.grow) || spec.grow < 1 || spec.grow > 5) return '«Migliora ogni N volte» va da 1 a 5.';
+    if (!TRIGGERS.some((tr) => tr.v === spec.on)) return '«Migliora ogni N volte» vale solo per le reazioni («Quando…»).';
+    if (!amountKey(t)) return `${t.label}: non ha un numero che possa migliorare.`;
+  }
   if (spec.on !== undefined && spec.on !== 'arrive') {
     if (!t.act) return `${t.label}: solo i modelli «All'arrivo» possono scattare in altri momenti.`;
     if (!ON_MOMENTS.some((m) => m.v === spec.on)) return `Momento sconosciuto: ${spec.on}.`;
@@ -212,6 +220,9 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
     if (!sameMoment(prev, e)) return `L'effetto ${i + 1} è legato a quello prima: deve scattare nello stesso momento.`;
     if (ALT_LINKS.includes(e.link) && ALT_LINKS.includes(prev.link ?? '') && prev.link !== e.link)
       return `Effetto ${i + 1}: le alternative di uno stesso gruppo vanno legate tutte allo stesso modo («Oppure», «A caso» o «A giro»).`;
+  }
+  for (let i = 0; i < effects.length; i++) {
+    if (effects[i].grow && (effects[i].link || effects[i + 1]?.link)) return `Effetto ${i + 1}: «migliora ogni N volte» non vale per gli effetti legati.`;
   }
   for (let i = 0; i < effects.length; i++) {
     if (usesPrev(effects[i]) && effects[i].link !== 'then')
@@ -347,6 +358,10 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
         const en = spec.en ?? 0;
         const lim = spec.limit;
         const k = `lim${key}`;
+        // «Migliora ogni N volte»: la carta conta quante volte è scattata e il numero principale cresce.
+        const grow = !groupAct && spec.grow ? spec.grow : 0;
+        const ak = grow ? amountKey(t) : undefined;
+        const gk = `grow${key}`;
         return {
           react: (g, u, ev) => {
             if (!trig.test(g, u, ev) || (ef && !evPasses(g, ev, ef, en, u))) return;
@@ -355,6 +370,12 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
               const last = u.data[k];
               if (lim === 'turn' ? last === g.s.turn : last !== undefined) return;
               u.data[k] = g.s.turn;
+            }
+            if (ak) {
+              const fired = u.data[gk] ?? 0;
+              u.data[gk] = fired + 1;
+              const bonus = Math.floor(fired / grow);
+              if (bonus > 0) return t.act!({ ...p, [ak]: Number(p[ak] ?? 0) + bonus })(g, u, ev);
             }
             act(g, u, ev);
           },
@@ -418,7 +439,7 @@ function gate(part: ZoneEffect): ZoneEffect {
     const f = part.hidden;
     out.hidden = (g, side, code, where, ev, ref) => (okSide(g, side, code) ? f(g, side, code, where, ev, ref) : undefined);
   }
-  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed) out.flagsAfter = true;
+  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed || part.splitTotal || part.amplify) out.flagsAfter = true;
   return out;
 }
 
@@ -517,6 +538,9 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
       if (!fx.movable || rank[p.movable] > rank[fx.movable]) fx.movable = p.movable;
     }
     if (p.fixed) fx.fixed = true;
+    if (p.freeSelf) fx.freeSelf = true;
+    if (p.splitTotal) fx.splitTotal = true;
+    if (p.amplify) fx.amplify = p.amplify;
     if ((p as { flagsAfter?: boolean }).flagsAfter) fx.flagsAfter = true;
   }
   return fx;

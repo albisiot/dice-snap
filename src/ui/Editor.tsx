@@ -8,7 +8,7 @@ import { CUSTOM_LIMITS, MAX_CUSTOM, blankCard, checkCustomCard, cleanIncoming, c
 import { CONFIG } from '../engine/config';
 import { EVENT_ARRIVE, EVENT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
-import { DRAW_ACTIONS, GS_ACTIONS, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
+import { DRAW_ACTIONS, GS_ACTIONS, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
 import { familyOf } from '../engine/core';
 import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
@@ -34,6 +34,8 @@ interface EditEffect {
   link: string;
   /** Per le reazioni: 'none', 'turn' (una volta per turno), 'game' (una volta per partita). */
   limit: string;
+  /** Per le reazioni: 0, oppure ogni quante volte il numero principale cresce di 1. */
+  grow: number;
 }
 
 const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'nextEnd', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'hidden', 'gameEnd'];
@@ -72,6 +74,7 @@ function fromSpec(spec: EffectSpec): EditEffect {
     ec: spec.ec ?? CARDS[0].code,
     link: spec.link ?? 'none',
     limit: spec.limit ?? 'none',
+    grow: spec.grow ?? 0,
   };
 }
 
@@ -88,6 +91,7 @@ function toSpec(ed: EditEffect): EffectSpec {
       if (CARD_FILTERS.includes(ed.ef)) spec.ec = ed.ec;
     }
     if (ed.moment === 'react' && (ed.limit === 'turn' || ed.limit === 'game')) spec.limit = ed.limit;
+    if (ed.moment === 'react' && ed.grow > 0 && t && amountKey(t)) spec.grow = ed.grow;
     if (ed.moment === 'activate') {
       spec.onCost = ed.onCost;
       if (ed.onEach) spec.onEach = true;
@@ -105,6 +109,7 @@ function toSpecs(effects: EditEffect[]): EffectSpec[] {
     const prev = out[i - 1];
     if (i > 0 && ed.link !== 'none' && prev && TEMPLATES[ed.template]?.act) {
       for (const k of ['on', 'ef', 'en', 'ec', 'onCost', 'onEach', 'after', 'limit'] as const) delete spec[k];
+      delete spec.grow;
       for (const k of ['on', 'ef', 'en', 'ec', 'onCost', 'onEach', 'after', 'limit'] as const) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
       spec.link = ed.link as EffectSpec['link'];
     }
@@ -117,7 +122,7 @@ const isLinked = (effects: EditEffect[], i: number) => i > 0 && effects[i].link 
 
 function newEffect(): EditEffect {
   const t = TEMPLATES.give;
-  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, ec: CARDS[0].code, link: 'none', limit: 'none' };
+  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, ec: CARDS[0].code, link: 'none', limit: 'none', grow: 0 };
 }
 
 export function Editor({
@@ -535,7 +540,9 @@ function CardForm({
     const tid = keep ? cur.template : avail[0].id;
     update(i, { moment: m, template: tid, params: keep ? cur.params : withDefaults(TEMPLATES[tid], {}) });
   };
-  const setTemplate = (i: number, tid: string) => update(i, { template: tid, params: withDefaults(TEMPLATES[tid], {}) });
+  const setTemplate = (i: number, tid: string) => {
+    if (TEMPLATES[tid]) update(i, { template: tid, params: withDefaults(TEMPLATES[tid], {}) });
+  };
   const setLink = (i: number, link: string) => {
     const cur = effects[i];
     if (link !== 'none' && !TEMPLATES[cur.template]?.act) update(i, { link, template: 'give', params: withDefaults(TEMPLATES.give, {}) });
@@ -790,6 +797,19 @@ function CardForm({
                     <option value="none">Ogni volta</option>
                     <option value="turn">Una volta per turno</option>
                     <option value="game">Una volta per partita</option>
+                  </select>
+                </label>
+              )}
+              {!linked && ed.moment === 'react' && TEMPLATES[ed.template]?.act && amountKey(TEMPLATES[ed.template]) && (
+                <label className="field">
+                  <span>Migliora col tempo</span>
+                  <select value={ed.grow} onChange={(e) => update(i, { grow: Number(e.target.value) })}>
+                    <option value={0}>No</option>
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <option key={n} value={n}>
+                        {n === 1 ? '+1 ogni volta che scatta' : `+1 ogni ${n} volte che scatta`}
+                      </option>
+                    ))}
                   </select>
                 </label>
               )}

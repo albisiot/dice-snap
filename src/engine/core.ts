@@ -42,7 +42,10 @@ export function cloneG(g: G, opts: { quiet?: boolean; deciders?: [Decider, Decid
   } else {
     s = structuredClone(g.s);
   }
-  return { s, db: g.db, decide: opts.deciders ?? g.decide, rt: freshRuntime(quiet) };
+  const rt = freshRuntime(quiet);
+  // Le prove del bot dentro una ripetizione restano dentro la ripetizione (niente ripetizioni infinite).
+  rt.repeating = g.rt.repeating;
+  return { s, db: g.db, decide: opts.deciders ?? g.decide, rt };
 }
 
 export const other = (side: Side): Side => (side === 0 ? 1 : 0);
@@ -228,7 +231,7 @@ export function baseOf(g: G, u: Unit): number {
 /** Totali senza gli effetti «Sempre»: servono a «se stai vincendo» e ai conteggi, così niente si insegue. */
 export function baseTotals(g: G): number[][] {
   const t = Array.from({ length: CONFIG.zones }, () => [0, 0]);
-  for (const u of g.s.units) t[u.zone][u.side] += Math.max(0, baseOf(g, u));
+  for (const u of g.s.units) t[u.zone][u.side] += u.data.neg ? baseOf(g, u) : Math.max(0, baseOf(g, u));
   return t;
 }
 
@@ -273,6 +276,19 @@ export function arriveStopper(g: G, u: Unit): Unit | null {
   return null;
 }
 
+/** «Raddoppia»: gli aumenti di quella carta (o delle altre carte di quel lato), o le riduzioni alle carte avversarie, valgono doppio (mai ×4). */
+export function ampFactor(g: G, t: Unit, d: number): number {
+  if (d === 0) return 1;
+  for (const p of g.s.units) {
+    const fx = fxOf(g, p);
+    const a = fx?.amplify;
+    if (!a || !flagsOn(g, p, fx)) continue;
+    if (d > 0 && ((a === 'self_gain' && p === t) || (a === 'own_gain' && p !== t && p.side === t.side))) return 2;
+    if (d < 0 && a === 'foe_loss' && p.side !== t.side) return 2;
+  }
+  return 1;
+}
+
 export function isGuarded(g: G, action: GuardAction, target: Unit, by: Side | null): boolean {
   for (const p of g.s.units) {
     const fx = fxOf(g, p);
@@ -303,6 +319,7 @@ export function computeBoard(g: G): BoardInfo {
     const mult = ongoingMult(src);
     fx.ongoing(g, src, (t, delta) => {
       let d = delta * mult;
+      d *= ampFactor(g, t, d);
       if (d < 0) d = applyLossGuards(g, t, d, src.side);
       if (d !== 0) contrib.set(t.uid, (contrib.get(t.uid) ?? 0) + d);
     });
@@ -337,7 +354,8 @@ export function computeBoard(g: G): BoardInfo {
       }
     }
   }
-  for (const u of s.units) pres.set(u.uid, Math.max(0, pres.get(u.uid) ?? 0));
+  // Mai sotto 0, tranne le carte con l'Influenza invertita.
+  for (const u of s.units) pres.set(u.uid, u.data.neg ? (pres.get(u.uid) ?? 0) : Math.max(0, pres.get(u.uid) ?? 0));
 
   const totals = Array.from({ length: CONFIG.zones }, () => [0, 0]);
   for (const u of s.units) totals[u.zone][u.side] += pres.get(u.uid) ?? 0;
@@ -367,6 +385,20 @@ export function computeBoard(g: G): BoardInfo {
       totals[z][side] = Math.floor(Math.max(0, totals[z][side]) * factors[z][side]);
       if (s.zones[z].destroyed) totals[z][side] = 0;
     }
+  }
+  // «La tua Influenza totale si divide in parti uguali fra i rioni» (quello che avanza va prima al centro).
+  for (const side of [0, 1] as Side[]) {
+    const split = s.units.some((p) => {
+      if (p.side !== side) return false;
+      const fx = fxOf(g, p);
+      return !!fx?.splitTotal && flagsOn(g, p, fx);
+    });
+    if (!split) continue;
+    const alive = [1, 0, 2].filter((z) => z < CONFIG.zones && !s.zones[z].destroyed);
+    if (alive.length === 0) continue;
+    const sum = alive.reduce((a, z) => a + totals[z][side], 0);
+    const each = Math.floor(sum / alive.length);
+    alive.forEach((z, i) => (totals[z][side] = each + (i < sum - each * alive.length ? 1 : 0)));
   }
 
   const leader = totals.map((t, z): Side | null => {
@@ -430,6 +462,8 @@ export function emit(g: G, ev: Ev) {
     ) {
       deliver(g, subject, ev);
     }
+    // La carta che si è unita a un'altra non è più in gioco, ma sente l'unione.
+    if (ev.type === 'fused' && ev.other && !g.s.units.includes(ev.other)) deliver(g, ev.other, ev);
     deliverHidden(g, ev);
   } finally {
     rt.depth--;
@@ -450,7 +484,7 @@ function removeUnit(g: G, u: Unit) {
 
 export function changePresence(g: G, u: Unit, delta: number, by: Side | null): number {
   if (!inPlay(g, u) || delta === 0) return 0;
-  let d = delta;
+  let d = delta * ampFactor(g, u, delta);
   if (d < 0) d = applyLossGuards(g, u, d, by);
   if (d === 0) return 0;
   u.bonus += d;
@@ -511,6 +545,8 @@ export function canMoveInto(g: G, u: Unit, to: number, by: Side | null): boolean
   if (to === u.zone || to < 0 || to >= CONFIG.zones) return false;
   if (g.s.zones[to].destroyed) return false;
   if (freeSlots(g, u.side, to) <= 0) return false;
+  // «Si gioca e si sposta ovunque»: contano solo i posti liberi.
+  if (fxOf(g, u)?.freeSelf) return true;
   if (threatFx(g, u.zone)?.pins || threatFx(g, to)?.pins) return false;
   for (const p of g.s.units) {
     const fx = fxOf(g, p);
@@ -650,7 +686,7 @@ export function putIntoPlay(
   zone: number,
   code: string,
   runArrive: boolean,
-  opts: { created?: boolean; presMod?: number; muted?: boolean; text?: string } = {},
+  opts: { created?: boolean; presMod?: number; muted?: boolean; text?: string; covered?: boolean } = {},
 ): Unit | null {
   if (isEventCode(g, code)) {
     // Un Evento non resta in gioco: fa il suo effetto (se l'effetto che lo mette in gioco lo permette) e va negli scarti.
@@ -668,6 +704,7 @@ export function putIntoPlay(
   if (opts.created) u.data.created = 1;
   if (opts.muted) u.silenced = true;
   if (opts.text) u.text = opts.text;
+  if (opts.covered) u.data.covered = 1;
   g.s.units.push(u);
   log(g, `{0} entra in gioco nel ${zoneName(zone)}.`, [u], side);
   emit(g, { type: 'arrived', unit: u, zone, side, played: false });
@@ -795,6 +832,7 @@ export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean): boole
   }
   log(g, '{0} si unisce con {1}.', [part, into]);
   emit(g, { type: 'left', unit: part, zone: part.zone, side: part.side, by: into.side });
+  emit(g, { type: 'fused', unit: into, other: part, zone: into.zone, side: into.side, by: into.side, code: part.code ?? undefined });
   if (gain > 0) changePresence(g, into, gain, into.side);
   return true;
 }
@@ -877,6 +915,14 @@ export function changeDeckCard(g: G, side: Side, i: number, dc: number, dp: numb
   list[k].c += dc;
   list[k].p += dp;
   noteTouched(g, side, code);
+  if (dp > 0) emit(g, { type: 'gained', side, code, amount: dp, fromWhere: 'deck', index: i });
+}
+
+/** +N a una carta in mano (anche per «quando questa carta guadagna Influenza» mentre è in mano). */
+export function boostHand(g: G, side: Side, hc: HandCard, n: number) {
+  if (n === 0) return;
+  hc.presMod += n;
+  if (n > 0) emit(g, { type: 'gained', side, code: hc.code, amount: n, fromWhere: 'hand', hid: hc.hid });
 }
 
 /** Toglie dal mazzo la carta in posizione i e restituisce il codice con la sua modifica. */

@@ -1052,6 +1052,33 @@ export const CARDS: CardDef[] = [
       e('give', { target: 'own_random_each', amount: 2 }, { after: 'objective' }),
     ],
     'Sotto il tendone fa ballare orsi e cavalli. Quando la folla è al completo, lancia un fiore a qualcuno in ogni fila.'),
+  c('C97', 'Cucitrice di Stendardi', 'Ogni punto è un omaggio', 'hero', 3, [4, 5, 6, 6, 7, 6, 5, 4, 6, 3, 7, 5], 3, 4,
+    [e('give', { target: 'event_unit', amount: 1 }, { on: 'own_gained', limit: 'turn' })],
+    'Cuce gli stendardi di chi si fa onore in piazza. A ogni vittoria aggiunge un filo d’oro, e la stoffa pesa un po’ di più.'),
+  c('B98', 'Bargello del Pedaggio', 'Quando il ponte è pieno, qualcuno cade', 'villain', 4, [7, 5, 7, 4, 6, 6, 4, 3, 5, 7, 4, 5], 4, 4,
+    [
+      e('give', { target: 'self', amount: 1 }, { on: 'endTurn' }),
+      e('eliminate', { target: 'foe_random_here', weaker: 'yes' }, { on: 'side_full', limit: 'game' }),
+    ],
+    'Ogni sera alza il prezzo del passaggio. Il giorno che i suoi uomini riempiono il ponte, il più debole dall’altra parte finisce nel fiume.'),
+  c('V98', 'Spigolatrice dei Moli', 'Tutto quello che il mare lascia', 'neutral', 2, [4, 6, 5, 5, 5, 7, 7, 4, 5, 4, 5, 6], 2, 2,
+    [e('give', { target: 'self', amount: 1 }, { on: 'own_hand_in', grow: 3 })],
+    'Raccoglie quello che le onde portano sulla banchina. Più cose trova, più occhio ha per quelle preziose.'),
+  c('C98', 'Corriera delle Valli', 'Arriva dove c’è bisogno', 'hero', 3, [5, 8, 5, 5, 6, 6, 5, 4, 5, 5, 5, 6], 3, 3,
+    [
+      e('move_self', { dest: 'ev_zone' }, { on: 'own_play_any', ef: 'arrive' }),
+      e('give', { target: 'self', amount: 2 }, { on: 'own_play_any', ef: 'arrive', link: 'then' }),
+    ],
+    'Porta lettere e notizie da una valle all’altra. Appena qualcuno chiama, è già lì con la borsa a tracolla.'),
+  c('B99', 'Rovesciatrice di Sorti', 'Il primo sarà l’ultimo', 'villain', 3, [4, 5, 4, 6, 6, 6, 7, 6, 7, 3, 4, 6], 3, 2,
+    [e('invert_pres', { target: 'low_all' })],
+    'Gira le carte dei tarocchi al contrario e ride. Chi era già in fondo scopre che si può cadere ancora più in basso.'),
+  c('V99', 'Geometra delle Contrade', 'Le mappe si possono ridisegnare', 'neutral', 3, [4, 5, 5, 7, 6, 7, 5, 4, 5, 3, 7, 4], 2, 3,
+    [e('zones_swap', { which: 'others' })],
+    'Misura le strade con la sua catena di ottone. Quando consegna la nuova pianta, due quartieri si ritrovano scambiati di posto.'),
+  c('C99', 'Ciambellana dei Cancelli', 'Chiude a chiave e non apre più', 'hero', 2, [6, 4, 7, 5, 7, 6, 4, 4, 5, 6, 5, 4], 1, 6,
+    [e('h_play_only', { zones: 'any', toTurn: 3 }), e('o_lock', { who: 'both' })],
+    'Custodisce le chiavi del palazzo fin dal primo mattino. Dopo, i cancelli restano chiusi anche per i suoi.'),
 ];
 
 /** Le squadre del catalogo: le carte che i filtri «della stessa squadra di…» riconoscono insieme. */
