@@ -940,6 +940,30 @@ export const CARDS: CardDef[] = [
       e('give', { target: 'self', amount: 3 }, { link: 'else' }),
     ],
     'Pesa ogni cassa che entra nel fondaco. Se la merce è pregiata la manda avanti, altrimenti se la tiene lui.'),
+  c('C89', 'Scalpellino del Selciato', 'Una pietra per ogni strada', 'hero', 4, [7, 5, 6, 5, 7, 6, 4, 3, 3, 8, 4, 3], 4, 3,
+    [e('summon', { from: 'pick', rs: 'all', cf: 'cost_eq', cn: 1, where: 'others', side: 'own', arrive: 'no', ps: 'keep', pres: 0 })],
+    'Rifà il selciato un rione alla volta. Dove posa una pietra nuova, qualcuno del quartiere viene a dare una mano.'),
+  c('C90', 'Garzona della Fornace', 'Impasta in grande', 'hero', 3, [6, 5, 6, 6, 7, 6, 5, 3, 4, 5, 5, 3], 3, 4,
+    [e('create', { n: 1, filter: 'pick', rs: 'all', ck: 'character', cf: 'cost_eq', cn: 5, costMod: -2, pres: -2 })],
+    'Sforna pagnotte per tutto il quartiere. Ogni tanto dal forno esce qualcosa di troppo grande, e lei lo porta lo stesso.'),
+  c('B90', 'Tagliapietre della Cava', 'Ogni sasso ha il suo prezzo', 'villain', 3, [8, 6, 5, 5, 6, 6, 5, 2, 3, 7, 4, 6], 3, 2,
+    [
+      e('deck_remove', { side: 'own', which: 'top', k: 1, how: 'exile' }),
+      e('create', { n: 2, filter: 'card', code: 'B01', ps: 'from_prev_cost' }, { link: 'then' }),
+    ],
+    'Spacca le pietre della cava e le rivende al peso. Più la pietra è pregiata, più svelti sono i ragazzi che manda a consegnarla.'),
+  c('B91', 'Ingaggiatore delle Bettole', 'Più vinci, più gente arriva', 'villain', 4, [6, 7, 5, 6, 6, 7, 6, 3, 4, 5, 5, 6], 3, 4,
+    [e('summon', { from: 'pick', rs: 'all', cf: 'cost_eq', cn: 1, cg: 'led_starts', where: 'other', side: 'own', arrive: 'no', ps: 'keep', pres: 0 }, { on: 'activate', onCost: 1, onEach: true })],
+    'Gira le bettole in cerca di braccia. Quando la banda vince, chi si fa avanti è sempre più robusto.'),
+  c('V90', 'Merlettaia degli Scampoli', 'Non butta via niente', 'neutral', 2, [3, 5, 4, 7, 6, 7, 6, 4, 6, 3, 5, 4], 2, 3,
+    [e('create', { n: 1, filter: 'pick', rs: 'all', ck: 'character', cf: 'cost_eq', cn: 1, ps: 'ev_amount' }, { on: 'self_gained', limit: 'game' })],
+    'Ogni filo che avanza diventa un merletto. Più la lodano, più grande le viene il lavoro successivo.'),
+  c('V91', 'Lavandaia delle Chiuse', 'Chi si muove, paga meno', 'neutral', 3, [5, 5, 5, 6, 6, 7, 5, 3, 5, 4, 5, 4], 3, 3,
+    [
+      e('create', { n: 2, filter: 'card', code: 'V01', cset: 'zero', cond: 'moved_last' }),
+      e('create', { n: 1, filter: 'card', code: 'V01' }, { link: 'else' }),
+    ],
+    'Lava i panni dove l’acqua corre più svelta. Se qualcuno passa le chiuse di fretta, gli racconta tutto senza farsi pagare.'),
 ];
 
 /** Le squadre del catalogo: le carte che i filtri «della stessa squadra di…» riconoscono insieme. */

@@ -214,6 +214,8 @@ export interface SideState {
   spentAllTurns?: number;
   /** L'ultimo turno chiuso dopo aver speso tutti i Dadi. */
   spentAllLast?: number;
+  /** I turni iniziati mentre conducevi più rioni dell'avversario. */
+  ledStarts?: number;
   /** Quante volte i prossimi Dadi in più di inizio turno vanno persi. */
   cancelBonus?: number;
   /** Influenza tolta in tutto alle carte avversarie. */

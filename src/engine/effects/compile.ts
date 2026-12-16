@@ -12,7 +12,8 @@ import { condKey, isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMEN
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
 export function usesPrev(spec: EffectSpec): boolean {
   return (
-    Object.values(spec.params ?? {}).some((v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|'))) || specConds(spec).some(isPrevKey)
+    Object.values(spec.params ?? {}).some((v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|') || v === 'from_prev_cost' || v === 'from_prev_pres')) ||
+    specConds(spec).some(isPrevKey)
   );
 }
 
@@ -205,7 +206,7 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
   }
   for (let i = 0; i < effects.length; i++) {
     if (usesPrev(effects[i]) && effects[i].link !== 'then')
-      return `Effetto ${i + 1}: «la stessa carta» e «se la carta colpita…» valgono solo in un effetto legato con «Se lo fai».`;
+      return `Effetto ${i + 1}: «la stessa carta», «se la carta colpita…» e i valori presi dalla carta colpita prima valgono solo in un effetto legato con «Se lo fai».`;
   }
   const moments = effects.map(specMoment);
   if (moments.filter((m) => m === 'objective').length > 1) return 'Al massimo un Obiettivo per carta.';

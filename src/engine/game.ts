@@ -170,6 +170,11 @@ export function startTurn(g: G) {
     const t = s.threats[s.turn - 1];
     log(g, `${W.threat} nel ${zoneName(s.turn - 1)}: ${t.name}.`);
   }
+  // Chi comincia il turno in vantaggio (conduce più rioni): per «turno iniziato in vantaggio».
+  const lead = computeBoard(g);
+  for (const side of [0, 1] as Side[]) {
+    if (leadCount(lead, side) > leadCount(lead, side === 0 ? 1 : 0)) s.sides[side].ledStarts = (s.sides[side].ledStarts ?? 0) + 1;
+  }
   for (const side of [0, 1] as Side[]) {
     const sd = s.sides[side];
     drawCard(g, side, true);

@@ -344,6 +344,8 @@ const PLACE_WHERE: [string, string][] = [
   ['center', 'nel rione centrale'],
   ['weakest', `nel rione dove hai meno ${W.pres}`],
 ];
+/** Dove si mette in gioco una carta: un rione, oppure una per ogni rione indicato. */
+const SUMMON_WHERE: [string, string][] = [...PLACE_WHERE, ['others', 'in ogni altro rione'], ['all', 'in ogni rione']];
 /** I rioni per «where» dal punto di vista di self (per side): un rione solo, oppure tutti quelli indicati. */
 function placeZones(g: G, self: Unit, side: Side, where: string): number[] {
   const all = [0, 1, 2].filter((z) => !g.s.zones[z]?.destroyed);
@@ -887,6 +889,122 @@ const ARRIVE_OPTS = o([
 const arriveText = (p: P, pl: boolean) =>
   str(p, 'arrive') === 'yes' ? (pl ? "con i loro «All'arrivo»" : "con il suo «All'arrivo»") : pl ? "senza i loro «All'arrivo»" : "senza il suo «All'arrivo»";
 
+// ---------- Carte create (in mano o in gioco) ----------
+
+/** «Una carta a caso»: dalla riserva della partita o da tutto il catalogo. */
+const RANDOM_SOURCES = o([['pool', 'della riserva'], ['all', 'di tutto il catalogo']]);
+/** Le scelte a caso di «Crea carte in mano» che pescano dalla riserva (o dal catalogo). */
+const RANDOM_CREATE = ['any', 'cheap', 'costly', 'faction', 'pick'];
+/** I filtri per le carte a caso: quelli delle carte fuori dal tabellone (senza «create»). */
+const RANDOM_FILTERS = TARGET_FILTERS.filter((f) => CODE_FILTER_KEYS.includes(f.v) && f.v !== 'created');
+/** «Con un filtro»: che tipo di carta, quale filtro, il suo N e se N cresce con un conteggio. */
+const RANDOM_PARAMS = (show: (p: P) => boolean, kinds: boolean): ParamDef[] => [
+  ...(kinds ? [{ ...en('ck', 'Che tipo', o([['any', 'personaggi ed Eventi'], ['character', 'solo personaggi'], ['event', 'solo Eventi']])), showIf: show }] : []),
+  { ...en('cf', 'Solo carte…', RANDOM_FILTERS, 'cost_eq'), showIf: show },
+  { ...int('cn', 'N del filtro', 0, 12, 2), showIf: (p) => show(p) && FILTER_N.includes(str(p, 'cf')) },
+  {
+    ...en('cg', 'N cresce di 1 per ogni…', [{ v: 'none', label: 'non cresce' }, ...ACT_COUNTS.filter((c) => c.v !== 'pick')], 'none'),
+    showIf: (p) => show(p) && FILTER_N.includes(str(p, 'cf')),
+  },
+];
+/** L'Influenza scritta della carta creata: com'è, o presa da un'altra carta. */
+const PRES_FROM = o([
+  ['keep', "com'è scritta"],
+  ['ev_pres', "la stessa della carta dell'innesco"],
+  ['ev_amount', "in più quanta ne ha guadagnata (o persa) la carta dell'innesco"],
+  ['from_prev_cost', "uguale al Costo della carta colpita dall'effetto prima"],
+  ['from_prev_pres', "uguale all'Influenza scritta della carta colpita dall'effetto prima"],
+]);
+const PRES_PARAMS = (): ParamDef[] => [en('ps', `${W.pres} della carta`, PRES_FROM, 'keep'), int('pres', `${W.pres} in più (o in meno)`, -3, 4, 0)];
+
+function randomBase(g: G, p: P): string[] {
+  return str(p, 'rs') === 'all' ? Object.keys(g.db.cards) : g.s.pool;
+}
+/** Le carte fra cui scegliere a caso, con il filtro (characters: solo personaggi, per metterle in gioco). */
+function randomCodes(g: G, self: Unit, p: P, characters: boolean): string[] {
+  const cg = str(p, 'cg');
+  const n = num(p, 'cn') + (cg && cg !== 'none' ? count(g, self, cg) : 0);
+  const ck = characters ? 'character' : str(p, 'ck') || 'any';
+  const cf = str(p, 'cf') || 'none';
+  return randomBase(g, p).filter((code) => {
+    const c = g.db.cards[code];
+    if (!c) return false;
+    if (ck === 'character' && c.kind === 'event') return false;
+    if (ck === 'event' && c.kind !== 'event') return false;
+    return codePasses(g, code, cf, n);
+  });
+}
+/** «una carta», «2 personaggi», «un Evento». */
+function randomNoun(p: P, n: number, characters: boolean): string {
+  const ck = characters ? 'character' : str(p, 'ck');
+  if (ck === 'character') return n === 1 ? 'un personaggio' : `${n} personaggi`;
+  if (ck === 'event') return n === 1 ? 'un Evento' : `${n} Eventi`;
+  return n === 1 ? 'una carta' : `${n} carte`;
+}
+/** « con Costo 2», « con Costo 1 (il numero cresce di 1 per ogni …)». */
+function randomFilterText(p: P, plural: boolean): string {
+  const cf = str(p, 'cf');
+  if (!cf || cf === 'none') return '';
+  const cg = str(p, 'cg');
+  const grow = cg && cg !== 'none' && FILTER_N.includes(cf) ? ` (il numero cresce di 1 per ogni ${countLabel(cg)})` : '';
+  return ` ${filterPhrase(cf, num(p, 'cn'), plural)}${grow}`;
+}
+/** « con l'Influenza della carta dell'innesco» e simili. */
+function presFromText(p: P): string {
+  switch (str(p, 'ps')) {
+    case 'ev_pres':
+      return `, con la stessa ${W.pres} di quella carta`;
+    case 'ev_amount':
+      return `, con altrettanta ${W.pres} in più`;
+    case 'from_prev_cost':
+      return `, con ${W.pres} scritta uguale al Costo della carta colpita dall'effetto prima`;
+    case 'from_prev_pres':
+      return `, con ${W.pres} scritta uguale a quella della carta colpita dall'effetto prima`;
+  }
+  return '';
+}
+/** « (costa 2 in meno, −2 Influenza)»: le modifiche delle carte create in mano. */
+function newCardMods(p: P, plural: boolean): string {
+  const parts: string[] = [];
+  if (str(p, 'cset') === 'zero') parts.push(`${plural ? 'costano' : 'costa'} 0`);
+  else if (num(p, 'costMod') < 0) parts.push(`${plural ? 'costano' : 'costa'} ${-num(p, 'costMod')} in meno`);
+  if (num(p, 'pres') !== 0) parts.push(`${signed(num(p, 'pres'))} ${W.pres}`);
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+/** Quanta Influenza in più (o in meno) ha la carta creata rispetto a quella scritta (mai sotto 0). */
+function newCardPres(g: G, p: P, code: string, ev?: Ev): number {
+  const c = g.db.cards[code];
+  if (!c) return 0;
+  let mod = num(p, 'pres');
+  const prev = () => g.rt.prev.map((h) => (h.code ? g.db.cards[h.code] : undefined)).find((x) => !!x);
+  switch (str(p, 'ps')) {
+    case 'ev_pres': {
+      const v = ev?.pres ?? (ev?.unit ? (computeBoard(g).pres.get(ev.unit.uid) ?? baseOf(g, ev.unit)) : undefined);
+      if (v !== undefined) mod += v - c.presence;
+      break;
+    }
+    case 'ev_amount':
+      mod += ev?.type === 'lost' ? -(ev.amount ?? 0) : (ev?.amount ?? 0);
+      break;
+    case 'from_prev_cost': {
+      const h = prev();
+      if (h) mod += h.cost - c.presence;
+      break;
+    }
+    case 'from_prev_pres': {
+      const h = prev();
+      if (h) mod += h.presence - c.presence;
+      break;
+    }
+  }
+  return Math.max(mod, -c.presence);
+}
+/** Costo e Influenza di una carta creata in mano. */
+function newCardHandMods(g: G, p: P, code: string, ev?: Ev): { costMod: number; presMod: number } {
+  const c = g.db.cards[code];
+  return { costMod: str(p, 'cset') === 'zero' ? -(c?.cost ?? 0) : num(p, 'costMod'), presMod: newCardPres(g, p, code, ev) };
+}
+
 /** «Mette in gioco dalla mano o dal mazzo»: quale carta. */
 const PUT_WHICH: [string, string][] = [
   ['costly', 'la più costosa'],
@@ -1228,36 +1346,42 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['cheap', 'di Costo 2 o meno'],
           ['costly', 'di Costo 4 o più'],
           ['faction', 'della sua fazione'],
+          ['pick', 'a caso, con un filtro (scegli sotto)'],
           ['card', 'una carta precisa'],
           ['team', 'della squadra di una carta precisa'],
           ['opening', 'copie della tua mano iniziale'],
         ]),
       ),
       cardParam((p) => str(p, 'filter') === 'card' || str(p, 'filter') === 'team'),
-      int('costMod', 'Modifica al Costo', -2, 0, 0),
+      { ...en('rs', 'Fra quali carte', RANDOM_SOURCES), showIf: (p) => RANDOM_CREATE.includes(str(p, 'filter')) },
+      ...RANDOM_PARAMS((p) => str(p, 'filter') === 'pick', true),
+      { ...en('cset', 'Costo', o([['mod', "com'è scritto (con la modifica sotto)"], ['zero', '0']])) },
+      { ...int('costMod', 'Modifica al Costo', -2, 0, 0), showIf: (p) => str(p, 'cset') !== 'zero' },
+      ...PRES_PARAMS(),
     ],
     text: (p) => {
       const n = num(p, 'n');
-      const f = { any: '', cheap: ' di Costo 2 o meno', costly: ' di Costo 4 o più', faction: ' della sua fazione' }[str(p, 'filter')] ?? '';
-      const c = num(p, 'costMod') < 0 ? ` (${n === 1 ? 'costa' : 'costano'} ${-num(p, 'costMod')} in meno)` : '';
-      if (str(p, 'filter') === 'card') return `Aggiunge alla tua mano ${copiesOf(n, str(p, 'code'))}${c}.`;
-      if (str(p, 'filter') === 'team') return `Aggiunge alla tua mano ${n === 1 ? 'una carta' : `${n} carte`} a caso della stessa squadra di ${cardName(str(p, 'code'))}${c}.`;
-      if (str(p, 'filter') === 'opening') {
-        const k = num(p, 'costMod') < 0 ? ` (costano ${-num(p, 'costMod')} in meno)` : '';
-        return `Aggiunge alla tua mano una copia di ogni carta della tua mano iniziale${k}.`;
-      }
-      return `Aggiunge alla tua mano ${n === 1 ? 'una carta' : `${n} carte`} a caso della riserva${f}${c}.`;
-    },
-    act: (p) => (g, self) => {
       const f = str(p, 'filter');
+      const extra = `${presFromText(p)}${newCardMods(p, f === 'opening' || n > 1)}`;
+      if (f === 'card') return `Aggiunge alla tua mano ${copiesOf(n, str(p, 'code'))}${extra}.`;
+      if (f === 'team') return `Aggiunge alla tua mano ${n === 1 ? 'una carta' : `${n} carte`} a caso della stessa squadra di ${cardName(str(p, 'code'))}${extra}.`;
+      if (f === 'opening') return `Aggiunge alla tua mano una copia di ogni carta della tua mano iniziale${extra}.`;
+      const src = str(p, 'rs') === 'all' ? 'del catalogo' : 'della riserva';
+      if (f === 'pick') return `Aggiunge alla tua mano ${randomNoun(p, n, false)} a caso ${src}${randomFilterText(p, n > 1)}${extra}.`;
+      const ff = { any: '', cheap: ' di Costo 2 o meno', costly: ' di Costo 4 o più', faction: ' della sua fazione' }[f] ?? '';
+      return `Aggiunge alla tua mano ${n === 1 ? 'una carta' : `${n} carte`} a caso ${src}${ff}${extra}.`;
+    },
+    act: (p) => (g, self, ev) => {
+      const f = str(p, 'filter');
+      const give = (code: string) => addToHand(g, self.side, code, { ...newCardHandMods(g, p, code, ev), created: true });
       if (f === 'card') {
         const code = str(p, 'code');
         if (!g.db.cards[code]) return;
-        for (let i = 0; i < num(p, 'n'); i++) addToHand(g, self.side, code, { costMod: num(p, 'costMod'), created: true });
+        for (let i = 0; i < num(p, 'n'); i++) give(code);
         return;
       }
       if (f === 'opening') {
-        for (const code of g.s.sides[self.side].opening ?? []) if (g.db.cards[code]) addToHand(g, self.side, code, { costMod: num(p, 'costMod'), created: true });
+        for (const code of g.s.sides[self.side].opening ?? []) if (g.db.cards[code]) give(code);
         return;
       }
       if (f === 'team') {
@@ -1266,21 +1390,24 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         const mates = team ? Object.keys(g.db.cards).filter((code) => teamOf(g, code) === team) : [];
         for (let i = 0; i < num(p, 'n'); i++) {
           const code = atRandom(g, mates);
-          if (code) addToHand(g, self.side, code, { costMod: num(p, 'costMod'), created: true });
+          if (code) give(code);
         }
         return;
       }
       const fac = self.code ? card(g, self.code).faction : null;
-      const list = g.s.pool.filter((code) => {
-        const c = card(g, code);
-        if (f === 'cheap') return c.cost <= 2;
-        if (f === 'costly') return c.cost >= 4;
-        if (f === 'faction') return c.faction === fac;
-        return true;
-      });
+      const list =
+        f === 'pick'
+          ? randomCodes(g, self, p, false)
+          : randomBase(g, p).filter((code) => {
+              const c = card(g, code);
+              if (f === 'cheap') return c.cost <= 2;
+              if (f === 'costly') return c.cost >= 4;
+              if (f === 'faction') return c.faction === fac;
+              return true;
+            });
       for (let i = 0; i < num(p, 'n'); i++) {
         const code = atRandom(g, list);
-        if (code) addToHand(g, self.side, code, { costMod: num(p, 'costMod'), created: true });
+        if (code) give(code);
       }
     },
   },
@@ -1809,59 +1936,91 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['deck_costliest', 'la carta più costosa del tuo mazzo'],
           ['foe_deck_cheapest', "la carta più economica del mazzo dell'avversario (dalla tua parte)"],
           ['card', 'una carta precisa (creata)'],
+          ['pick', 'un personaggio a caso, con un filtro (creato; scegli sotto)'],
         ]),
       ),
       cardParam((p) => str(p, 'from') === 'card'),
-      en('where', 'Dove', o(PLACE_WHERE)),
+      { ...en('rs', 'Fra quali carte', RANDOM_SOURCES), showIf: (p) => str(p, 'from') === 'pick' },
+      ...RANDOM_PARAMS((p) => str(p, 'from') === 'pick', false),
+      en('where', 'Dove', o(SUMMON_WHERE)),
+      en('side', 'Da che parte', o([['own', 'dalla tua parte'], ['foe', "dalla parte dell'avversario"]])),
+      en('arrive', "«All'arrivo»", ARRIVE_OPTS),
+      ...PRES_PARAMS(),
     ],
-    text: (p) =>
-      `Mette in gioco ${Object.fromEntries(PLACE_WHERE)[str(p, 'where')]} ${str(p, 'from') === 'card' ? cardName(str(p, 'code')) : { deck_cheapest: 'la carta più economica del tuo mazzo', deck_random: 'una carta a caso del tuo mazzo', eliminated: "l'ultima tua carta eliminata", discard: "l'ultima carta dei tuoi scarti", deck_top: 'la carta in cima al tuo mazzo', deck_costliest: 'la carta più costosa del tuo mazzo', foe_deck_cheapest: "la carta più economica del mazzo dell'avversario" }[str(p, 'from')]}, senza il suo «All'arrivo».`,
-    act: (p) => (g, self) => {
+    text: (p) => {
+      const from = str(p, 'from');
+      const src = str(p, 'rs') === 'all' ? 'del catalogo' : 'della riserva';
+      const what =
+        from === 'card'
+          ? cardName(str(p, 'code'))
+          : from === 'pick'
+            ? `un personaggio a caso ${src}${randomFilterText(p, false)}`
+            : {
+                deck_cheapest: 'la carta più economica del tuo mazzo',
+                deck_random: 'una carta a caso del tuo mazzo',
+                eliminated: "l'ultima tua carta eliminata",
+                discard: "l'ultima carta dei tuoi scarti",
+                deck_top: 'la carta in cima al tuo mazzo',
+                deck_costliest: 'la carta più costosa del tuo mazzo',
+                foe_deck_cheapest: "la carta più economica del mazzo dell'avversario",
+              }[from];
+      const side = str(p, 'side') === 'foe' ? " dalla parte dell'avversario" : '';
+      const pres = num(p, 'pres') !== 0 ? `, con ${signed(num(p, 'pres'))} ${W.pres}` : '';
+      return `Mette in gioco ${Object.fromEntries(SUMMON_WHERE)[str(p, 'where')]} ${what}${side}${presFromText(p)}${pres}, ${arriveText(p, false)}.`;
+    },
+    act: (p) => (g, self, ev) => {
       const sd = g.s.sides[self.side];
-      const [z] = placeZones(g, self, self.side, str(p, 'where'));
-      if (z === undefined || freeSlots(g, self.side, z) <= 0) return;
-      let code: string | undefined;
-      let presMod = 0;
-      let created = false;
-      // Dal mazzo: la carta esce con le sue modifiche.
-      const fromDeck = (side: Side, i: number) => {
-        if (i < 0 || i >= g.s.sides[side].deck.length) return;
-        const t = takeFromDeck(g, side, i);
-        code = t.code;
-        presMod = t.p;
-      };
-      const best = (deck: string[], score: (c: string) => number) =>
-        deck.reduce((bi, c, i) => (bi < 0 || score(c) > score(deck[bi]) ? i : bi), -1);
-      switch (str(p, 'from')) {
-        case 'deck_cheapest':
-          fromDeck(self.side, best(sd.deck, (c) => -card(g, c).cost));
-          break;
-        case 'deck_random':
-          if (sd.deck.length) fromDeck(self.side, Math.floor(rand(g) * sd.deck.length));
-          break;
-        case 'deck_top':
-          fromDeck(self.side, 0);
-          break;
-        case 'deck_costliest':
-          fromDeck(self.side, best(sd.deck, (c) => card(g, c).cost));
-          break;
-        case 'foe_deck_cheapest': {
-          const fdeck = g.s.sides[other(self.side)].deck;
-          fromDeck(other(self.side), best(fdeck, (c) => -card(g, c).cost));
-          break;
+      const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
+      const arrive = str(p, 'arrive') === 'yes';
+      for (const z of placeZones(g, self, side, str(p, 'where'))) {
+        if (freeSlots(g, side, z) <= 0) continue;
+        let code: string | undefined;
+        let presMod = 0;
+        let created = false;
+        // Dal mazzo: la carta esce con le sue modifiche.
+        const fromDeck = (from: Side, i: number) => {
+          if (i < 0 || i >= g.s.sides[from].deck.length) return;
+          const t = takeFromDeck(g, from, i);
+          code = t.code;
+          presMod = t.p;
+        };
+        const best = (deck: string[], score: (c: string) => number) =>
+          deck.reduce((bi, c, i) => (bi < 0 || score(c) > score(deck[bi]) ? i : bi), -1);
+        switch (str(p, 'from')) {
+          case 'deck_cheapest':
+            fromDeck(self.side, best(sd.deck, (c) => -card(g, c).cost));
+            break;
+          case 'deck_random':
+            if (sd.deck.length) fromDeck(self.side, Math.floor(rand(g) * sd.deck.length));
+            break;
+          case 'deck_top':
+            fromDeck(self.side, 0);
+            break;
+          case 'deck_costliest':
+            fromDeck(self.side, best(sd.deck, (c) => card(g, c).cost));
+            break;
+          case 'foe_deck_cheapest': {
+            const fdeck = g.s.sides[other(self.side)].deck;
+            fromDeck(other(self.side), best(fdeck, (c) => -card(g, c).cost));
+            break;
+          }
+          case 'card':
+            if (g.db.cards[str(p, 'code')]) code = str(p, 'code');
+            created = true;
+            break;
+          case 'pick':
+            code = atRandom(g, randomCodes(g, self, p, true));
+            created = true;
+            break;
+          case 'eliminated':
+            code = sd.eliminated.pop();
+            break;
+          case 'discard':
+            code = sd.discard.pop();
+            break;
         }
-        case 'card':
-          if (g.db.cards[str(p, 'code')]) code = str(p, 'code');
-          created = true;
-          break;
-        case 'eliminated':
-          code = sd.eliminated.pop();
-          break;
-        case 'discard':
-          code = sd.discard.pop();
-          break;
+        if (code) putIntoPlay(g, side, z, code, arrive, { presMod: presMod + newCardPres(g, p, code, ev), created });
       }
-      if (code) putIntoPlay(g, self.side, z, code, false, { presMod, created });
     },
   },
 ];

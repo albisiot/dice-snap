@@ -332,6 +332,13 @@ export function Guide({ compact }: { compact?: boolean }) {
             Ronda»». «Cambia la prossima carta» vale anche per le carte di questo turno non ancora svelate: funziona solo se ti sveli prima.
           </li>
           <li>
+            <b>Carte create</b>: «Crea carte in mano» e «Mette in gioco una carta» possono scegliere a caso con un filtro (per esempio «con Costo
+            2»), dalla riserva della partita o da tutto il catalogo, e il numero del filtro può crescere con un conteggio. Le carte create possono
+            costare 0 o avere {W.pres} in più o in meno, oppure la stessa {W.pres} della carta dell'innesco (quella scartata, per esempio) o del
+            Costo della carta colpita dall'effetto prima (con «Se lo fai»). «Mette in gioco una carta» può metterne una in ogni rione, dalla
+            parte dell'avversario o con il suo «All'arrivo».
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

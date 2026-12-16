@@ -885,6 +885,7 @@ export const CMP_COUNTS: (Opt & { one?: boolean })[] = [
   { v: 'created_any', label: 'le tue altre carte create in gioco (pedine comprese)' },
   { v: 'own_front', label: 'le tue carte in prima linea' },
   { v: 'zones_led', label: 'i rioni che conduci' },
+  { v: 'led_starts', label: "i turni iniziati conducendo più rioni dell'avversario" },
   { v: 'empty_zones', label: 'i rioni senza carte tue' },
   { v: 'diff_costs', label: 'i Costi diversi fra le tue carte in gioco' },
   { v: 'played_turn', label: 'le altre carte che hai giocato in questo turno' },
@@ -1184,6 +1185,7 @@ export const COUNTS: Opt[] = [
   { v: 'foe_elim', label: 'carta avversaria che hai eliminato' },
   { v: 'discard', label: 'carta nei tuoi scarti' },
   { v: 'zones_led', label: 'rione che conduci' },
+  { v: 'led_starts', label: "turno iniziato conducendo più rioni dell'avversario" },
   { v: 'zones_full', label: 'rione pieno da entrambe le parti' },
   { v: 'tokens', label: 'pedina in gioco' },
   { v: 'own_tokens', label: 'tua pedina in gioco' },
@@ -1360,6 +1362,8 @@ export function count(g: G, self: Unit, key: string): number {
       return s.sides[mine].discard.length;
     case 'zones_led':
       return baseLeaders(g).filter((l) => l === mine).length;
+    case 'led_starts':
+      return s.sides[mine].ledStarts ?? 0;
     case 'zones_full': {
       let n = 0;
       for (let i = 0; i < CONFIG.zones; i++) if (freeSlots(g, 0, i) <= 0 && freeSlots(g, 1, i) <= 0) n++;
