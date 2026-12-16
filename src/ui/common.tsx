@@ -309,6 +309,7 @@ export function BigCard({ card, threat, extra }: { card: CardDef; threat?: Threa
         <div className="grow">
           <h3>{card.name}</h3>
           <div className="muted small">{card.epithet}</div>
+          {card.team && <div className="small">Squadra: {card.team}</div>}
           <div className="row wrap" style={{ marginTop: 6, gap: 6 }}>
             <span className="chip" style={{ borderColor: FACTION_COLOR[card.faction] }}>
               {FACTION_ONE[card.faction]}

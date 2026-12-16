@@ -39,6 +39,8 @@ export interface EffectSpec {
   ef?: string;
   /** Il numero N del filtro sull'evento. */
   en?: number;
+  /** La carta del filtro sull'evento, per «con il nome di…» e «della stessa squadra di…». */
+  ec?: string;
   after?: 'objective';
   /**
    * Legame con l'effetto prima (stesso momento): «then» = se lo fai, «else» = altrimenti,
@@ -60,6 +62,8 @@ export interface CardDef {
   presence: number;
   effects: EffectSpec[];
   lore: string;
+  /** La squadra (facoltativa): un nome che più carte possono avere in comune, per i filtri «della stessa squadra di…». */
+  team?: string;
   /** «event»: un Evento. Quando lo giochi fa il suo effetto nel rione scelto e va negli scarti: niente posto, niente Influenza. */
   kind?: 'event';
 }

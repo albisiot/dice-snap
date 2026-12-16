@@ -14,6 +14,16 @@ export interface CardOverride {
   effects?: EffectSpec[];
   /** «event» per farne un Evento, «character» per tornare personaggio. */
   kind?: 'event' | 'character';
+  /** La squadra; '' la toglie. */
+  team?: string;
+}
+
+/** Una squadra scritta bene (spazi ripuliti, al massimo 24 caratteri, niente caratteri di controllo); null se non va. */
+export function cleanTeam(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.trim().replace(/\s+/g, ' ');
+  // eslint-disable-next-line no-control-regex
+  return t.length <= 24 && !/[\u0000-\u001f\u007f]/.test(t) ? t : null;
 }
 
 export type Overrides = Record<string, CardOverride>;
@@ -57,6 +67,14 @@ export function applyOverridesWith(known: ReadonlySet<string> | undefined, base:
         const effErr = validateEffects(o.effects, out.kind, known);
         if (effErr) errors.push(`${c.code}: ${effErr}`);
         else out = { ...out, effects: structuredClone(o.effects) };
+      }
+      if (o.team !== undefined) {
+        const team = cleanTeam(o.team);
+        if (team === null) errors.push(`${c.code}: squadra non valida.`);
+        else {
+          const { team: _old, ...rest } = out;
+          out = team ? { ...rest, team } : rest;
+        }
       }
     }
     return out;

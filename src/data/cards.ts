@@ -917,4 +917,31 @@ export const CARDS: CardDef[] = [
   c('V87', 'Mugnaia dell’Alba', 'Niente va sprecato', 'neutral', 2, [6, 5, 6, 5, 7, 6, 5, 3, 4, 4, 5, 3], 2, 2,
     [e('give', { target: 'self', amount: 3, cond: 'spent_all_last' })],
     'Macina prima che sorga il sole e non butta un chicco. Se ieri hai usato tutto, oggi il pane è più grande.'),
+  // Carte non ancora svelate, Costo N o N+1, nomi e squadre, la carta colpita prima con «Altrimenti», «ogni giocatore».
+  c('C87', 'Caporale della Ronda', 'Chiama i suoi a raccolta', 'hero', 3, [7, 6, 7, 5, 7, 6, 4, 2, 3, 8, 4, 3], 3, 3,
+    [e('create', { filter: 'team', code: 'C02', n: 2 })],
+    'Fischia due volte sotto le finestre della caserma. Qualcuno della ronda scende sempre, anche a notte fonda.'),
+  c('C88', 'Maestro dei Lampioni', 'Ogni luce al suo posto', 'hero', 3, [5, 5, 6, 6, 7, 7, 5, 3, 4, 4, 5, 3], 3, 3,
+    [e('create', { filter: 'card', code: 'C01', n: 1 }), e('o_buff', { scope: 'all', filter: 'all', amount: 2, tf: 'named', tfc: 'C01' })],
+    'Ha insegnato il mestiere a tutte le lampionaie del quartiere. Quando lui passa, ogni fiamma si alza un poco.'),
+  c('B88', 'Origliatrice del Vicolo Cieco', 'Sa tutto prima degli altri', 'villain', 3, [4, 7, 5, 7, 6, 8, 6, 3, 4, 4, 5, 7], 3, 4,
+    [e('next_card', { who: 'foe', mode: 'silence', scope: 'here', span: 'now' })],
+    'Ascolta dietro le porte e arriva sempre un attimo prima. Quando gli altri parlano, il bello è già finito.'),
+  c('B89', 'Prestatore Prodigo', 'Sconti per tutti, anche per te', 'villain', 4, [5, 4, 6, 7, 7, 6, 5, 3, 5, 4, 6, 5], 5, 8,
+    [e('hand_cost', { which: 'random', side: 'each', delta: -1, dur: 'perm', each: 'diff_costs' })],
+    'Presta a chiunque, senza guardare in faccia. Chi ha più roba in vetrina ottiene lo sconto più grosso.'),
+  c('V88', 'Mercante di Mezza Misura', 'Né troppo, né troppo poco', 'neutral', 4, [5, 5, 6, 7, 7, 7, 5, 3, 5, 4, 6, 4], 5, 6,
+    [e('put_from', { src: 'hand', which: 'costly', n: 1, hf: 'cost_pair', hn: 3, where: 'other' })],
+    'Non tratta le merci più care né le più povere. Le vie di mezzo, dice, si vendono in un altro mercato.'),
+  c('V89', 'Pesatore del Fondaco', 'Sulla bilancia, tutto torna', 'neutral', 3, [5, 4, 6, 7, 6, 7, 5, 3, 4, 4, 6, 3], 3, 3,
+    [
+      e('deck_remove', { side: 'own', which: 'top', k: 1, how: 'exile' }),
+      e('charge_next', { n: 2, cond: 'count_cmp', qk: 'prev_cost', qc: 'ge', qn: 4 }, { link: 'then' }),
+      e('give', { target: 'self', amount: 3 }, { link: 'else' }),
+    ],
+    'Pesa ogni cassa che entra nel fondaco. Se la merce è pregiata la manda avanti, altrimenti se la tiene lui.'),
 ];
+
+/** Le squadre del catalogo: le carte che i filtri «della stessa squadra di…» riconoscono insieme. */
+const TEAMS: Record<string, string> = { C02: 'La Ronda', C09: 'La Ronda', C34: 'La Ronda', C46: 'La Ronda', C87: 'La Ronda' };
+for (const card of CARDS) if (TEAMS[card.code]) card.team = TEAMS[card.code];

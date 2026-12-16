@@ -7,7 +7,7 @@ import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type CardOverride, type Over
 import { CUSTOM_LIMITS, MAX_CUSTOM, blankCard, checkCustomCard, cleanIncoming, customFor, customRefs, nextCustomCode, uniqueName, usersOf, type MergeResult } from '../data/custom';
 import { CONFIG } from '../engine/config';
 import { EVENT_ARRIVE, EVENT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
-import { EVENT_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
+import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
 import { DRAW_ACTIONS, GS_ACTIONS, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
 import { familyOf } from '../engine/core';
@@ -29,6 +29,7 @@ interface EditEffect {
   /** Filtro sulla carta dell'innesco (solo per le reazioni). */
   ef: string;
   en: number;
+  ec: string;
   /** Legame con l'effetto prima: 'none', 'then', 'else', 'or'. */
   link: string;
   /** Per le reazioni: 'none', 'turn' (una volta per turno), 'game' (una volta per partita). */
@@ -68,6 +69,7 @@ function fromSpec(spec: EffectSpec): EditEffect {
     after: spec.after === 'objective',
     ef: spec.ef ?? 'none',
     en: spec.en ?? 3,
+    ec: spec.ec ?? CARDS[0].code,
     link: spec.link ?? 'none',
     limit: spec.limit ?? 'none',
   };
@@ -83,6 +85,7 @@ function toSpec(ed: EditEffect): EffectSpec {
     if (ed.moment === 'react' && ed.ef !== 'none' && TRIGGERS.find((tr) => tr.v === ed.trigger)?.filterable) {
       spec.ef = ed.ef;
       if (FILTER_N.includes(ed.ef)) spec.en = ed.en;
+      if (CARD_FILTERS.includes(ed.ef)) spec.ec = ed.ec;
     }
     if (ed.moment === 'react' && (ed.limit === 'turn' || ed.limit === 'game')) spec.limit = ed.limit;
     if (ed.moment === 'activate') {
@@ -101,8 +104,8 @@ function toSpecs(effects: EditEffect[]): EffectSpec[] {
     const spec = toSpec(ed);
     const prev = out[i - 1];
     if (i > 0 && ed.link !== 'none' && prev && TEMPLATES[ed.template]?.act) {
-      for (const k of ['on', 'ef', 'en', 'onCost', 'onEach', 'after', 'limit'] as const) delete spec[k];
-      for (const k of ['on', 'ef', 'en', 'onCost', 'onEach', 'after', 'limit'] as const) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
+      for (const k of ['on', 'ef', 'en', 'ec', 'onCost', 'onEach', 'after', 'limit'] as const) delete spec[k];
+      for (const k of ['on', 'ef', 'en', 'ec', 'onCost', 'onEach', 'after', 'limit'] as const) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
       spec.link = ed.link as EffectSpec['link'];
     }
     out.push(spec);
@@ -114,7 +117,7 @@ const isLinked = (effects: EditEffect[], i: number) => i > 0 && effects[i].link 
 
 function newEffect(): EditEffect {
   const t = TEMPLATES.give;
-  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, link: 'none', limit: 'none' };
+  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, ec: CARDS[0].code, link: 'none', limit: 'none' };
 }
 
 export function Editor({
@@ -487,6 +490,9 @@ function CardForm({
   const [rarity, setRarity] = useState<Rarity>(card.rarity);
   const [stats, setStats] = useState<Stats>({ ...card.stats });
   const [lore, setLore] = useState(card.lore);
+  const [team, setTeam] = useState(card.team ?? '');
+  const teamV = team.trim().replace(/\s+/g, ' ');
+  const teams = useMemo(() => [...new Set(allCards.map((c) => c.team).filter((t): t is string => !!t))].sort((a, b) => a.localeCompare(b, 'it')), [allCards]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [cost, setCost] = useState(card.cost);
   const [presence, setPresence] = useState(card.presence);
@@ -495,9 +501,12 @@ function CardForm({
   const specs = toSpecs(effects);
   const kind = isEvent ? ('event' as const) : undefined;
   const pres = isEvent ? 0 : presence;
-  const { kind: _k, ...plain } = card;
+  const { kind: _k, team: _t, ...plain } = card;
+  const teamPart = teamV ? { team: teamV } : {};
   const identity = isCustom ? { name: name.trim(), epithet: epithet.trim(), faction, rarity, stats, lore: lore.trim() } : {};
-  const preview: CardDef = isEvent ? { ...plain, ...identity, kind: 'event', cost, presence: 0, effects: specs } : { ...plain, ...identity, cost, presence, effects: specs };
+  const preview: CardDef = isEvent
+    ? { ...plain, ...identity, ...teamPart, kind: 'event', cost, presence: 0, effects: specs }
+    : { ...plain, ...identity, ...teamPart, cost, presence, effects: specs };
   const otherNames = useMemo(() => allCards.filter((c) => c.code !== card.code).map((c) => c.name), [allCards, card.code]);
   const usedBy = useMemo(() => (isCustom ? usersOf(card.code, allCards) : []), [isCustom, allCards, card.code]);
   const error = isCustom ? checkCustomCard(preview, { names: otherNames }).error : (validateCardNumbers(cost, pres, kind) ?? validateEffects(specs, kind));
@@ -509,6 +518,7 @@ function CardForm({
     }
     const o: CardOverride = { cost, presence: pres, effects: specs };
     if (isEvent !== (original.kind === 'event')) o.kind = isEvent ? 'event' : 'character';
+    if (teamV !== (original.team ?? '')) o.team = teamV;
     onSave(o);
   };
   const moments = isEvent ? MOMENT_ORDER.filter((m) => EVENT_MOMENTS.includes(m)) : MOMENT_ORDER;
@@ -652,6 +662,15 @@ function CardForm({
             <option value="event">Evento</option>
           </select>
         </label>
+        <label className="field">
+          <span>Squadra (facoltativa)</span>
+          <input value={team} list="alea-teams" maxLength={CUSTOM_LIMITS.team} onChange={(e) => setTeam(e.target.value)} style={{ width: 160 }} />
+          <datalist id="alea-teams">
+            {teams.map((t) => (
+              <option key={t} value={t} />
+            ))}
+          </datalist>
+        </label>
         {!isEvent && (
           <label className="field">
             <span>{W.pres} (0–30)</span>
@@ -750,6 +769,18 @@ function CardForm({
                 <label className="field">
                   <span>N del filtro (0–12)</span>
                   <input type="number" min={0} max={12} value={ed.en} onChange={(e) => update(i, { en: Number(e.target.value) })} />
+                </label>
+              )}
+              {!linked && ed.moment === 'react' && CARD_FILTERS.includes(ed.ef) && TRIGGERS.find((tr) => tr.v === ed.trigger)?.filterable && (
+                <label className="field">
+                  <span>Quale carta (per il filtro)</span>
+                  <select value={ed.ec} onChange={(e) => update(i, { ec: e.target.value })}>
+                    {allCards.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.name} ({c.code})
+                      </option>
+                    ))}
+                  </select>
                 </label>
               )}
               {!linked && ed.moment === 'react' && TEMPLATES[ed.template]?.act && (

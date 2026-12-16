@@ -210,6 +210,10 @@ function pickOverride(o: unknown): CardOverride | null {
     if (!Array.isArray(o.effects)) return null;
     out.effects = JSON.parse(JSON.stringify(o.effects));
   }
+  if (o.team !== undefined) {
+    if (typeof o.team !== 'string') return null;
+    out.team = o.team;
+  }
   return Object.keys(out).length ? out : null;
 }
 

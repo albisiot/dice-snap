@@ -8,7 +8,7 @@ import { CARDS } from './cards';
 const LETTERS = 'XYZWQKJ';
 const CUSTOM_RE = /^[XYZWQKJ][0-9]{2}$/;
 export const MAX_CUSTOM = LETTERS.length * 100;
-export const CUSTOM_LIMITS = { name: 40, epithet: 40, lore: 300 } as const;
+export const CUSTOM_LIMITS = { name: 40, epithet: 40, lore: 300, team: 24 } as const;
 const FACTIONS: readonly Faction[] = ['hero', 'villain', 'neutral'];
 const OFFICIAL_NAMES = CARDS.map((c) => c.name);
 
@@ -70,6 +70,8 @@ export function checkCustomCard(raw: unknown, opts: { known?: ReadonlySet<string
   if (typeof epithet !== 'string') return bad(epithet.error);
   const lore = text(raw.lore, 'Storia', CUSTOM_LIMITS.lore, false);
   if (typeof lore !== 'string') return bad(lore.error);
+  const team = text(raw.team, 'Squadra', CUSTOM_LIMITS.team, false);
+  if (typeof team !== 'string') return bad(team.error);
   if (opts.names && [...opts.names].some((n) => normName(n) === normName(name))) return bad(`Esiste già una carta che si chiama «${name}».`);
   if (typeof raw.faction !== 'string' || !FACTIONS.includes(raw.faction as Faction)) return bad('Banda sconosciuta.');
   if (!Number.isInteger(raw.rarity) || (raw.rarity as number) < 1 || (raw.rarity as number) > 5) return bad('La rarità va da 1 (Legno) a 5 (Ossidiana).');
@@ -106,6 +108,7 @@ export function checkCustomCard(raw: unknown, opts: { known?: ReadonlySet<string
     effects,
     lore,
   };
+  if (team) card.team = team;
   if (kind) card.kind = kind;
   return { card, error: null };
 }
@@ -241,12 +244,13 @@ export function customRefs(effects: EffectSpec[] | undefined): string[] {
   for (const e of effects ?? []) {
     const t = TEMPLATES[e.template];
     for (const d of t?.params ?? []) if (d.type === 'card' && isCustomCode(e.params?.[d.key])) out.push(e.params[d.key] as string);
+    if (isCustomCode(e.ec)) out.push(e.ec);
   }
   return out;
 }
 const refsOf = (card: CardDef) => customRefs(card.effects);
 
-const pointsTo = (e: EffectSpec, code: string) => (TEMPLATES[e.template]?.params ?? []).some((d) => d.type === 'card' && e.params?.[d.key] === code);
+const pointsTo = (e: EffectSpec, code: string) => e.ec === code || (TEMPLATES[e.template]?.params ?? []).some((d) => d.type === 'card' && e.params?.[d.key] === code);
 
 /** Toglie gli effetti che indicano una carta (cancellata), con quelli legati a loro («Se lo fai», «Altrimenti»…). */
 export function dropCardRefs(effects: EffectSpec[], code: string): EffectSpec[] {

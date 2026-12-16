@@ -4,7 +4,7 @@ import { CONFIG } from '../config';
 import { findUnit, makeUnit, objDone } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
-import { EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, type P } from './helpers';
+import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, type P } from './helpers';
 import { compileThreat } from './threats';
 import { condKey, isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
@@ -12,7 +12,7 @@ import { condKey, isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMEN
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
 export function usesPrev(spec: EffectSpec): boolean {
   return (
-    Object.values(spec.params ?? {}).some((v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|'))) || specConds(spec).some((k) => k.startsWith('prev_'))
+    Object.values(spec.params ?? {}).some((v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|'))) || specConds(spec).some(isPrevKey)
   );
 }
 
@@ -30,6 +30,11 @@ export const LINKS: { v: 'then' | 'else' | 'or'; label: string; prefix: string }
   { v: 'else', label: "Altrimenti: solo se l'effetto prima non ha fatto niente", prefix: 'Altrimenti, ' },
   { v: 'or', label: 'Oppure: chi gioca la carta sceglie uno dei due', prefix: 'Oppure ' },
 ];
+
+/** Il filtro sulla carta di un innesco, con la carta scelta se serve («named@C01»). */
+export function efKey(spec: EffectSpec): string | undefined {
+  return spec.ef && CARD_FILTERS.includes(spec.ef) ? `${spec.ef}@${spec.ec ?? ''}` : spec.ef;
+}
 
 export function withDefaults(t: TemplateDef, params: Record<string, number | string> = {}): P {
   const p: P = {};
@@ -58,7 +63,7 @@ export function specLabel(spec: EffectSpec): string {
       const parts = [cost > 0 ? `${cost} ${cost === 1 ? W.die : W.dice}` : 'gratis', spec.onEach ? 'ogni turno' : 'una volta'];
       return `Attiva (${parts.join(', ')})`;
     }
-    if (TRIGGERS.some((t) => t.v === spec.on)) return triggerLabel(spec.on, spec.ef, spec.en) + (spec.limit ? ` (${LIMIT_TEXT[spec.limit]})` : '');
+    if (TRIGGERS.some((t) => t.v === spec.on)) return triggerLabel(spec.on, efKey(spec), spec.en) + (spec.limit ? ` (${LIMIT_TEXT[spec.limit]})` : '');
     return ON_MOMENTS.find((m) => m.v === spec.on)?.label ?? spec.on;
   }
   return MOMENTS[t.moment].label;
@@ -87,7 +92,7 @@ export function specText(spec: EffectSpec): SpecText {
     label: specLabel(spec),
     color: MOMENTS[moment].color,
     // «Se lo fai, se la carta colpita…»: la condizione dice già che l'effetto prima ha colpito qualcosa.
-    body: link && !(link.v === 'then' && specConds(spec).some((k) => k.startsWith('prev_'))) ? link.prefix + lowerFirst(body) : body,
+    body: link && !(link.v === 'then' && specConds(spec).some(isPrevKey)) ? link.prefix + lowerFirst(body) : body,
     after: spec.after === 'objective',
     ...(link ? { link: link.v } : {}),
   };
@@ -172,6 +177,11 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     if (!trig?.filterable) return 'Il filtro sulla carta vale solo per le reazioni a una carta (giocata, eliminata, pescata…).';
     if (!EVENT_FILTERS.some((f) => f.v === spec.ef)) return `Filtro sconosciuto: ${spec.ef}.`;
     if (FILTER_N.includes(spec.ef) && (!Number.isInteger(spec.en) || spec.en! < 0 || spec.en! > 12)) return 'Il numero del filtro va da 0 a 12.';
+    if (CARD_FILTERS.includes(spec.ef) && spec.ec === undefined) return 'Scegli la carta del filtro.';
+  }
+  if (spec.ec !== undefined) {
+    if (!spec.ef || !CARD_FILTERS.includes(spec.ef)) return 'La carta del filtro vale solo con «con il nome di…» o «della squadra di…».';
+    if (typeof spec.ec !== 'string' || !isCardCode(spec.ec, known)) return `Carta sconosciuta per il filtro: ${String(spec.ec)}.`;
   }
   if (spec.after !== undefined && spec.after !== 'objective') return 'Valore di «after» non ammesso.';
   return null;
@@ -213,6 +223,7 @@ export function sameMoment(a: EffectSpec, b: EffectSpec): boolean {
     (a.on ?? 'arrive') === (b.on ?? 'arrive') &&
     (a.ef ?? 'none') === (b.ef ?? 'none') &&
     en(a) === en(b) &&
+    (a.ec ?? '') === (b.ec ?? '') &&
     (a.onCost ?? 0) === (b.onCost ?? 0) &&
     !!a.onEach === !!b.onEach &&
     (a.limit ?? '') === (b.limit ?? '') &&
@@ -322,7 +333,7 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
       }
       default: {
         const trig = TRIGGERS.find((x) => x.v === on)!;
-        const ef = trig.filterable && spec.ef && spec.ef !== 'none' ? spec.ef : '';
+        const ef = trig.filterable && spec.ef && spec.ef !== 'none' ? efKey(spec) : '';
         const en = spec.en ?? 0;
         const lim = spec.limit;
         const k = `lim${key}`;

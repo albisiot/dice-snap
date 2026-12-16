@@ -484,6 +484,7 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'cost_eq', label: 'con Costo esattamente N' },
   { v: 'cost_even', label: 'con Costo pari' },
   { v: 'cost_odd', label: 'con Costo dispari' },
+  { v: 'cost_pair', label: 'con Costo N o N+1' },
   { v: 'pres_le', label: `con N ${W.pres} o meno` },
   { v: 'pres_ge', label: `con N ${W.pres} o più` },
   { v: 'boosted', label: `con più ${W.pres} di quella scritta` },
@@ -503,9 +504,35 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'new', label: 'arrivate in questo turno' },
   { v: 'movable', label: 'Spostabili' },
   { v: 'moved_turn', label: 'spostate in questo turno' },
+  { v: 'named', label: 'con il nome di una carta precisa (scegli sotto)' },
+  { v: 'team_of', label: 'della squadra di una carta precisa (scegli sotto)' },
 ];
 /** I filtri che usano il numero N. */
-export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'pres_le', 'pres_ge'];
+export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'cost_pair', 'pres_le', 'pres_ge'];
+/** I filtri che indicano una carta precisa: nel motore diventano «named@C01», «team_of@C01». */
+export const CARD_FILTERS = ['named', 'team_of'];
+/** Il nome di una carta nei testi («Roccia»): lo imposta templates.ts, che conosce anche le carte create. */
+export const NAMES = { of: (code: string) => `«${code}»` };
+/** La squadra di una carta, scritta sempre allo stesso modo; '' se non ne ha. */
+export function teamOf(g: G, code: string | undefined): string {
+  const t = code ? g.db.cards[code]?.team : undefined;
+  return t ? t.trim().replace(/\s+/g, ' ').toLocaleLowerCase('it') : '';
+}
+/** Un filtro con una carta («named@C01»): la carta passa? undefined se il filtro è un altro. */
+function byCard(g: G, code: string | undefined, kind: string): boolean | undefined {
+  const at = kind.indexOf('@');
+  if (at < 0) return undefined;
+  const ref = kind.slice(at + 1);
+  switch (kind.slice(0, at)) {
+    case 'named':
+      return !!code && code === ref;
+    case 'team_of': {
+      const t = teamOf(g, ref);
+      return !!t && teamOf(g, code) === t;
+    }
+  }
+  return false;
+}
 /** Filtri che confrontano con questa carta (solo per i bersagli e le carte degli inneschi). */
 const SELF_FILTERS: Opt[] = [
   { v: 'weaker_self', label: `con meno ${W.pres} di questa carta` },
@@ -529,6 +556,8 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return 'con Costo pari';
     case 'cost_odd':
       return 'con Costo dispari';
+    case 'cost_pair':
+      return `con Costo ${n} o ${n + 1}`;
     case 'pres_le':
       return `con ${n} ${W.pres} o meno`;
     case 'pres_ge':
@@ -577,6 +606,16 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return `con più ${W.pres} di questa carta`;
     case 'top_pres':
       return `con l'${W.pres} più alta`;
+    case 'named':
+      return 'con il nome di una carta precisa';
+    case 'team_of':
+      return 'della squadra di una carta precisa';
+  }
+  const at = kind.indexOf('@');
+  if (at > 0) {
+    const ref = NAMES.of(kind.slice(at + 1));
+    if (kind.startsWith('named@')) return plural ? `che si chiamano ${ref}` : `che si chiama ${ref}`;
+    if (kind.startsWith('team_of@')) return `della stessa squadra di ${ref}`;
   }
   return '';
 }
@@ -630,6 +669,8 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
       return cost % 2 === 0;
     case 'cost_odd':
       return cost % 2 === 1;
+    case 'cost_pair':
+      return cost === n || cost === n + 1;
     case 'pres_le':
       return presOf(u) <= n;
     case 'pres_ge':
@@ -672,7 +713,7 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
       // Si decide sul gruppo intero (topOnly).
       return true;
   }
-  return false;
+  return byCard(g, u.code ?? undefined, kind) ?? false;
 }
 
 /** Una carta fuori dal tabellone (pescata, scartata) passa il filtro? Conta quello che c'è scritto. */
@@ -693,6 +734,8 @@ export function codePasses(g: G, code: string, kind: string, n: number): boolean
       return c.cost % 2 === 0;
     case 'cost_odd':
       return c.cost % 2 === 1;
+    case 'cost_pair':
+      return c.cost === n || c.cost === n + 1;
     case 'pres_le':
       return c.presence <= n;
     case 'pres_ge':
@@ -716,7 +759,7 @@ export function codePasses(g: G, code: string, kind: string, n: number): boolean
     case 'card':
       return true;
   }
-  return false;
+  return byCard(g, code, kind) ?? false;
 }
 
 /** La carta di un evento (giocata, eliminata, pescata…) passa il filtro? */
@@ -851,7 +894,11 @@ export const CMP_COUNTS: (Opt & { one?: boolean })[] = [
   { v: 'leftover', label: `i ${W.dice} che ti sono avanzati` },
   { v: 'cost_here', label: 'il Costo totale delle tue altre carte qui', one: true },
   { v: 'cost_any', label: 'il Costo totale delle tue altre carte in gioco', one: true },
+  { v: 'prev_cost', label: "il Costo della carta colpita dall'effetto prima", one: true },
+  { v: 'prev_pres', label: `l'${W.pres} scritta della carta colpita dall'effetto prima`, one: true },
 ];
+/** Condizioni sulla carta colpita dall'effetto prima: valgono solo in un effetto legato con «Se lo fai». */
+export const isPrevKey = (k: string) => k.startsWith('prev_') || k.startsWith('cnt~prev_');
 /** Come si confronta il conteggio con N. */
 export const CMP_OPS: Opt[] = [
   { v: 'ge', label: 'almeno' },
@@ -879,7 +926,7 @@ export function condLabel(key: string): string {
   const time = labels.filter((x) => !x.l.startsWith('se ')).map((x) => x.l);
   const ifs = labels
     .filter((x) => x.l.startsWith('se '))
-    .sort((a, b) => Number(b.k.startsWith('prev_')) - Number(a.k.startsWith('prev_')))
+    .sort((a, b) => Number(isPrevKey(b.k)) - Number(isPrevKey(a.k)))
     .map((x) => x.l);
   return [time.join(' e '), ifs.join(' e ')].filter(Boolean).join(', ');
 }
@@ -939,6 +986,8 @@ export function cond(g: G, self: Unit, key: string): boolean {
   if (key.includes('&')) return key.split('&').every((k) => cond(g, self, k));
   if (key.startsWith('cnt~')) {
     const [, k, c, nn] = key.split('~');
+    // Senza una carta colpita prima, le condizioni su di lei non valgono.
+    if (k.startsWith('prev_') && !g.rt.prev.some((h) => h.code && g.db.cards[h.code])) return false;
     const v = count(g, self, k);
     const n = Number(nn) || 0;
     return c === 'le' ? v <= n : c === 'eq' ? v === n : v >= n;
@@ -1280,6 +1329,11 @@ export function count(g: G, self: Unit, key: string): number {
       return inZone ? unitsIn(g, z, mine).filter((u) => u !== self).length : 0;
     case 'cost_any':
       return s.units.filter((u) => u.side === mine && u !== self && u.code).reduce((a, u) => a + card(g, u.code!).cost, 0);
+    case 'prev_cost':
+    case 'prev_pres': {
+      const cs = g.rt.prev.flatMap((h) => (h.code && g.db.cards[h.code] ? [g.db.cards[h.code]] : []));
+      return cs.length ? Math.max(...cs.map((c) => (key === 'prev_cost' ? c.cost : c.presence))) : 0;
+    }
     case 'foe_here':
       return inZone ? unitsIn(g, z, foe).length : 0;
     case 'own_any':

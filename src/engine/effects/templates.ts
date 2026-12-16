@@ -62,6 +62,9 @@ import { W } from '../theme';
 import type { Ev, G, HandCard, Side, Unit, ZoneEffect } from '../types';
 import {
   ACT_COUNTS,
+  CARD_FILTERS,
+  NAMES,
+  teamOf,
   CMP_COUNTS,
   CMP_OPS,
   CONDITIONS,
@@ -165,6 +168,8 @@ export interface TemplateDef {
   /** Modello d'azione: può scattare in altri momenti con `on`. */
   act?(p: P): ActFn;
   build?(p: P): ZoneEffect;
+  /** «Ripeti per ogni…» contato per ciascun giocatore, sulle sue carte (es. «a ogni giocatore» in hand_cost). */
+  perSide?(p: P): boolean;
 }
 
 const int = (key: string, label: string, min: number, max: number, def: number): ParamDef => ({ key, label, type: 'int', min, max, def });
@@ -194,6 +199,7 @@ export function rememberCardNames(cards: readonly { code: string; name: string }
   for (const c of cards) if (!CARD_CODES.has(c.code)) SEEN_NAMES.set(c.code, c.name);
 }
 export const cardName = (code: string) => `«${CARDS.find((c) => c.code === code)?.name ?? EXTRA_CARDS.get(code) ?? SEEN_NAMES.get(code) ?? code}»`;
+NAMES.of = cardName;
 const copiesOf = (n: number, code: string) => (n === 1 ? cardName(code) : `${n} copie di ${cardName(code)}`);
 const COND = (def = 'always') => en('cond', 'Condizione', CONDITIONS, def);
 const TL = (k: string | number) => {
@@ -214,7 +220,28 @@ function artic(prep: 'di' | 'a', t: string): string {
 const di = (t: string) => artic('di', t);
 const a_ = (t: string) => artic('a', t);
 /** Filtri sulle carte non ancora in gioco (in mano, nel mazzo, la prossima giocata): niente linea né bonus. */
-const CODE_FILTER_KEYS = ['none', 'cost_le', 'cost_ge', 'cost_eq', 'cost_even', 'cost_odd', 'pres_le', 'pres_ge', 'ongoing', 'arrive', 'endturn', 'discard_fx', 'activate', 'has_fx', 'movable', 'no_fx', 'created'];
+const CODE_FILTER_KEYS = [
+  'none',
+  'cost_le',
+  'cost_ge',
+  'cost_eq',
+  'cost_even',
+  'cost_odd',
+  'cost_pair',
+  'pres_le',
+  'pres_ge',
+  'ongoing',
+  'arrive',
+  'endturn',
+  'discard_fx',
+  'activate',
+  'has_fx',
+  'movable',
+  'no_fx',
+  'created',
+  'named',
+  'team_of',
+];
 const NEXT_FILTERS = TARGET_FILTERS.filter((f) => CODE_FILTER_KEYS.includes(f.v));
 /** Per le carte in mano e nel mazzo anche «solo Eventi» e «niente Eventi» («la prossima carta» vale solo per i personaggi). */
 const KIND_FILTERS: Opt[] = [
@@ -1202,10 +1229,11 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['costly', 'di Costo 4 o più'],
           ['faction', 'della sua fazione'],
           ['card', 'una carta precisa'],
+          ['team', 'della squadra di una carta precisa'],
           ['opening', 'copie della tua mano iniziale'],
         ]),
       ),
-      cardParam((p) => str(p, 'filter') === 'card'),
+      cardParam((p) => str(p, 'filter') === 'card' || str(p, 'filter') === 'team'),
       int('costMod', 'Modifica al Costo', -2, 0, 0),
     ],
     text: (p) => {
@@ -1213,6 +1241,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const f = { any: '', cheap: ' di Costo 2 o meno', costly: ' di Costo 4 o più', faction: ' della sua fazione' }[str(p, 'filter')] ?? '';
       const c = num(p, 'costMod') < 0 ? ` (${n === 1 ? 'costa' : 'costano'} ${-num(p, 'costMod')} in meno)` : '';
       if (str(p, 'filter') === 'card') return `Aggiunge alla tua mano ${copiesOf(n, str(p, 'code'))}${c}.`;
+      if (str(p, 'filter') === 'team') return `Aggiunge alla tua mano ${n === 1 ? 'una carta' : `${n} carte`} a caso della stessa squadra di ${cardName(str(p, 'code'))}${c}.`;
       if (str(p, 'filter') === 'opening') {
         const k = num(p, 'costMod') < 0 ? ` (costano ${-num(p, 'costMod')} in meno)` : '';
         return `Aggiunge alla tua mano una copia di ogni carta della tua mano iniziale${k}.`;
@@ -1229,6 +1258,16 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       }
       if (f === 'opening') {
         for (const code of g.s.sides[self.side].opening ?? []) if (g.db.cards[code]) addToHand(g, self.side, code, { costMod: num(p, 'costMod'), created: true });
+        return;
+      }
+      if (f === 'team') {
+        // Tutto il catalogo della partita, non solo la riserva: le squadre sono piccole.
+        const team = teamOf(g, str(p, 'code'));
+        const mates = team ? Object.keys(g.db.cards).filter((code) => teamOf(g, code) === team) : [];
+        for (let i = 0; i < num(p, 'n'); i++) {
+          const code = atRandom(g, mates);
+          if (code) addToHand(g, self.side, code, { costMod: num(p, 'costMod'), created: true });
+        }
         return;
       }
       const fac = self.code ? card(g, self.code).faction : null;
@@ -1272,24 +1311,29 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     params: [
       ...HAND_PARAMS(),
       int('delta', 'Di quanto', -3, 3, -1),
-      en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]])),
+      en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"], ['each', 'di ogni giocatore (ognuno nella sua mano)']])),
       en('dur', 'Quanto dura', o([['perm', 'finché resta in mano'], ['next', 'solo nel prossimo turno'], ['now', 'solo in questo turno']])),
     ],
     text: (p) => {
       const d = num(p, 'delta');
+      const each = str(p, 'side') === 'each';
       const h = handText(p, str(p, 'side') === 'foe' ? 'foe' : 'own');
       const dur = { next: ' solo nel prossimo turno', now: ' solo in questo turno' }[str(p, 'dur')] ?? '';
-      return `${cap1(h.t)} ${h.pl ? 'costano' : 'costa'} ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${dur}.`;
+      const what = `${h.pl ? 'costano' : 'costa'} ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${dur}`;
+      return each ? `Ogni giocatore: ${thirdPerson(h.t)} ${what}.` : `${cap1(h.t)} ${what}.`;
     },
     act: (p) => (g, self) => {
-      const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
+      const sides = str(p, 'side') === 'each' ? [self.side, other(self.side)] : [str(p, 'side') === 'foe' ? other(self.side) : self.side];
       const dur = str(p, 'dur');
       const t = dur === 'next' ? g.s.turn + 1 : g.s.turn;
-      for (const hc of pickHandP(g, side, p)) {
-        if (dur === 'next' || dur === 'now') (hc.tmpCost ??= []).push({ d: num(p, 'delta'), from: t, until: t });
-        else hc.costMod += num(p, 'delta');
+      for (const side of sides) {
+        for (const hc of pickHandP(g, side, p)) {
+          if (dur === 'next' || dur === 'now') (hc.tmpCost ??= []).push({ d: num(p, 'delta'), from: t, until: t });
+          else hc.costMod += num(p, 'delta');
+        }
       }
     },
+    perSide: (p) => str(p, 'side') === 'each',
   },
   {
     id: 'hand_boost',
@@ -1411,7 +1455,15 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       ),
       int('amount', 'N (per +N)', 1, 6, 2),
       en('scope', 'Dove', o([['here', 'qui'], ['anywhere', 'ovunque']])),
-      en('span', 'Quanto dura', o([['next', 'solo la prossima carta'], ['turn', 'tutte le carte del prossimo turno']])),
+      en(
+        'span',
+        'Quanto dura',
+        o([
+          ['next', 'solo la prossima carta'],
+          ['turn', 'tutte le carte del prossimo turno'],
+          ['now', 'le carte di questo turno non ancora svelate'],
+        ]),
+      ),
       en('nf', 'Solo carte…', NEXT_FILTERS, 'none'),
       { ...int('nn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'nf')) },
     ],
@@ -1421,7 +1473,11 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const pl = str(p, 'span') !== 'next';
       const nf = str(p, 'nf');
       const f = nf && nf !== 'none' ? ` ${filterPhrase(nf, num(p, 'nn'), pl)}` : '';
-      const subj = !pl ? `La prossima carta${f} che ${who}${where}` : `Nel prossimo turno, le carte${f} che ${who}${where}`;
+      const subj = !pl
+        ? `La prossima carta${f} che ${who}${where}`
+        : str(p, 'span') === 'now'
+          ? `Le carte${f} che ${who}${where} in questo turno e non sono ancora svelate`
+          : `Nel prossimo turno, le carte${f} che ${who}${where}`;
       const what = {
         boost: `${pl ? 'hanno' : 'ha'} +${num(p, 'amount')} ${W.pres}`,
         zero: `${pl ? 'hanno' : 'ha'} ${W.pres} scritta 0`,
@@ -1444,12 +1500,14 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     },
     act: (p) => (g, self) => {
       const next = str(p, 'span') === 'next';
+      // «Non ancora svelate»: le carte di questo turno che si svelano dopo questa.
+      const now = str(p, 'span') === 'now';
       addMark(g, {
         kind: 'next_card',
         side: str(p, 'who') === 'foe' ? other(self.side) : self.side,
         zone: str(p, 'scope') === 'here' ? self.zone : undefined,
-        from: next ? g.s.turn : g.s.turn + 1,
-        until: next ? 99 : g.s.turn + 1,
+        from: next || now ? g.s.turn : g.s.turn + 1,
+        until: next ? 99 : now ? g.s.turn : g.s.turn + 1,
         uses: next ? 1 : undefined,
         mode: str(p, 'mode'),
         amount: num(p, 'amount'),
@@ -4966,12 +5024,24 @@ function insertFilter(text: string, target: string, kind: string, n: number): st
 const EACH_CAP = 10;
 
 /** «…, una volta per ogni carta nella tua mano.» (o davanti, se il testo ha più frasi). */
-function withEach(body: string, key: string, max: number): string {
+function withEach(body: string, key: string, max: number, third = false): string {
   if (!key || key === 'none') return body;
-  const what = `una volta per ogni ${countLabel(key)}${max > 0 ? ` (al massimo ${max === 1 ? 'una volta' : `${max} volte`})` : ''}`;
+  const what = `una volta per ogni ${third ? thirdPerson(countLabel(key)) : countLabel(key)}${max > 0 ? ` (al massimo ${max === 1 ? 'una volta' : `${max} volte`})` : ''}`;
   const core = body.replace(/\.$/, '');
   if (!/[.:] [A-ZÀ-Ý«+−]/.test(core)) return `${core}, ${what}.`;
   return `${cap1(what)}: ${lowerFirst(body)}`;
+}
+
+/** «la tua mano», «le tue carte» → «la sua mano», «le sue carte»: per i testi «Ogni giocatore: …». */
+function thirdPerson(s: string): string {
+  return s
+    .replace(/\btue\b/g, 'sue')
+    .replace(/\btua\b/g, 'sua')
+    .replace(/\btuoi\b/g, 'suoi')
+    .replace(/\btuo\b/g, 'suo')
+    .replace(/\bhai\b/g, 'ha')
+    .replace(/\bconduci\b/g, 'conduce')
+    .replace(/\bti\b/g, 'gli');
 }
 
 /** Una condizione per un effetto «Sempre» o «Fine partita»: ogni parte agisce solo se è vera. */
@@ -5122,12 +5192,23 @@ function enhance(t: TemplateDef) {
       const k = pickKey(p, 'each');
       if (!k || k === 'none') return a;
       const max = num(p, 'eachMax');
+      const cap = (n: number) => Math.min(n, max > 0 ? max : EACH_CAP);
+      if (t.perSide?.(p)) {
+        // Ogni giocatore conta le sue carte e lo fa a sé: per l'avversario, «tue» sono le sue.
+        const mine = act({ ...p, side: 'own' });
+        return (g, self, ev) => {
+          for (const who of [self, { ...self, side: other(self.side) }]) {
+            const n = cap(count(g, who, k));
+            for (let i = 0; i < n; i++) mine(g, who, ev);
+          }
+        };
+      }
       return (g, self, ev) => {
-        const n = Math.min(count(g, self, k), max > 0 ? max : EACH_CAP);
+        const n = cap(count(g, self, k));
         for (let i = 0; i < n; i++) a(g, self, ev);
       };
     };
-    t.text = (p) => withEach(text(p), pickKey(p, 'each'), num(p, 'eachMax'));
+    t.text = (p) => withEach(text(p), pickKey(p, 'each'), num(p, 'eachMax'), !!t.perSide?.(p));
   }
   const hasCond = t.params.some((d) => d.key === 'cond');
   const eligible = !hasCond && (!!t.act || (!!t.build && (t.moment === 'ongoing' || t.moment === 'gameEnd') && !FLAG_ONLY.has(t.id)));
@@ -5204,6 +5285,46 @@ function addSecondCond(t: TemplateDef) {
   }
 }
 TEMPLATE_LIST.forEach(addSecondCond);
+
+/**
+ * Filtri «con il nome di una carta precisa» e «della squadra di una carta precisa»: accanto a ogni filtro
+ * compare la scelta della carta («tf» → «tfc»). Testi e motore ricevono il filtro già completo («named@C01»).
+ */
+function addCardFilters(t: TemplateDef) {
+  const keys: string[] = [];
+  for (let i = 0; i < t.params.length; i++) {
+    const d = t.params[i];
+    if (d.type !== 'enum' || !d.options!.some((x) => x.v === 'named')) continue;
+    const key = d.key;
+    const show = d.showIf;
+    keys.push(key);
+    t.params.splice(i + 1, 0, {
+      key: `${key}c`,
+      label: 'Quale carta (per il filtro)',
+      type: 'card',
+      def: DEFAULT_CARD,
+      showIf: (p) => (!show || show(p)) && CARD_FILTERS.includes(str(p, key)),
+    });
+    i++;
+  }
+  if (!keys.length) return;
+  const norm = (p: P): P => {
+    let q = p;
+    for (const k of keys) if (CARD_FILTERS.includes(str(p, k))) q = { ...q, [k]: `${str(p, k)}@${str(p, `${k}c`)}` };
+    return q;
+  };
+  const text = t.text;
+  t.text = (p) => text(norm(p));
+  if (t.act) {
+    const act = t.act;
+    t.act = (p) => act(norm(p));
+  }
+  if (t.build) {
+    const build = t.build;
+    t.build = (p) => build(norm(p));
+  }
+}
+TEMPLATE_LIST.forEach(addCardFilters);
 
 export const TEMPLATES: Record<string, TemplateDef> = Object.fromEntries(TEMPLATE_LIST.map((t) => [t.id, t]));
 

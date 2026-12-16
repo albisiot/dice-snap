@@ -326,6 +326,12 @@ export function Guide({ compact }: { compact?: boolean }) {
             anche le carte con un effetto «Attiva», le Spostabili e quelle spostate in questo turno.
           </li>
           <li>
+            <b>Nomi e squadre</b>: nell'EDITOR ogni carta può avere una Squadra, un nome che più carte hanno in comune (nel catalogo c'è
+            «La Ronda»). I filtri «con il nome di una carta precisa» e «della squadra di una carta precisa» chiedono di scegliere quella carta:
+            per esempio «+2 {W.pres} alle tue carte che si chiamano «Lampionaia»» o «2 carte a caso della stessa squadra di «Recluta della
+            Ronda»». «Cambia la prossima carta» vale anche per le carte di questo turno non ancora svelate: funziona solo se ti sveli prima.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.
