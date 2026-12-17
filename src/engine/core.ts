@@ -228,6 +228,7 @@ export function tagPlayed(g: G, side: Side, tag: string, u: Unit) {
   if (hi >= 0) mod = sd.hand.splice(hi, 1)[0].presMod;
   else mod = takeFromDeck(g, side, di).p;
   log(g, `${parts.length === 1 ? 'Una carta si unisce' : `${parts.length} carte si uniscono`} in ${card(g, tg.code).name}.`, undefined, side);
+  if (parts.length) sd.fusedTurn = g.s.turn;
   const v = putIntoPlay(g, side, zone, tg.code, false, { presMod: mod + gain });
   if (!v) sd.hand.push({ hid: newId(g), code: tg.code, costMod: 0, presMod: mod + gain, drawnTurn: g.s.turn });
 }
@@ -670,6 +671,10 @@ export function returnToHand(g: G, u: Unit, by: Side | null, mods: { costMod?: n
   }
   const sd = g.s.sides[u.owner];
   if (sd.hand.length >= CONFIG.handLimit) return false;
+  if (handLocked(g)) {
+    log(g, '{0} non può tornare in mano: lo vieta una regola in gioco.', [u]);
+    return false;
+  }
   removeUnit(g, u);
   const hc: HandCard = {
     hid: newId(g),
@@ -898,6 +903,7 @@ export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean): boole
     if (add.length) into.extra = [...(into.extra ?? []), ...add];
   }
   log(g, '{0} si unisce con {1}.', [part, into]);
+  g.s.sides[into.side].fusedTurn = g.s.turn;
   emit(g, { type: 'left', unit: part, zone: part.zone, side: part.side, by: into.side });
   emit(g, { type: 'fused', unit: into, other: part, zone: into.zone, side: into.side, by: into.side, code: part.code ?? undefined });
   if (gain > 0) changePresence(g, into, gain, into.side);
@@ -1116,6 +1122,14 @@ export function drawAt(g: G, side: Side, index: number, from: Side = side, start
   return hc;
 }
 
+/** «Nessuno può aggiungere carte alla mano, tranne pescandole»: c'è in gioco una carta con questa regola? */
+export function handLocked(g: G): boolean {
+  return g.s.units.some((u) => {
+    const fx = fxOf(g, u);
+    return !!fx?.handLock && flagsOn(g, u, fx);
+  });
+}
+
 export function addToHand(
   g: G,
   side: Side,
@@ -1124,6 +1138,10 @@ export function addToHand(
 ): HandCard | null {
   const sd = g.s.sides[side];
   if (sd.hand.length >= CONFIG.handLimit) return null;
+  if (handLocked(g)) {
+    log(g, `${card(g, code).name} non può finire in mano: lo vieta una regola in gioco.`, undefined, side);
+    return null;
+  }
   const hc: HandCard = {
     hid: newId(g),
     code,

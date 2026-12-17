@@ -200,6 +200,8 @@ export function startTurn(g: G) {
   for (const u of s.units.slice()) {
     if (u.arrivedTurn < s.turn && inPlay(g, u)) fxOf(g, u)?.startTurn?.(g, u);
   }
+  // Le carte in mano e nel mazzo con un effetto «A inizio turno».
+  deliverHidden(g, { type: 'turn_start' });
 }
 
 // ---------- Costi e posti ----------

@@ -86,6 +86,7 @@ import {
   TARGET_FILTERS,
   TARGET_FILTERS_REL,
   TARGET_LABELS,
+  SELF_FILTERS,
   topOnly,
   TARGETS_ANY_ONE,
   TARGETS_DOUBLE,
@@ -258,6 +259,8 @@ const KIND_FILTERS: Opt[] = [
   { v: 'character', label: 'niente Eventi' },
 ];
 const HAND_FILTERS = [...NEXT_FILTERS, ...KIND_FILTERS];
+/** Per «Quali carte della mano»: anche i confronti con questa carta. */
+const HAND_FILTERS_REL = [...HAND_FILTERS, ...SELF_FILTERS];
 /** I due campi del filtro: quale filtro e, se serve, il numero N. */
 const FILTER_PARAMS = (rel = false): ParamDef[] => [
   en('tf', 'Solo carte…', rel ? TARGET_FILTERS_REL : TARGET_FILTERS, 'none'),
@@ -622,13 +625,20 @@ const HAND_K = ['random', 'costly', 'cheap', 'strong', 'weak', 'first', 'last'];
 const HAND_PARAMS = (def = 'random'): ParamDef[] => [
   en('which', 'Quali', HAND_WHICH, def),
   { ...int('k', 'Quante', 1, 3, 1), showIf: (p) => HAND_K.includes(str(p, 'which')) },
-  en('hf', 'Solo carte…', HAND_FILTERS, 'none'),
+  en('hf', 'Solo carte…', HAND_FILTERS_REL, 'none'),
   { ...int('hn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'hf')) },
 ];
 /** La carta della mano passa il filtro? Costo e Influenza contano le modifiche. */
-function handPasses(g: G, h: HandCard, kind: string, n: number): boolean {
+function handPasses(g: G, h: HandCard, kind: string, n: number, self?: Unit): boolean {
   if (!kind || kind === 'none') return true;
   if (kind === 'created') return !!h.created;
+  if (kind === 'weaker_self' || kind === 'stronger_self') {
+    // Confronta l'Influenza della carta in mano con quella di questa carta (in gioco, o in mano se non c'è).
+    if (!self) return false;
+    const mine = g.s.units.includes(self) ? presenceOf(g, self) : self.base + self.bonus;
+    const its = card(g, h.code).presence + h.presMod;
+    return kind === 'weaker_self' ? its < mine : its > mine;
+  }
   const c = card(g, h.code);
   if (kind.startsWith('cost_') || kind.startsWith('pres_')) {
     const fake = { ...c, cost: c.cost + h.costMod, presence: c.presence + h.presMod };
@@ -637,11 +647,11 @@ function handPasses(g: G, h: HandCard, kind: string, n: number): boolean {
   return codePasses(g, h.code, kind, n);
 }
 /** Le carte della mano scelte da «quali», «quante» e dal filtro. */
-function pickHandP(g: G, side: Side, p: P): HandCard[] {
+function pickHandP(g: G, side: Side, p: P, self?: Unit): HandCard[] {
   const w = str(p, 'which');
   const k = Math.max(1, num(p, 'k') || 1);
   const hf = str(p, 'hf');
-  const keep = (h: HandCard) => handPasses(g, h, hf, num(p, 'hn'));
+  const keep = (h: HandCard) => handPasses(g, h, hf, num(p, 'hn'), self);
   if (k === 1 || !HAND_K.includes(w)) return pickHand(g, side, w, hf && hf !== 'none' ? keep : undefined);
   const hand = g.s.sides[side].hand.filter(keep);
   const cost = (h: HandCard) => card(g, h.code).cost + h.costMod;
@@ -1356,11 +1366,27 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'exile',
     moment: 'arrive',
     label: 'Esilia una carta',
-    params: [en('target', 'Quale', [...TARGETS_ANY_ONE, { v: 'self', label: TL('self') }], 'foe_weakest_here'), int('maxPres', `${W.pres} massima (0 = qualsiasi)`, 0, 20, 0), COND()],
+    params: [
+      en('target', 'Quale', [...TARGETS_ANY_ONE, { v: 'self', label: TL('self') }, { v: 'half_each', label: TL('half_each') }], 'foe_weakest_here'),
+      int('maxPres', `${W.pres} massima (0 = qualsiasi)`, 0, 20, 0),
+      COND(),
+    ],
     text: (p) =>
       `${condPrefix(str(p, 'cond'))}${condPrefix(str(p, 'cond')) ? 'esilia' : 'Esilia'} ${TL(p.target)}${num(p, 'maxPres') > 0 ? ` con ${num(p, 'maxPres')} ${W.pres} o meno` : ''} (lascia la partita per sempre).`,
     act: (p) => (g, self, ev) => {
       if (!cond(g, self, str(p, 'cond'))) return;
+      const [base, f] = str(p, 'target').split('|');
+      if (base === 'half_each') {
+        // Metà delle altre carte di ogni giocatore (per difetto), scelte a caso fra quelle che passano i filtri.
+        const b = computeBoard(g);
+        const lim = limitFilter(num(p, 'maxPres'));
+        const [kind, fn] = (f ?? 'none:0').split(':');
+        for (const side of [0, 1] as Side[]) {
+          const pool = g.s.units.filter((u) => u.side === side && u !== self && lim(u, b) && unitPasses(g, u, kind, Number(fn), (x) => b.pres.get(x.uid) ?? 0, self));
+          for (let k = Math.floor(pool.length / 2); k > 0 && pool.length; k--) exile(g, pool.splice(Math.floor(rand(g) * pool.length), 1)[0], self.side);
+        }
+        return;
+      }
       forTargets(g, self, str(p, 'target'), ev, (g, s, t) => exile(g, t, s.side), 'quale carta esiliare?', limitFilter(num(p, 'maxPres')));
     },
   },
@@ -1651,9 +1677,9 @@ const ACTION_TEMPLATES: TemplateDef[] = [
   {
     id: 'double',
     moment: 'arrive',
-    label: `Raddoppia (o dimezza) l'${W.pres}`,
-    params: [en('target', 'A chi', TARGETS_DOUBLE, 'self'), en('mode', 'Come', o([['double', 'raddoppia'], ['halve', 'dimezza']]))],
-    text: (p) => `${str(p, 'mode') === 'halve' ? 'Dimezza' : 'Raddoppia'} l'${W.pres} ${di(TL(p.target))}.`,
+    label: `Raddoppia (o triplica, o dimezza) l'${W.pres}`,
+    params: [en('target', 'A chi', TARGETS_DOUBLE, 'self'), en('mode', 'Come', o([['double', 'raddoppia'], ['halve', 'dimezza'], ['triple', 'triplica']]))],
+    text: (p) => `${({ halve: 'Dimezza', triple: 'Triplica' } as Record<string, string>)[str(p, 'mode')] ?? 'Raddoppia'} l'${W.pres} ${di(TL(p.target))}.`,
     act: (p) => (g, self, ev) => {
       forTargets(
         g,
@@ -1662,9 +1688,10 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         ev,
         (g, s, t) => {
           const now = presenceOf(g, t);
-          changePresence(g, t, str(p, 'mode') === 'halve' ? -Math.ceil(now / 2) : now, s.side);
+          const mode = str(p, 'mode');
+          changePresence(g, t, mode === 'halve' ? -Math.ceil(now / 2) : mode === 'triple' ? 2 * now : now, s.side);
         },
-        str(p, 'mode') === 'halve' ? `a chi dimezzare l'${W.pres}?` : `a chi raddoppiare l'${W.pres}?`,
+        `a chi ${({ halve: 'dimezzare', triple: 'triplicare' } as Record<string, string>)[str(p, 'mode')] ?? 'raddoppiare'} l'${W.pres}?`,
       );
     },
   },
@@ -1691,7 +1718,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const dur = str(p, 'dur');
       const t = dur === 'next' ? g.s.turn + 1 : g.s.turn;
       for (const side of sides) {
-        for (const hc of pickHandP(g, side, p)) {
+        for (const hc of pickHandP(g, side, p, self)) {
           if (dur === 'next' || dur === 'now') (hc.tmpCost ??= []).push({ d: num(p, 'delta'), from: t, until: t });
           else hc.costMod += num(p, 'delta');
         }
@@ -1738,7 +1765,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         taken += lost;
       };
       for (const side of sides) {
-        const picked = pickHandP(g, side, p);
+        const picked = pickHandP(g, side, p, self);
         if (str(p, 'how') === 'spread' && picked.length > 1) {
           for (let i = 0; i < n; i++) {
             const pool = down ? picked.filter((hc) => now(hc) > 0) : picked;
@@ -2328,6 +2355,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['foe_deck_cheapest', "la carta più economica del mazzo dell'avversario"],
           ['foe_deck_random', "una carta a caso del mazzo dell'avversario"],
           ['foe_hand_weak', `il personaggio con meno ${W.pres} nella mano dell'avversario`],
+          ['foe_hand_strong', `il personaggio con più ${W.pres} nella mano dell'avversario`],
           ['foe_hand_random', "un personaggio a caso della mano dell'avversario"],
           ['card', 'una carta precisa (creata)'],
           ['pick', 'un personaggio a caso, con un filtro (creato; scegli sotto)'],
@@ -2360,6 +2388,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
                 foe_deck_cheapest: "la carta più economica del mazzo dell'avversario",
                 foe_deck_random: "una carta a caso del mazzo dell'avversario",
                 foe_hand_weak: `il personaggio con meno ${W.pres} nella mano dell'avversario`,
+                foe_hand_strong: `il personaggio con più ${W.pres} nella mano dell'avversario`,
                 foe_hand_random: "un personaggio a caso della mano dell'avversario",
                 self_copy: 'una copia di questa carta',
               }[from];
@@ -2413,13 +2442,15 @@ const ACTION_TEMPLATES: TemplateDef[] = [
             break;
           }
           case 'foe_hand_weak':
+          case 'foe_hand_strong':
           case 'foe_hand_random': {
             // Dalla mano: la carta esce con le sue modifiche (e senza effetto, se l'aveva perso in mano).
             const fhand = g.s.sides[other(self.side)].hand;
             const chars = fhand.filter((h) => !isEventCode(g, h.code));
             const pres = (h: HandCard) => card(g, h.code).presence + h.presMod;
-            const min = Math.min(...chars.map(pres));
-            const hc = atRandom(g, str(p, 'from') === 'foe_hand_weak' ? chars.filter((h) => pres(h) === min) : chars);
+            const from = str(p, 'from');
+            const best = from === 'foe_hand_weak' ? Math.min(...chars.map(pres)) : Math.max(...chars.map(pres));
+            const hc = atRandom(g, from === 'foe_hand_random' ? chars : chars.filter((h) => pres(h) === best));
             if (!hc) break;
             fhand.splice(fhand.indexOf(hc), 1);
             code = hc.code;
@@ -2477,13 +2508,22 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
     id: 'o_per',
     moment: 'ongoing',
     label: `${W.pres} per ogni…`,
-    params: [en('count', 'Per ogni', COUNTS), ...PICK_PARAMS('count'), int('amount', 'Quanto', 1, 3, 1), int('cap', 'Massimo (0 = nessuno)', 0, 20, 0)],
-    text: (p) => `+${num(p, 'amount')} ${W.pres} per ogni ${countLabel(pickKey(p, 'count'))}${num(p, 'cap') > 0 ? ` (massimo +${num(p, 'cap')})` : ''}.`,
+    params: [
+      en('count', 'Per ogni', COUNTS),
+      ...PICK_PARAMS('count'),
+      int('amount', 'Quanto', 1, 3, 1),
+      en('dir', 'In più o in meno', o([['up', 'in più (+N)'], ['down', 'in meno (−N)']])),
+      int('cap', 'Massimo (0 = nessuno)', 0, 20, 0),
+    ],
+    text: (p) => {
+      const sg = str(p, 'dir') === 'down' ? '−' : '+';
+      return `${sg}${num(p, 'amount')} ${W.pres} per ogni ${countLabel(pickKey(p, 'count'))}${num(p, 'cap') > 0 ? ` (massimo ${sg}${num(p, 'cap')})` : ''}.`;
+    },
     build: (p) => ({
       ongoing: (g, self, add) => {
         let v = count(g, self, pickKey(p, 'count')) * num(p, 'amount');
         if (num(p, 'cap') > 0) v = Math.min(v, num(p, 'cap'));
-        if (v) add(self, v);
+        if (v) add(self, str(p, 'dir') === 'down' ? -v : v);
       },
     }),
   },
@@ -2926,6 +2966,15 @@ export const GOALS: Goal[] = [
     done: (g, side, _c, _u, n) => {
       const b = computeBoard(g);
       return unitsOf(g, side).some((u) => (b.pres.get(u.uid) ?? 0) >= n);
+    },
+  },
+  {
+    v: 'extra_n',
+    label: (n) => `avere in tutto almeno ${n} ${W.pres} in più di quella scritta fra le tue carte in gioco`,
+    done: (g, side, _c, _u, n) => {
+      const b = computeBoard(g);
+      const extra = (u: Unit) => Math.max(0, (b.pres.get(u.uid) ?? 0) - (u.code ? card(g, u.code).presence : u.base));
+      return unitsOf(g, side).reduce((a, u) => a + extra(u), 0) >= n;
     },
   },
   {
@@ -3903,17 +3952,20 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     label: `Imposta l'${W.pres}`,
     params: [
       en('target', 'A chi', SET_TARGETS, 'foe_strongest_here'),
-      en('mode', 'Come', o([['set', 'la porta a N'], ['base', `la riporta alla sua ${W.pres} scritta`]])),
-      int('n', 'N (solo per «la porta a N»)', 0, 12, 3),
+      en('mode', 'Come', o([['set', 'la porta a N'], ['base', `la riporta alla sua ${W.pres} scritta`], ['self', `la porta all'${W.pres} di questa carta`]])),
+      { ...int('n', 'N', 0, 12, 3), showIf: (p) => str(p, 'mode') === 'set' },
       COND(),
     ],
     text: (p) =>
       str(p, 'mode') === 'base'
         ? lead(p, `${TL(p.target)} torna alla sua ${W.pres} scritta: perde i bonus (e i malus).`)
-        : lead(p, `l'${W.pres} ${di(TL(p.target))} diventa ${num(p, 'n')}.`),
+        : str(p, 'mode') === 'self'
+          ? lead(p, `l'${W.pres} ${di(TL(p.target))} diventa uguale a quella di questa carta.`)
+          : lead(p, `l'${W.pres} ${di(TL(p.target))} diventa ${num(p, 'n')}.`),
     act: (p) => (g, self, ev) => {
       if (!cond(g, self, str(p, 'cond'))) return;
-      const n = num(p, 'n');
+      // «Uguale a questa carta»: il valore di adesso, preso una volta sola prima di cambiare le altre.
+      const n = str(p, 'mode') === 'self' ? (g.s.units.includes(self) ? presenceOf(g, self) : self.base + self.bonus) : num(p, 'n');
       forTargets(
         g,
         self,
@@ -3922,7 +3974,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         (g, s, t) => {
           if (str(p, 'mode') === 'base') {
             if (t.bonus !== 0) changePresence(g, t, -t.bonus, s.side);
-          } else {
+          } else if (str(p, 'mode') !== 'self' || t !== s) {
             const now = presenceOf(g, t);
             if (now !== n) changePresence(g, t, n - now, s.side);
           }
@@ -4062,7 +4114,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     },
     act: (p) => (g, self) => {
       const side = str(p, 'side') === 'foe' ? other(self.side) : self.side;
-      for (const hc of pickHandP(g, side, p)) {
+      for (const hc of pickHandP(g, side, p, self)) {
         const c = card(g, hc.code);
         const mode = str(p, 'mode');
         if (mode === 'swap') {
@@ -4168,7 +4220,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         'Di chi',
         [
           ...targetOpts(['own_strongest_here', 'own_front', 'own_behind', 'own_choose_any', 'own_last', 'foe_strongest_here', 'foe_choose_any', 'foe_last']),
-          ...targetOpts(['own_cheapest_here', 'own_last_here', 'any_last_here', 'own_last_played']),
+          ...targetOpts(['own_cheapest_here', 'own_costliest_any', 'own_last_here', 'any_last_here', 'own_last_played']),
           ...targetOpts(['any_strongest_here', 'any_random_new_here', 'event_unit']),
           ...CODE_SOURCES,
         ],
@@ -4784,6 +4836,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
           'own_weakest_here',
           'own_strongest_here',
           'own_random_here',
+          'own_choose_here',
           'own_cheapest_here',
           'own_costliest_here',
           'own_first_here',
@@ -5023,7 +5076,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       en(
         'target',
         'Quale',
-        targetOpts([...OWN_OTHERS, 'own_all_here', 'own_all', 'own_all_others', 'own_all_left', 'own_all_right', 'own_strongest_each', 'own_weakest_each', 'event_unit']),
+        targetOpts([...OWN_OTHERS, 'own_choose_here', 'own_all_here', 'own_all', 'own_all_others', 'own_all_left', 'own_all_right', 'own_strongest_each', 'own_weakest_each', 'event_unit']),
         'own_random_any',
       ),
       en('dest', 'Dove', DESTS([...MOVE_DESTS, 'here'])),
@@ -5074,7 +5127,7 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: 'Rende Spostabile una carta',
     params: [
-      en('target', 'Quale', targetOpts(['self', ...OWN_OTHERS, 'own_choose_here', 'own_all_here', 'own_all', 'own_all_others', 'event_unit']), 'self'),
+      en('target', 'Quale', targetOpts(['self', ...OWN_OTHERS, 'own_choose_here', 'own_all_here', 'own_all', 'own_all_others', 'all_here', 'event_unit']), 'self'),
       en('dur', 'Per quanto', o([['next', 'solo nel prossimo turno'], ['perm', 'per il resto della partita']])),
       { ...en('mode', 'Quante volte', o([['once', 'una volta'], ['twice', 'due volte'], ['each', 'una volta per turno']])), showIf: (p) => str(p, 'dur') === 'perm' },
       int('mb', `${W.pres} in più la prima volta che si sposta`, 0, 3, 0),
@@ -5082,22 +5135,25 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
     text: (p) => {
       const t = TL(p.target);
       const pl = /^(le|tutte|i|gli) /.test(t);
-      const can = pl ? 'puoi spostarle' : 'puoi spostarla';
+      // «Tutte le altre carte qui»: anche quelle avversarie, e ognuno sposta le sue.
+      const both = String(p.target).split('|')[0] === 'all_here';
+      const can = both ? 'ogni giocatore può spostare le sue' : pl ? 'puoi spostarle tu' : 'puoi spostarla tu';
       const mb = num(p, 'mb') > 0 ? ` La prima volta che si sposta${pl ? ', ognuna' : ''} ottiene +${num(p, 'mb')} ${W.pres}.` : '';
-      if (str(p, 'dur') !== 'perm') return `Nel prossimo turno ${t} ${pl ? 'sono Spostabili' : 'è Spostabile'}: ${can} tu in un altro rione.${mb}`;
+      if (str(p, 'dur') !== 'perm') return `Nel prossimo turno ${t} ${pl ? 'sono Spostabili' : 'è Spostabile'}: ${can} in un altro rione.${mb}`;
       const how = { once: 'una volta', twice: 'due volte', each: 'una volta per turno' }[str(p, 'mode')] ?? 'una volta';
-      return `${cap1(t)} ${pl ? 'diventano Spostabili' : 'diventa Spostabile'}: ${can} tu in un altro rione ${how}${pl ? ' ciascuna' : ''}, prima che si svelino le tue carte.${mb}`;
+      return `${cap1(t)} ${pl ? 'diventano Spostabili' : 'diventa Spostabile'}: ${can} in un altro rione ${how}${pl ? ' ciascuna' : ''}, prima che si svelino ${both ? 'le' : 'le tue'} carte.${mb}`;
     },
     act: (p) => (g, self, ev) => {
       const next = str(p, 'dur') !== 'perm';
       const mode = next ? 'once' : str(p, 'mode');
+      const both = str(p, 'target').split('|')[0] === 'all_here';
       forTargets(
         g,
         self,
         str(p, 'target'),
         ev,
         (g, s, t) => {
-          if (t.side !== s.side) return;
+          if (t.side !== s.side && !both) return;
           const d = t.data;
           const from = next ? g.s.turn + 1 : g.s.turn;
           d.gMoveFrom = d.gMoveFrom === undefined ? from : Math.min(d.gMoveFrom, from);
@@ -5629,7 +5685,7 @@ const DECK_TEMPLATES: TemplateDef[] = [
       const sd = g.s.sides[side];
       const n = num(p, 'n');
       // Alla pesca questa carta è in mano: non rimette sé stessa.
-      const list = pickHandP(g, side, p).filter((h) => h && h.hid !== self.data.hid);
+      const list = pickHandP(g, side, p, self).filter((h) => h && h.hid !== self.data.hid);
       const where = str(p, 'where');
       // In cima la prima scelta resta sopra.
       for (const hc of where === 'top' ? list.slice().reverse() : list) {
@@ -5769,6 +5825,7 @@ const HIDDEN_WHEN: Record<string, string> = {
   own_moved: 'Quando una tua carta viene spostata',
   own_draw: "Quando peschi un'altra carta",
   own_discard: 'Quando scarti una carta',
+  turn_start: 'A inizio turno',
   turn_end: 'A fine turno',
   game_end: 'A fine partita, prima del conteggio',
   self_returned: 'Quando questa carta torna nella tua mano dal tabellone',
@@ -5778,6 +5835,8 @@ const HIDDEN_WHEN: Record<string, string> = {
 const HIDDEN_UNIT = ['own_elim', 'own_play', 'own_play_fresh', 'foe_play', 'own_moved'];
 /** Gli inneschi con una carta da filtrare. */
 const HIDDEN_CARD = [...HIDDEN_UNIT, 'own_draw', 'own_discard'];
+/** Le azioni che valgono solo per la carta in mano. */
+const X_HAND_ONLY = ['steal_hand', 'discard_self', 'reroll'];
 const HIDDEN_WHERE: Record<string, string> = { hand: 'nella tua mano', deck: 'nel tuo mazzo', both: 'nella tua mano o nel tuo mazzo' };
 /** Le condizioni di una carta in mano o nel mazzo: quelle della partita, più i Dadi e le carte giocate nel turno. */
 const X_CONDS = CONDITIONS.filter(
@@ -5808,6 +5867,8 @@ function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' 
     }
     case 'own_discard':
       return ev.type === 'discarded' && ev.side === side;
+    case 'turn_start':
+      return ev.type === 'turn_start';
     case 'turn_end':
       return ev.type === 'turn_end';
     case 'game_end':
@@ -5846,10 +5907,10 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
     moment: 'hidden',
     label: 'Agisce mentre è in mano o nel mazzo',
     params: [
-      en('when', 'Quando', o(Object.entries(HIDDEN_WHEN).map(([k, v]) => [k, v.replace(/^Quando /, 'quando ').replace(/^A fine/, 'a fine')] as [string, string]))),
+      en('when', 'Quando', o(Object.entries(HIDDEN_WHEN).map(([k, v]) => [k, v.replace(/^Quando /, 'quando ').replace(/^A (fine|inizio)/, 'a $1')] as [string, string]))),
       {
         ...en('where', 'Se questa carta è', o([['both', 'in mano o nel mazzo'], ['hand', 'in mano'], ['deck', 'nel mazzo']])),
-        showIf: (p) => str(p, 'when') !== 'self_returned' && str(p, 'what') !== 'steal_hand' && str(p, 'what') !== 'discard_self',
+        showIf: (p) => str(p, 'when') !== 'self_returned' && !X_HAND_ONLY.includes(str(p, 'what')),
       },
       en('xc', 'E se…', X_CONDS, 'always'),
       { ...en('xf', 'Solo se quella carta è…', NEXT_FILTERS, 'none'), showIf: (p) => HIDDEN_CARD.includes(str(p, 'when')) },
@@ -5863,6 +5924,8 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
           ['random', 'entra in gioco in un rione a caso'],
           ['boost', `prende +N ${W.pres}`],
           ['cheaper', 'costa N in meno'],
+          ['pricier', 'costa N in più'],
+          ['reroll', `Costo e ${W.pres} a caso fra due numeri (solo se è in mano)`],
           ['draw_self', 'dal mazzo finisce in mano'],
           ['steal_hand', `ruba N ${W.pres} alle carte nella mano avversaria (solo se è in mano)`],
           ['create', 'aggiunge alla tua mano una carta precisa (creata)'],
@@ -5879,7 +5942,11 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
         showIf: (p) => str(p, 'what') === 'create_rand',
       },
       { ...en('arrive', "Con il suo «All'arrivo»", o([['no', 'no'], ['yes', 'sì']])), showIf: (p) => ['there', 'weakest', 'random'].includes(str(p, 'what')) },
-      { ...int('n', 'N', 1, 4, 1), showIf: (p) => ['boost', 'cheaper', 'steal_hand'].includes(str(p, 'what')) },
+      { ...int('n', 'N', 1, 4, 1), showIf: (p) => ['boost', 'cheaper', 'pricier', 'steal_hand'].includes(str(p, 'what')) },
+      { ...int('c1', 'Costo: da', 0, 9, 0), showIf: (p) => str(p, 'what') === 'reroll' },
+      { ...int('c2', 'Costo: fino a', 0, 9, 3), showIf: (p) => str(p, 'what') === 'reroll' },
+      { ...int('p1', `${W.pres}: da`, 0, 15, 1), showIf: (p) => str(p, 'what') === 'reroll' },
+      { ...int('p2', `${W.pres}: fino a`, 0, 15, 8), showIf: (p) => str(p, 'what') === 'reroll' },
     ],
     text: (p) => {
       const when = str(p, 'when');
@@ -5888,7 +5955,9 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
       if (HIDDEN_CARD.includes(when) && xf && xf !== 'none') head = head.replace(/\bcarta\b/, `carta ${filterPhrase(xf, num(p, 'xn'), false)}`);
       let what = str(p, 'what');
       if (what === 'there' && !HIDDEN_UNIT.includes(when)) what = 'weakest';
-      const where = what === 'draw_self' ? 'deck' : what === 'steal_hand' || what === 'discard_self' || when === 'self_returned' ? 'hand' : str(p, 'where');
+      const where = what === 'draw_self' ? 'deck' : X_HAND_ONLY.includes(what) || when === 'self_returned' ? 'hand' : str(p, 'where');
+      const [c1, c2] = [num(p, 'c1'), num(p, 'c2')].sort((a, b) => a - b);
+      const [p1, p2] = [num(p, 'p1'), num(p, 'p2')].sort((a, b) => a - b);
       const arrive = str(p, 'arrive') === 'yes' ? ", con il suo «All'arrivo»" : " (senza il suo «All'arrivo»)";
       const xc = str(p, 'xc');
       const cl = xc && xc !== 'always' ? condLabel(xc) : '';
@@ -5899,6 +5968,8 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
         random: `entra in gioco in un rione a caso${arrive}`,
         boost: `prende +${num(p, 'n')} ${W.pres}`,
         cheaper: `costa ${num(p, 'n')} in meno`,
+        pricier: `costa ${num(p, 'n')} in più`,
+        reroll: `il suo Costo diventa un numero a caso da ${c1} a ${c2} e la sua ${W.pres} un numero a caso da ${p1} a ${p2}`,
         draw_self: 'finisce nella tua mano',
         steal_hand: `ruba ${num(p, 'n')} ${W.pres}, un punto alla volta, a carte a caso nella mano avversaria`,
         create: `aggiunge alla tua mano ${cardName(str(p, 'code'))}`,
@@ -5914,7 +5985,7 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
         const w = str(p, 'where');
         const what = str(p, 'what');
         const when = str(p, 'when');
-        const handOnly = what === 'steal_hand' || what === 'discard_self' || when === 'self_returned';
+        const handOnly = X_HAND_ONLY.includes(what) || when === 'self_returned';
         if (what === 'draw_self' ? where !== 'deck' : handOnly ? where !== 'hand' : w !== 'both' && w !== where) return;
         if (!hiddenTest(when, g, side, code, where, ev, ref.hc, ref.index)) return;
         const xf = str(p, 'xf');
@@ -5942,11 +6013,21 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
           if (c) addToHand(g, side, c, { created: true, presMod: amt });
           return;
         }
-        if (what === 'boost' || what === 'cheaper') {
+        if (what === 'boost' || what === 'cheaper' || what === 'pricier') {
           if (where === 'hand' && ref.hc) {
             if (what === 'boost') boostHand(g, side, ref.hc, n);
-            else ref.hc.costMod -= n;
-          } else if (ref.index !== undefined) changeDeckCard(g, side, ref.index, what === 'cheaper' ? -n : 0, what === 'boost' ? n : 0);
+            else ref.hc.costMod += what === 'pricier' ? n : -n;
+          } else if (ref.index !== undefined) changeDeckCard(g, side, ref.index, what === 'cheaper' ? -n : what === 'pricier' ? n : 0, what === 'boost' ? n : 0);
+          return;
+        }
+        if (what === 'reroll') {
+          // Costo e Influenza nuovi, presi a caso negli intervalli scelti (le modifiche di prima si perdono).
+          if (where !== 'hand' || !ref.hc) return;
+          const c = card(g, code);
+          const [c1, c2] = [num(p, 'c1'), num(p, 'c2')].sort((a, b) => a - b);
+          const [p1, p2] = [num(p, 'p1'), num(p, 'p2')].sort((a, b) => a - b);
+          ref.hc.costMod = c1 + Math.floor(rand(g) * (c2 - c1 + 1)) - c.cost;
+          ref.hc.presMod = p1 + Math.floor(rand(g) * (p2 - p1 + 1)) - c.presence;
           return;
         }
         if (what === 'draw_self') {
@@ -6006,7 +6087,7 @@ const RULE_TEMPLATES: TemplateDef[] = [
     },
     act: (p) => (g, self) => {
       const sides: Side[] = str(p, 'side') === 'both' ? [self.side, other(self.side)] : [str(p, 'side') === 'own' ? self.side : other(self.side)];
-      for (const side of sides) for (const hc of pickHandP(g, side, p)) hc.muted = true;
+      for (const side of sides) for (const hc of pickHandP(g, side, p, self)) hc.muted = true;
     },
   },
   {
@@ -6030,7 +6111,7 @@ const RULE_TEMPLATES: TemplateDef[] = [
       const sides: Side[] = str(p, 'side') === 'both' ? [self.side, other(self.side)] : [str(p, 'side') === 'foe' ? other(self.side) : self.side];
       const mine = str(p, 'which') === 'self';
       for (const side of mine ? [self.side] : sides)
-        for (const hc of mine ? g.s.sides[side].hand.filter((h) => h.hid === self.data.hid) : pickHandP(g, side, p)) {
+        for (const hc of mine ? g.s.sides[side].hand.filter((h) => h.hid === self.data.hid) : pickHandP(g, side, p, self)) {
           const code = textIntoCode(g, self, p, hc.code);
           if (!code) continue;
           if (code === hc.code) delete hc.textOf;
@@ -6050,7 +6131,7 @@ const RULE_TEMPLATES: TemplateDef[] = [
     },
     act: (p) => (g, self) => {
       const side = str(p, 'side') === 'own' ? self.side : other(self.side);
-      for (const hc of pickHandP(g, side, p)) hc.lockedTurn = g.s.turn + 1;
+      for (const hc of pickHandP(g, side, p, self)) hc.lockedTurn = g.s.turn + 1;
     },
   },
   {
@@ -6115,6 +6196,7 @@ const RULE_TEMPLATES: TemplateDef[] = [
           ['amp_self', `gli aumenti di ${W.pres} di questa carta valgono doppio`],
           ['amp_own', `gli aumenti di ${W.pres} delle tue altre carte valgono doppio`],
           ['amp_foe', `le riduzioni di ${W.pres} alle carte avversarie valgono doppio`],
+          ['no_add_hand', 'nessuno può aggiungere carte alla mano, tranne pescandole'],
         ]),
       ),
       {
@@ -6162,6 +6244,8 @@ const RULE_TEMPLATES: TemplateDef[] = [
           return `Gli aumenti di ${W.pres} delle tue altre carte valgono doppio (anche quelli dei «Sempre»).`;
         case 'amp_foe':
           return `Le riduzioni di ${W.pres} alle carte avversarie valgono doppio (anche quelle dei «Sempre»).`;
+        case 'no_add_hand':
+          return 'Nessun giocatore può aggiungere carte alla propria mano, tranne pescandole dai mazzi (niente carte create in mano, né carte che tornano in mano).';
         case 'move_only_here':
           return 'Qui le carte entrano ed escono solo spostandosi: nessuno può giocarle qui, niente arriva qui in altro modo e niente le elimina, le rimanda in mano o le fa cambiare lato.';
       }
@@ -6202,6 +6286,8 @@ const RULE_TEMPLATES: TemplateDef[] = [
           return { amplify: 'own_gain' as const };
         case 'amp_foe':
           return { amplify: 'foe_loss' as const };
+        case 'no_add_hand':
+          return { handLock: true };
         case 'move_only_here':
           return {
             playRule: (_g, self, _side, zone) => (zone === self.zone ? { blocked: true } : null),
@@ -6379,6 +6465,7 @@ const AMT_OF: [string, string][] = [
   ['prev', `l'${W.pres} delle carte colpite dall'effetto prima`],
   ['prev_elim', `l'${W.pres} delle carte eliminate dall'effetto prima`],
   ['prev_disc', `l'${W.pres} delle carte scartate dall'effetto prima`],
+  ['prev_cost', "il Costo delle carte colpite dall'effetto prima"],
   ['elim_all', `l'${W.pres} scritta di tutte le carte eliminate`],
 ];
 const AMT_TEXT: Record<string, string> = {
@@ -6387,6 +6474,7 @@ const AMT_TEXT: Record<string, string> = {
   prev: `l'${W.pres} totale delle carte colpite`,
   prev_elim: `l'${W.pres} totale delle carte eliminate`,
   prev_disc: `l'${W.pres} totale delle carte scartate`,
+  prev_cost: 'il Costo totale delle carte colpite',
   elim_all: `l'${W.pres} scritta di tutte le carte eliminate in questa partita`,
 };
 /** Il parametro che diventa «X» in ogni modello che può usare l'Influenza di una carta. */
@@ -6415,6 +6503,8 @@ export function amountOf(g: G, self: Unit, ev: Ev | undefined, src: string): num
       }
       return sum;
     }
+    case 'prev_cost':
+      return g.rt.prev.reduce((a, h) => a + Math.max(0, g.db.cards[h.code]?.cost ?? 0), 0);
     case 'elim_all':
       return g.s.sides.reduce((a, sd) => a + sd.eliminated.reduce((b, c) => b + Math.max(0, g.db.cards[c]?.presence ?? 0), 0), 0);
   }

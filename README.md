@@ -174,6 +174,13 @@ in corso restano salvati sul dispositivo (localStorage).
   caricati; carte giocate a caso o dal bot al posto tuo nei turni pari; fusione con le carte del mazzo; l'araldo; i prossimi personaggi pescati
   segnati (giocati tutti, si uniscono in questa carta); carte del mazzo segnate (a caso o a tua scelta) e trasformate in
   copie di questa. Le scelte di inizio partita le fai tu prima del primo turno (salvate nella partita, campo `start`).
+- **Altre opzioni**: «Triplica»; Influenza uguale a quella di questa carta; esilio di metà delle carte di ogni giocatore;
+  «Per ogni…» anche in meno; Quantità X = Costo delle carte colpite o scartate; «la tua altra carta più costosa»; «un'altra
+  tua carta qui a tua scelta» per unirsi e spostare; «tutte le altre carte qui» Spostabili (ognuno sposta le sue); il
+  personaggio più forte della mano avversaria messo in gioco; carte in mano con meno (o più) Influenza di questa carta; carte
+  pagate meno del Costo scritto; condizioni sui Dadi del turno, sulle giocate nello stesso rione e sulle fusioni del turno;
+  conteggio «rione dove la carta più costosa è tua»; meta «Influenza in più fra le tue carte»; dalla mano a inizio turno
+  Costo in più oppure Costo e Influenza a caso; regola «nessuno aggiunge carte alla mano, tranne pescandole».
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

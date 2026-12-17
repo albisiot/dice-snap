@@ -407,6 +407,18 @@ export function Guide({ compact }: { compact?: boolean }) {
             segnate in copie di questa». Le scelte di inizio partita le fai tu, prima del primo turno.
           </li>
           <li>
+            <b>Altre opzioni</b>: «Triplica» oltre a «Raddoppia»; «Imposta l'{W.pres}» può portarla a quella di questa carta; «Esilia» può
+            togliere metà delle altre carte di ogni giocatore (a caso, per difetto); «Per ogni…» può anche togliere {W.pres} («−2 per ogni
+            carta nella mano dell'avversario»); la Quantità X può essere il Costo delle carte colpite o scartate. Nuovi bersagli: «la tua altra
+            carta più costosa» (anche per «Copia l'effetto»), «un'altra tua carta qui a tua scelta» per «Si unisce» e «Sposta», «tutte le altre
+            carte qui» per «Rende Spostabile» (ognuno sposta le sue), «il personaggio con più {W.pres} nella mano dell'avversario» per «Mette in
+            gioco». Carte in mano «con meno (o più) {W.pres} di questa carta»; carte «pagate meno del loro Costo scritto». Condizioni: «se i
+            {W.dice} che hai in questo turno sono almeno N», «se tu e l'avversario avete giocato nello stesso rione», «se una tua carta si è
+            unita con un'altra»; conteggio «rione dove la carta più costosa è tua»; meta «almeno N {W.pres} in più di quella scritta fra le tue
+            carte». Dalla mano, «A inizio turno»: costa N in più, oppure Costo e {W.pres} a caso fra due numeri. Regola: «nessuno può
+            aggiungere carte alla mano, tranne pescandole».
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

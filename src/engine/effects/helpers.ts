@@ -63,6 +63,7 @@ export const TARGET_LABELS: Record<string, string> = {
   own_behind: 'la tua carta dietro a questa',
   own_cheapest_here: 'la tua altra carta più economica qui',
   own_costliest_here: 'la tua altra carta più costosa qui',
+  own_costliest_any: 'la tua altra carta più costosa',
   own_last: "l'ultima altra tua carta arrivata in gioco",
   own_weakest_else: 'la tua carta più debole negli altri rioni',
   own_all_others: 'le tue carte negli altri rioni',
@@ -90,6 +91,7 @@ export const TARGET_LABELS: Record<string, string> = {
   own_alone_else: 'le tue carte rimaste da sole negli altri rioni',
   any_random_new_here: "un'altra carta a caso, tua o avversaria, giocata qui in questo turno",
   foe_random_new_here: 'una carta avversaria a caso giocata qui in questo turno',
+  half_each: 'metà delle altre carte in gioco di ogni giocatore, a caso, arrotondando per difetto',
   own_strongest_else: 'la tua carta più forte negli altri rioni',
   own_random_else: 'una tua carta a caso negli altri rioni',
   own_choose_else: 'una tua carta negli altri rioni a tua scelta',
@@ -115,6 +117,7 @@ export const T_OWN_ONE = [
   'own_strongest_here',
   'own_cheapest_here',
   'own_costliest_here',
+  'own_costliest_any',
   'own_random_any',
   'own_choose_any',
   'own_choose_here',
@@ -213,6 +216,7 @@ const COUNTED: Record<string, (k: number) => string> = {
   own_strongest_here: (k) => `le tue ${k} altre carte più forti qui`,
   own_cheapest_here: (k) => `le tue ${k} altre carte più economiche qui`,
   own_costliest_here: (k) => `le tue ${k} altre carte più costose qui`,
+  own_costliest_any: (k) => `le tue ${k} altre carte più costose`,
   own_weakest_else: (k) => `le tue ${k} carte più deboli negli altri rioni`,
   own_strongest_else: (k) => `le tue ${k} carte più forti negli altri rioni`,
   foe_random_here: (k) => `${k} carte avversarie a caso qui`,
@@ -257,6 +261,7 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
       return unitsIn(g, z, mine).filter((u) => u !== self);
     case 'own_random_any':
     case 'own_choose_any':
+    case 'own_costliest_any':
     case 'own_all':
       return s.units.filter((u) => u.side === mine && u !== self);
     case 'own_neighbors':
@@ -528,6 +533,7 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'new', label: 'arrivate in questo turno' },
   { v: 'movable', label: 'Spostabili' },
   { v: 'moved_turn', label: 'spostate in questo turno' },
+  { v: 'discounted', label: 'giocate pagando meno del loro Costo scritto' },
   { v: 'named', label: 'con il nome di una carta precisa (scegli sotto)' },
   { v: 'team_of', label: 'della squadra di una carta precisa (scegli sotto)' },
 ];
@@ -558,7 +564,7 @@ function byCard(g: G, code: string | undefined, kind: string): boolean | undefin
   return false;
 }
 /** Filtri che confrontano con questa carta (solo per i bersagli e le carte degli inneschi). */
-const SELF_FILTERS: Opt[] = [
+export const SELF_FILTERS: Opt[] = [
   { v: 'weaker_self', label: `con meno ${W.pres} di questa carta` },
   { v: 'stronger_self', label: `con più ${W.pres} di questa carta` },
 ];
@@ -606,6 +612,8 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return plural ? 'Spostabili' : 'Spostabile';
     case 'moved_turn':
       return plural ? 'spostate in questo turno' : 'spostata in questo turno';
+    case 'discounted':
+      return plural ? 'pagate meno del loro Costo scritto' : 'pagata meno del suo Costo scritto';
     case 'no_fx':
       return 'senza effetto';
     case 'event':
@@ -715,6 +723,9 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
       return !!fxOf(g, u)?.movable;
     case 'moved_turn':
       return u.data.movedTurn === g.s.turn;
+    case 'discounted':
+      // Pagata meno del Costo scritto (anche gli Eventi ricordano quanto sono costati).
+      return !!u.code && u.data.cost !== undefined && u.data.cost < card(g, u.code).cost;
     case 'no_fx':
       return !u.code || u.silenced || !card(g, u.code).effects.some((e) => e.template !== 'none');
     case 'created':
@@ -889,6 +900,8 @@ export const CONDITIONS: Opt[] = [
   { v: 'spent_all_last', label: `se nel turno prima hai speso tutti i ${W.dice}` },
   { v: 'spent_all_every', label: `se in ogni turno prima di questo hai speso tutti i ${W.dice}` },
   { v: 'deck3_more', label: `se le prime 3 carte del tuo mazzo hanno più ${W.pres} scritta di quelle del mazzo avversario` },
+  { v: 'both_played_same', label: "se in questo turno tu e l'avversario avete giocato nello stesso rione" },
+  { v: 'fused_now', label: "se in questo turno una tua carta si è unita con un'altra" },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
   ...[2, 3, 4, 5].map((n) => ({ v: `upto_turn_${n}`, label: `fino al turno ${n}` })),
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
@@ -919,6 +932,7 @@ export const CMP_COUNTS: (Opt & { one?: boolean })[] = [
   { v: 'discarded', label: 'le carte che hai scartato in questa partita' },
   { v: 'own_moves', label: 'le volte che una tua carta è stata spostata' },
   { v: 'leftover', label: `i ${W.dice} che ti sono avanzati` },
+  { v: 'dice', label: `i ${W.dice} che hai in questo turno` },
   { v: 'cost_here', label: 'il Costo totale delle tue altre carte qui', one: true },
   { v: 'cost_any', label: 'il Costo totale delle tue altre carte in gioco', one: true },
   { v: 'prev_cost', label: "il Costo della carta colpita dall'effetto prima", one: true },
@@ -1102,6 +1116,10 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.sides[foe].hand.length > s.sides[mine].hand.length;
     case 'spent_all':
       return s.sides[mine].spent > 0 && s.sides[mine].leftover === 0;
+    case 'both_played_same':
+      return s.sides[mine].playedZones.some((x) => s.sides[foe].playedZones.includes(x));
+    case 'fused_now':
+      return s.sides[mine].fusedTurn === s.turn;
     case 'spent_all_last':
       return s.sides[mine].spentAllLast === s.turn - 1;
     case 'spent_all_every':
@@ -1219,6 +1237,7 @@ export const COUNTS: Opt[] = [
   { v: 'foe_elim', label: 'carta avversaria che hai eliminato' },
   { v: 'discard', label: 'carta nei tuoi scarti' },
   { v: 'zones_led', label: 'rione che conduci' },
+  { v: 'zones_costliest', label: 'rione dove la carta più costosa è tua' },
   { v: 'led_starts', label: "turno iniziato conducendo più rioni dell'avversario" },
   { v: 'zones_full', label: 'rione pieno da entrambe le parti' },
   { v: 'tokens', label: 'pedina in gioco' },
@@ -1407,6 +1426,18 @@ export function count(g: G, self: Unit, key: string): number {
       return s.sides[mine].discard.length;
     case 'zones_led':
       return baseLeaders(g).filter((l) => l === mine).length;
+    case 'zones_costliest': {
+      // Rioni dove la tua carta più costosa costa più di ogni carta avversaria (a pari Costo non conta).
+      let n = 0;
+      for (let i = 0; i < CONFIG.zones; i++) {
+        if (s.zones[i].destroyed) continue;
+        const top = (sd: Side) => Math.max(-1, ...unitsIn(g, i, sd).map((u) => costOfUnit(g, u)));
+        if (unitsIn(g, i, mine).length > 0 && top(mine) > top(foe)) n++;
+      }
+      return n;
+    }
+    case 'dice':
+      return s.sides[mine].charge;
     case 'led_starts':
       return s.sides[mine].ledStarts ?? 0;
     case 'zones_full': {

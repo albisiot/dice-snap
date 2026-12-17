@@ -290,6 +290,8 @@ export interface SideState {
   startDeck?: string[];
   /** Carte che si pescano a un turno preciso e non prima (codice → turno). */
   pinned?: Record<string, number>;
+  /** L'ultimo turno in cui una tua carta si è unita con un'altra. */
+  fusedTurn?: number;
 }
 
 export interface DeckMod {
@@ -390,7 +392,8 @@ export type EvType =
   | 'hand_added'
   | 'silenced'
   | 'drawn'
-  /** Solo per le carte in mano o nel mazzo: fine del turno e fine della partita. */
+  /** Solo per le carte in mano o nel mazzo: inizio e fine del turno, fine della partita. */
+  | 'turn_start'
   | 'turn_end'
   | 'game_end'
   /** Una carta toccata da un effetto senza altri eventi (es. nel mazzo): conta per «se lo fai». */
@@ -494,6 +497,8 @@ export interface ZoneEffect {
   snap?: boolean;
   /** La tua Influenza totale si divide in parti uguali fra i rioni. */
   splitTotal?: boolean;
+  /** «Sempre»: nessuno può aggiungere carte alla propria mano, tranne pescandole dai mazzi. */
+  handLock?: boolean;
   /** Raddoppia gli aumenti di Influenza di questa carta o delle tue altre carte, o le riduzioni alle carte avversarie. */
   amplify?: 'self_gain' | 'own_gain' | 'foe_loss';
 }

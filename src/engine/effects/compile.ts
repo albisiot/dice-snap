@@ -454,7 +454,7 @@ function gate(part: ZoneEffect): ZoneEffect {
     const f = part.hidden;
     out.hidden = (g, side, code, where, ev, ref) => (okSide(g, side, code) ? f(g, side, code, where, ev, ref) : undefined);
   }
-  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed || part.splitTotal || part.amplify) out.flagsAfter = true;
+  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed || part.splitTotal || part.amplify || part.handLock) out.flagsAfter = true;
   return out;
 }
 
@@ -591,6 +591,7 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
     if (p.fixed) fx.fixed = true;
     if (p.freeSelf) fx.freeSelf = true;
     if (p.splitTotal) fx.splitTotal = true;
+    if (p.handLock) fx.handLock = true;
     if (p.amplify) fx.amplify = p.amplify;
     if ((p as { flagsAfter?: boolean }).flagsAfter) fx.flagsAfter = true;
   }
