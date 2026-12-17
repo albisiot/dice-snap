@@ -8,6 +8,8 @@ import { applyOverrides } from '../src/data/catalog';
 import { checkCustomCard } from '../src/data/custom';
 import { cardPlainText, validateCardNumbers, validateEffects } from '../src/engine/effects/compile';
 import { forcedModes, resolveTurn, startTurn } from '../src/engine/game';
+import { newMatch, replay, trySetup } from '../src/engine/match';
+import { THREATS } from '../src/data/threats';
 import { buildView } from '../src/engine/view';
 import { TEMPLATES } from '../src/engine/effects/templates';
 import type { CardDef, EffectSpec, G, Unit } from '../src/engine/types';
@@ -437,6 +439,73 @@ describe('Meccaniche nuove', () => {
     g.s.turn = 2;
     expect(forcedModes(g, 0)).toContain('random');
     expect(forcedModes(g, 1)).not.toContain('random');
+  });
+
+  it('…oppure le gioca il bot al posto tuo', () => {
+    const f = [e('h_autoplay', { when: 'even', who: 'bot' })];
+    expect(text(f)).toBe('In mano: Finché è nella tua mano, nei turni pari le tue carte le gioca il bot al posto tuo (anche questa).');
+    const g = table(f);
+    addToHand(g, 0, 'FX');
+    g.s.turn = 2;
+    expect(forcedModes(g, 0)).toEqual(['bot']);
+    g.s.turn = 3;
+    expect(forcedModes(g, 0)).toEqual([]);
+    // La giocata arriva già scelta dal bot: il turno la tiene e lo scrive nel registro.
+    g.s.turn = 2;
+    const d2 = addToHand(g, 0, 'D2')!;
+    g.s.sides[0].charge = 99;
+    resolveTurn(g, [[{ hid: d2.hid, zone: 1 }], []]);
+    expect(g.s.units.some((u) => u.code === 'D2')).toBe(true);
+    expect(g.s.log.some((l) => JSON.stringify(l).includes('le gioca il bot'))).toBe(true);
+  });
+
+  it('segna personaggi del mazzo a tua scelta (il bot sceglie i più deboli)', () => {
+    const f = [e('mark_deck', { n: 2, pick: 'choose' }, { on: 'gameStart' })];
+    expect(text(f)).toBe('Inizio partita: Segna altri 2 personaggi a tua scelta del tuo mazzo (per «trasforma le carte segnate»).');
+    const g = table([], 1, [mk('MK', 1, 1, f)]);
+    g.s.sides[0].deck = ['D3', 'D2', 'N01', 'MK'];
+    const asked: string[][] = [];
+    g.decide = [
+      (_g, _s, ch) => {
+        asked.push(ch.options.map((o) => o.label));
+        return ch.options.length - 1; // la più forte
+      },
+      g.decide[1],
+    ];
+    g.db.fx.MK.gameStart!(g, 0, 'MK');
+    expect(asked[0]).toEqual(['N01 (Costo 1, Influenza 1)', 'D2 (Costo 2, Influenza 3)', 'D3 (Costo 3, Influenza 5)']);
+    expect(asked[1]).toEqual(['N01 (Costo 1, Influenza 1)', 'D2 (Costo 2, Influenza 3)']);
+    const marked = (gg: G) => gg.s.sides[0].deck.filter((_, i) => (deckModAt(gg, 0, i).mk ?? []).includes('MK'));
+    expect(marked(g).sort()).toEqual(['D2', 'D3']);
+    // Con il bot: i più deboli.
+    const g2 = table([], 1, [mk('MK', 1, 1, f)]);
+    g2.s.sides[0].deck = ['D3', 'D2', 'N01', 'MK'];
+    g2.db.fx.MK.gameStart!(g2, 0, 'MK');
+    expect(marked(g2).sort()).toEqual(['D2', 'N01']);
+  });
+
+  it('le scelte di inizio partita le fai tu, prima del primo turno, e restano nella partita salvata', () => {
+    const mkCard = { ...mk('X01', 1, 1, [e('mark_deck', { n: 2, pick: 'choose' }, { on: 'gameStart' })]), name: 'Segnatrice' };
+    const cards = [...CARDS, mkCard];
+    const deck = [...CARDS.filter((c) => c.kind !== 'event').slice(0, 11).map((c) => c.code), 'X01'];
+    const rec = newMatch(cards, THREATS, deck, 'normal', 7);
+    const first = trySetup(rec);
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.choice.title).toBe('Segnatrice: quale personaggio del mazzo segnare? (1 di 2)');
+    const second = trySetup({ ...rec, start: [0] });
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.choice.title).toContain('(2 di 2)');
+    const done = { ...rec, start: [0, 0] };
+    expect(trySetup(done).ok).toBe(true);
+    const g = replay(done);
+    const sd = g.s.sides[0];
+    const all = [...sd.deck.map((_, i) => deckModAt(g, 0, i).mk ?? []), ...sd.hand.map((h) => h.mk ?? [])];
+    expect(all.filter((m) => m.includes('X01')).length).toBe(2);
+    // Le partite salvate prima (senza «start») le prepara ancora il bot.
+    const { start: _s, ...old } = rec;
+    expect(trySetup(old).ok).toBe(true);
   });
 
   it('si unisce con carte del mazzo finché non ha guadagnato almeno N', () => {

@@ -167,7 +167,7 @@ export interface HandCard {
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
-export type ForceMode = 'random' | 'must' | 'elsewhere';
+export type ForceMode = 'random' | 'must' | 'elsewhere' | 'bot';
 
 export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first' | 'force' | 'see_first' | 'move_into';
 
@@ -486,8 +486,8 @@ export interface ZoneEffect {
   fixed?: boolean;
   /** Questa carta si gioca e si sposta anche dove un effetto lo vieta (servono solo posti liberi). */
   freeSelf?: boolean;
-  /** In mano: in questo turno le carte di quel lato le gioca il caso. */
-  autoplay?(g: G, side: Side, hc: HandCard): boolean;
+  /** In mano: in questo turno le carte di quel lato le gioca il caso ('random') o il bot al posto tuo ('bot'). */
+  autoplay?(g: G, side: Side, hc: HandCard): ForceMode | null;
   /** «Sempre»: Influenza in più per le carte in mano (la tengono quando vengono giocate). */
   handBonus?(g: G, self: Unit, side: Side, hc: HandCard): number;
   /** I confronti «più forte di questa» usano l'Influenza che aveva all'inizio del suo momento. */

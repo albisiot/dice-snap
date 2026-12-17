@@ -484,7 +484,14 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
   const borrows = all('borrows');
   if (borrows.length) fx.borrows = borrows.length === 1 ? borrows[0] : (g, self) => borrows.flatMap((f) => f(g, self));
   const ap = all('autoplay');
-  if (ap.length) fx.autoplay = (g, side, hc) => ap.some((f) => f(g, side, hc));
+  if (ap.length)
+    fx.autoplay = (g, side, hc) => {
+      for (const f of ap) {
+        const m = f(g, side, hc);
+        if (m) return m;
+      }
+      return null;
+    };
   const hb = all('handBonus');
   if (hb.length) fx.handBonus = hb.length === 1 ? hb[0] : (g, self, side, hc) => hb.reduce((n, f) => n + f(g, self, side, hc), 0);
   // «Più forte di questa»: l'Influenza all'inizio del momento della carta, per tutti i suoi effetti di quel momento.

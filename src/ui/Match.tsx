@@ -1,9 +1,9 @@
 // La partita contro il bot: tabellone a tre colonne, mano in basso, svelamento animato, scelte dentro gli effetti.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BOT_LEVELS, type BotPlan } from '../engine/bot';
+import { BOT_LEVELS, chooseBotPlays, type BotPlan } from '../engine/bot';
 import { affinityOf, findUnit, freshRuntime } from '../engine/core';
 import { activationCost, playCost, seesFirst, validatePlays } from '../engine/game';
-import { BOT, HUMAN, botPlan, replay, tryResolve, type MatchRecord } from '../engine/match';
+import { BOT, HUMAN, botPlan, replay, tryResolve, trySetup, type MatchRecord } from '../engine/match';
 import { CONFIG } from '../engine/config';
 import { threatTexts } from '../engine/effects/threats';
 import { ABILITY_NAMES, ABILITY_SHORT, W } from '../engine/theme';
@@ -18,11 +18,13 @@ const FORCED_ME: Record<ForceMode, string> = {
   random: 'Questo turno le tue carte le gioca il caso: carte e rioni a sorte. Premi «Fine turno».',
   must: 'Questo turno devi giocare almeno una carta: se non lo fai, ne gioca una il caso.',
   elsewhere: `Questo turno la tua prima carta va in un altro ${W.zone}, a sorte.`,
+  bot: 'Questo turno le tue carte le gioca il bot al posto tuo. Premi «Fine turno».',
 };
 const FORCED_FOE: Record<ForceMode, string> = {
   random: 'gioca a caso',
   must: 'deve giocare almeno una carta',
   elsewhere: `prima carta in un altro ${W.zone}`,
+  bot: 'gioca da bot',
 };
 
 /** Altezza minima di un posto sul tabellone: sotto, le carte non si leggono più e il tabellone scorre. */
@@ -45,17 +47,51 @@ function closingLines(me: Closing, foe: Closing): { short: string; long: string 
   return out;
 }
 
-export function Match({
-  record,
-  speed,
-  onExit,
-  onRematch,
-}: {
-  record: MatchRecord;
-  speed: number;
-  onExit: () => void;
-  onRematch: () => void;
-}) {
+type MatchProps = { record: MatchRecord; speed: number; onExit: () => void; onRematch: () => void };
+
+/** Prima della partita: le tue scelte di inizio partita (es. «scegli 6 personaggi del tuo mazzo»), poi il tabellone. */
+export function Match(props: MatchProps) {
+  const [rec, setRec] = useState(props.record);
+  const setup = useMemo(() => trySetup(rec), [rec]);
+  if (setup.ok) return <MatchBoard {...props} record={rec} />;
+  const answer = (i: number) => {
+    const next: MatchRecord = { ...rec, start: [...(rec.start ?? []), i] };
+    saveMatch(next);
+    setRec(next);
+  };
+  return (
+    <div className="match">
+      <div className="mhead">
+        <button className="btn small" onClick={props.onExit}>
+          ← Esci
+        </button>
+        <span className="turn">Prima di cominciare</span>
+        <span className="grow" />
+      </div>
+      <div className="panel small" style={{ margin: 12 }}>
+        Una carta del tuo mazzo ha un effetto «Inizio partita» con una scelta: falla qui, poi comincia il primo turno.
+      </div>
+      <div className="grow" />
+      <div className="dock">
+        <div className="choice">
+          <h4>{setup.choice.title}</h4>
+          {setup.choice.options.map((o, i) => (
+            <button key={i} className="btn" onClick={() => answer(i)}>
+              {o.label}
+            </button>
+          ))}
+          {setup.choice.optional && (
+            <button className="btn" onClick={() => answer(-1)}>
+              Non usare
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
   const [rec, setRec] = useState(record);
   const [g, setG] = useState<G>(() => replay(record));
   const [pending, setPending] = useState<Play[]>([]);
@@ -68,6 +104,8 @@ export function Match({
   const [choice, setChoice] = useState<Choice | null>(null);
   const [answers, setAnswers] = useState<number[]>([]);
   const [botCache, setBotCache] = useState<BotPlan | null>(null);
+  /** La tua giocata del turno in corso (quella scelta dal bot, se questo turno le tue carte le gioca lui). */
+  const [mineCache, setMineCache] = useState<BotPlan | null>(null);
   /** La giocata del bot scelta prima della tua, quando la vedi in anticipo (vale solo per quel turno). */
   const [foeFirst, setFoeFirst] = useState<{ turn: number; plan: BotPlan } | null>(null);
   const [frames, setFrames] = useState<Frame[]>([]);
@@ -152,8 +190,9 @@ export function Match({
   const movingUnit = moveSel !== null ? findUnit(g, moveSel) : undefined;
   const selectedCard = sel !== null ? handById.get(sel) : undefined;
 
-  // Giocate obbligate «a caso»: le carte le sceglie il gioco, la mano resta ferma.
-  const autoplay = phase === 'plan' && view.forced.includes('random');
+  // Giocate obbligate «a caso» o «del bot»: le carte le sceglie il gioco, la mano resta ferma.
+  const autoplay = phase === 'plan' && (view.forced.includes('random') || view.forced.includes('bot'));
+  const byBot = !view.forced.includes('random') && view.forced.includes('bot');
 
   function clickHand(hid: number) {
     if (phase !== 'plan') return;
@@ -192,7 +231,7 @@ export function Match({
 
   function toggleAct(uid: number) {
     if (autoplay) {
-      setError('Questo turno le tue carte le gioca il caso.');
+      setError(byBot ? 'Questo turno le tue carte le gioca il bot.' : 'Questo turno le tue carte le gioca il caso.');
       return;
     }
     if (acts.includes(uid)) setActs(acts.filter((a) => a !== uid));
@@ -206,7 +245,7 @@ export function Match({
   /** Comincia (o annulla) lo spostamento di una carta «Spostabile». */
   function toggleMove(uid: number) {
     if (autoplay) {
-      setError('Questo turno le tue carte le gioca il caso.');
+      setError(byBot ? 'Questo turno le tue carte le gioca il bot.' : 'Questo turno le tue carte le gioca il caso.');
       return;
     }
     setDetail(null);
@@ -226,17 +265,20 @@ export function Match({
     setError(null);
     setPhase('thinking');
     setTimeout(() => {
+      // «Le gioca il bot al posto tuo»: la tua giocata la sceglie il bot (Normale), vedendo quella avversaria se la vedi anche tu.
+      const mine: BotPlan = byBot ? chooseBotPlays(g, HUMAN, 'normal', peekReady ? foeFirst!.plan : undefined) : { plays: pending, acts, moves };
       // Chi vede prima: tu (il bot ha già scelto) oppure il bot (sceglie sapendo la tua giocata).
-      const bot = peekReady ? foeFirst!.plan : botPlan(g, rec.level, seesFirst(g, BOT) ? { plays: pending, acts, moves } : undefined);
-      resolveWith(bot, []);
+      const bot = peekReady ? foeFirst!.plan : botPlan(g, rec.level, seesFirst(g, BOT) ? mine : undefined);
+      resolveWith(bot, [], mine);
     }, 40);
   }
 
-  function resolveWith(bot: BotPlan, ans: number[]) {
-    const r = tryResolve(g, pending, acts, ans, bot, moves);
+  function resolveWith(bot: BotPlan, ans: number[], mine: BotPlan) {
+    const r = tryResolve(g, mine.plays, mine.acts, ans, bot, mine.moves ?? []);
     if (!r.ok) {
       if ('choice' in r) {
         setBotCache(bot);
+        setMineCache(mine);
         setAnswers(ans);
         setChoice(r.choice);
         setPhase('choice');
@@ -246,7 +288,8 @@ export function Match({
       }
       return;
     }
-    const turn = moves.length ? { plays: pending, acts, moves, answers: ans, bot } : { plays: pending, acts, answers: ans, bot };
+    const mv = mine.moves ?? [];
+    const turn = mv.length ? { plays: mine.plays, acts: mine.acts, moves: mv, answers: ans, bot } : { plays: mine.plays, acts: mine.acts, answers: ans, bot };
     const newRec: MatchRecord = { ...rec, turns: [...rec.turns, turn] };
     setRec(newRec);
     saveMatch(r.g.s.phase === 'over' ? null : newRec); // a partita finita non c'è nulla da riprendere
@@ -258,8 +301,8 @@ export function Match({
   }
 
   function answer(idx: number) {
-    if (!botCache) return;
-    resolveWith(botCache, [...answers, idx]);
+    if (!botCache || !mineCache) return;
+    resolveWith(botCache, [...answers, idx], mineCache);
   }
 
   // ---------- disegno ----------

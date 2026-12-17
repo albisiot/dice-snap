@@ -401,10 +401,10 @@ export function Guide({ compact }: { compact?: boolean }) {
             nella tua mano (la tengono quando le giochi) o crescere con un conteggio; −N si possono dividere un punto alla volta fra più carte.
             Nuovi effetti: carte nel mazzo di chi perde ogni rione; «i tuoi «A fine turno» scattano due volte»; «fa scattare gli «Attiva»
             delle altre carte»; colpi caricati (quando giochi una carta pescata in questo turno) da contare dopo; «finché è in mano, nei turni
-            pari le tue carte le gioca il caso»; «si unisce con carte del tuo mazzo finché non ha guadagnato N»; l'araldo (il prossimo
+            pari le tue carte le gioca il caso» (oppure «il bot al posto tuo»: premi «Fine turno» e la giocata la sceglie lui); «si unisce con carte del tuo mazzo finché non ha guadagnato N»; l'araldo (il prossimo
             personaggio che giochi: «se vinci il rione del tuo araldo»); «i prossimi N personaggi che peschi sono segnati» (giocati tutti, si
-            uniscono in questa carta, che entra nel rione dell'ultimo); «segna carte del tuo mazzo» e poi «trasforma le carte segnate in copie
-            di questa».
+            uniscono in questa carta, che entra nel rione dell'ultimo); «segna carte del tuo mazzo» (a caso o a tua scelta) e poi «trasforma le carte
+            segnate in copie di questa». Le scelte di inizio partita le fai tu, prima del primo turno.
           </li>
           <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,

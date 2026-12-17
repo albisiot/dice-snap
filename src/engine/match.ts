@@ -27,6 +27,8 @@ export interface MatchRecord {
   /** Copia del catalogo (con le modifiche dell'EDITOR) presa all'inizio: la partita non cambia se l'admin modifica una carta. */
   cards: CardDef[];
   threats: Threat[];
+  /** Le tue scelte a inizio partita (es. «scegli 6 personaggi del tuo mazzo»). Assente nelle partite salvate prima: le faceva il bot. */
+  start?: number[];
   turns: TurnRecord[];
   createdAt: number;
 }
@@ -40,15 +42,32 @@ export function newMatch(cards: CardDef[], threats: Threat[], playerDeck: string
     decks: [playerDeck.slice(), botDeckFor(db, playerDeck, seed)],
     cards: structuredClone(cards),
     threats: structuredClone(threats),
+    start: [],
     turns: [],
     createdAt: Date.now(),
   };
 }
 
+/** La preparazione della partita, con le tue scelte di inizio partita già date. */
+function setupGame(rec: MatchRecord): G {
+  const db = buildDb(rec.cards, rec.threats);
+  return createGame(db, { decks: rec.decks, seed: rec.seed }, [rec.start ? answersDecider(rec.start) : botDecider, botDecider]);
+}
+
+/** Prepara la partita: se manca una tua scelta di inizio partita, restituisce le opzioni (il chiamante riprova con una risposta in più). */
+export function trySetup(rec: MatchRecord): { ok: true } | { ok: false; choice: Choice } {
+  try {
+    setupGame(rec);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof NeedChoice) return { ok: false, choice: e.choice };
+    throw e;
+  }
+}
+
 /** Ricostruisce la partita rigiocando tutti i turni salvati. */
 export function replay(rec: MatchRecord): G {
-  const db = buildDb(rec.cards, rec.threats);
-  const g = createGame(db, { decks: rec.decks, seed: rec.seed }, [botDecider, botDecider]);
+  const g = setupGame(rec);
   for (const t of rec.turns) {
     g.decide = [answersDecider(t.answers), botDecider];
     resolveTurn(g, [t.plays, t.bot.plays], [t.acts, t.bot.acts], [t.moves ?? [], t.bot.moves ?? []]);

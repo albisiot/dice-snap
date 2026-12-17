@@ -3391,14 +3391,18 @@ const OTHER_TEMPLATES: TemplateDef[] = [
   {
     id: 'h_autoplay',
     moment: 'hand',
-    label: 'Finché è in mano, le tue carte le gioca il caso',
-    params: [en('when', 'In quali turni', o([['even', 'nei turni pari'], ['odd', 'nei turni dispari'], ['all', 'in ogni turno']]))],
+    label: 'Finché è in mano, le tue carte le gioca il caso o il bot',
+    params: [
+      en('when', 'In quali turni', o([['even', 'nei turni pari'], ['odd', 'nei turni dispari'], ['all', 'in ogni turno']])),
+      en('who', 'Chi le gioca', o([['random', 'il caso'], ['bot', 'il bot, al posto tuo']])),
+    ],
     text: (p) =>
-      `Finché è nella tua mano, ${{ even: 'nei turni pari', odd: 'nei turni dispari', all: 'in ogni turno' }[str(p, 'when')] ?? 'nei turni pari'} le tue carte le gioca il caso (anche questa).`,
+      `Finché è nella tua mano, ${{ even: 'nei turni pari', odd: 'nei turni dispari', all: 'in ogni turno' }[str(p, 'when')] ?? 'nei turni pari'} le tue carte le gioca ${str(p, 'who') === 'bot' ? 'il bot al posto tuo' : 'il caso'} (anche questa).`,
     build: (p) => ({
       autoplay: (g) => {
         const w = str(p, 'when');
-        return w === 'all' || (w === 'odd' ? g.s.turn % 2 === 1 : g.s.turn % 2 === 0);
+        const on = w === 'all' || (w === 'odd' ? g.s.turn % 2 === 1 : g.s.turn % 2 === 0);
+        return on ? (str(p, 'who') === 'bot' ? 'bot' : 'random') : null;
       },
     }),
   },
@@ -5363,16 +5367,47 @@ const DECK_TEMPLATES: TemplateDef[] = [
     id: 'mark_deck',
     moment: 'arrive',
     label: 'Segna carte del tuo mazzo',
-    params: [int('n', 'Quante', 1, 8, 6), en('df', 'Solo carte…', DECK_FILTERS, 'none'), { ...int('dn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'df')) }],
+    params: [
+      int('n', 'Quante', 1, 8, 6),
+      en('pick', 'Quali', o([['random', 'a caso'], ['choose', 'a tua scelta']])),
+      en('df', 'Solo carte…', DECK_FILTERS, 'none'),
+      { ...int('dn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'df')) },
+    ],
     text: (p) =>
-      `Segna ${num(p, 'n') === 1 ? 'un altro personaggio' : `altri ${num(p, 'n')} personaggi`} a caso del tuo mazzo${str(p, 'df') !== 'none' ? ` ${filterPhrase(str(p, 'df'), num(p, 'dn'), num(p, 'n') > 1)}` : ''} (per «trasforma le carte segnate»).`,
+      `Segna ${num(p, 'n') === 1 ? 'un altro personaggio' : `altri ${num(p, 'n')} personaggi`} ${str(p, 'pick') === 'choose' ? 'a tua scelta' : 'a caso'} del tuo mazzo${str(p, 'df') !== 'none' ? ` ${filterPhrase(str(p, 'df'), num(p, 'dn'), num(p, 'n') > 1)}` : ''} (per «trasforma le carte segnate»).`,
     act: (p) => (g, self) => {
-      if (!self.code) return;
-      const sd = g.s.sides[self.side];
-      const idx = sd.deck
-        .map((_, i) => i)
-        .filter((i) => sd.deck[i] !== self.code && !isEventCode(g, sd.deck[i]) && !(deckModAt(g, self.side, i).mk ?? []).includes(self.code!) && deckPasses(g, self.side, i, str(p, 'df'), num(p, 'dn')));
-      for (let k = 0; k < num(p, 'n') && idx.length; k++) markDeckCard(g, self.side, idx.splice(randInt(g, idx.length), 1)[0], self.code);
+      const code = self.code;
+      if (!code) return;
+      const side = self.side;
+      const sd = g.s.sides[side];
+      const free = (gg: G) =>
+        gg.s.sides[side].deck
+          .map((_, i) => i)
+          .filter((i) => {
+            const c = gg.s.sides[side].deck[i];
+            return c !== code && !isEventCode(gg, c) && !(deckModAt(gg, side, i).mk ?? []).includes(code) && deckPasses(gg, side, i, str(p, 'df'), num(p, 'dn'));
+          });
+      for (let k = 0; k < num(p, 'n'); k++) {
+        const idx = free(g);
+        if (!idx.length) return;
+        if (str(p, 'pick') !== 'choose') {
+          markDeckCard(g, side, idx[randInt(g, idx.length)], code);
+          continue;
+        }
+        // A tua scelta: un personaggio per volta (fra le copie dello stesso, una a caso). Prima i più deboli.
+        const codes = [...new Set(idx.map((i) => sd.deck[i]))].sort((a, b) => {
+          const ca = card(g, a);
+          const cb = card(g, b);
+          return ca.cost - cb.cost || ca.presence - cb.presence || ca.name.localeCompare(cb.name);
+        });
+        const mark = (gg: G, j: number) => {
+          const at = free(gg).filter((i) => gg.s.sides[side].deck[i] === codes[j]);
+          if (at.length) markDeckCard(gg, side, at[randInt(gg, at.length)], code);
+        };
+        const options = codes.map((c) => ({ label: `${card(g, c).name} (Costo ${card(g, c).cost}, ${W.pres} ${card(g, c).presence})` }));
+        const j = codes.length === 1 ? 0 : g.decide[side](g, side, { title: `${self.name}: quale personaggio del mazzo segnare? (${k + 1} di ${num(p, 'n')})`, options, optional: false }, mark);
+        mark(g, Math.max(0, j));
+      }
     },
   },
   {

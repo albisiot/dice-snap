@@ -171,8 +171,9 @@ in corso restano salvati sul dispositivo (localStorage).
 - **Tempi e meccaniche nuove**: «una volta per turno / per partita» anche a fine e a inizio turno (anche su un solo effetto di
   un gruppo legato); «più forte di questa» con l'Influenza di inizio turno; «Sempre» per le carte in mano; −N divisi un
   punto alla volta; carte nel mazzo di chi perde ogni rione; «A fine turno» due volte; «Attiva» delle altre carte; colpi
-  caricati; carte giocate a caso nei turni pari; fusione con le carte del mazzo; l'araldo; i prossimi personaggi pescati
-  segnati (giocati tutti, si uniscono in questa carta); carte del mazzo segnate e trasformate in copie di questa.
+  caricati; carte giocate a caso o dal bot al posto tuo nei turni pari; fusione con le carte del mazzo; l'araldo; i prossimi personaggi pescati
+  segnati (giocati tutti, si uniscono in questa carta); carte del mazzo segnate (a caso o a tua scelta) e trasformate in
+  copie di questa. Le scelte di inizio partita le fai tu prima del primo turno (salvate nella partita, campo `start`).
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

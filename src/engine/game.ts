@@ -460,7 +460,10 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
 export function forcedModes(g: G, side: Side): ForceMode[] {
   const out: ForceMode[] = [];
   // Una carta in mano può far giocare a caso le carte del suo lato (per esempio nei turni pari).
-  if (g.s.sides[side].hand.some((hc) => handFx(g, hc)?.autoplay?.(g, side, hc))) out.push('random');
+  for (const hc of g.s.sides[side].hand) {
+    const m = handFx(g, hc)?.autoplay?.(g, side, hc);
+    if (m && !out.includes(m)) out.push(m);
+  }
   for (const m of g.s.marks) {
     if (m.kind !== 'force' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
@@ -536,6 +539,8 @@ function applyForced(g: G, side: Side, plays: Play[], acts: number[]): { plays: 
     log(g, `Le carte di ${who} le gioca il caso: ${n}.`, undefined, side);
     return { plays: out, acts: [] };
   }
+  // «Le gioca il bot al posto tuo»: la giocata arriva già scelta dal bot (la partita la chiede al bot prima di risolvere).
+  if (modes.includes('bot')) log(g, `Le carte di ${who} le gioca il bot.`, undefined, side);
   let out = plays;
   if (modes.includes('must') && out.length === 0) {
     const budget = sd.charge - actsCost(g, acts);
