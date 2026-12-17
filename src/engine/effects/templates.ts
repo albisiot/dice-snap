@@ -4392,17 +4392,33 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
           ['its_zone', "in gioco dalla tua parte, nel rione della carta copiata (senza «All'arrivo»)"],
         ]),
       ),
-      int('costMod', 'Modifica al Costo (solo in mano)', -2, 1, 0),
-      { ...int('presMod', `Modifica all'${W.pres} (solo in mano)`, -2, 3, 0), showIf: (p) => str(p, 'dest') === 'hand' },
+      { ...en('ch', 'Costo (solo in mano)', o([['mod', 'quello della carta copiata, più o meno N'], ['set', 'un numero preciso']])), showIf: (p) => str(p, 'dest') === 'hand' },
+      { ...int('costMod', 'Modifica al Costo (solo in mano)', -2, 1, 0), showIf: (p) => str(p, 'ch') !== 'set' || str(p, 'dest') !== 'hand' },
+      { ...int('cset', 'Costo della copia', 0, 9, 1), showIf: (p) => str(p, 'dest') === 'hand' && str(p, 'ch') === 'set' },
+      {
+        ...en('ph', `${W.pres} (solo in mano)`, o([['mod', 'quella della carta copiata, più o meno N'], ['half', 'metà, arrotondata per eccesso']])),
+        showIf: (p) => str(p, 'dest') === 'hand',
+      },
+      { ...int('presMod', `Modifica all'${W.pres} (solo in mano)`, -2, 3, 0), showIf: (p) => str(p, 'dest') === 'hand' && str(p, 'ph') !== 'half' },
+      {
+        ...en('temp', 'Temporanea (solo in mano)', o([['no', 'no'], ['yes', 'sì: se non la giochi nel primo turno in cui puoi, esce dal gioco']])),
+        showIf: (p) => str(p, 'dest') === 'hand',
+      },
     ],
     text: (p) => {
       const what = `una copia ${di(sourceText(p))}`;
+      const set = str(p, 'ch') === 'set';
       const cm = num(p, 'costMod');
+      const half = str(p, 'ph') === 'half';
       const pm = num(p, 'presMod');
-      const mods = [cm ? `costa ${Math.abs(cm)} ${cm < 0 ? 'in meno' : 'in più'}` : '', pm ? `${signed(pm)} ${W.pres}` : ''].filter(Boolean);
+      const mods = [
+        set ? `costa ${num(p, 'cset')}` : cm ? `costa ${Math.abs(cm)} ${cm < 0 ? 'in meno' : 'in più'}` : '',
+        half ? `con metà della sua ${W.pres}, per eccesso` : pm ? `${signed(pm)} ${W.pres}` : '',
+      ].filter(Boolean);
       const mod = str(p, 'dest') === 'hand' && mods.length ? ` (${mods.join(', ')})` : '';
+      const temp = str(p, 'temp') === 'yes' ? ' È temporanea: se non la giochi nel primo turno in cui puoi, esce dal gioco.' : '';
       return {
-        hand: `Aggiunge alla tua mano ${what}${mod}.`,
+        hand: `Aggiunge alla tua mano ${what}${mod}.${temp}`,
         deck: `Mescola nel tuo mazzo ${what}.`,
         here: `Mette in gioco qui ${what}, senza il suo «All'arrivo».`,
         other: `Mette in gioco in un altro rione a caso ${what}, senza il suo «All'arrivo».`,
@@ -4415,7 +4431,12 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       const put = (g: G, s: Unit, code: string | null, token?: Unit) => {
         if (dest === 'hand' || dest === 'deck') {
           if (!code) return;
-          if (dest === 'hand') addToHand(g, s.side, code, { costMod: num(p, 'costMod'), presMod: num(p, 'presMod'), created: true });
+          if (dest === 'hand') {
+            const c = card(g, code);
+            const costMod = str(p, 'ch') === 'set' ? num(p, 'cset') - c.cost : num(p, 'costMod');
+            const presMod = str(p, 'ph') === 'half' ? Math.ceil(c.presence / 2) - c.presence : num(p, 'presMod');
+            addToHand(g, s.side, code, { costMod, presMod, created: true, temp: str(p, 'temp') === 'yes' });
+          }
           else addToDeck(g, s.side, code, 'shuffle');
           return;
         }

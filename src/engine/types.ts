@@ -144,6 +144,8 @@ export interface HandCard {
   poison?: number;
   /** Condanna: se a fine di questo turno è ancora in mano, viene scartata. */
   doomTurn?: number;
+  /** Temporanea: se a fine di questo turno è ancora in mano, esce dal gioco (esiliata). */
+  tempTurn?: number;
   /** Marchio: carte avversarie (uid) che raddoppiano la loro Influenza quando questa carta viene giocata. */
   brandBy?: number[];
   /** Doppio: giocata, i suoi «Sempre» contano doppio. */
@@ -550,6 +552,8 @@ export interface Runtime {
   reviveDepth?: number;
   /** «Su carte sempre diverse»: le carte già colpite dalle ripetizioni di questo effetto. */
   exclude?: Set<number>;
+  /** Vero mentre si risolve il turno (dallo svelamento alla fine del turno): una carta che arriva in mano ora si gioca dal turno dopo. */
+  resolving?: boolean;
 }
 
 export interface PrevHit {

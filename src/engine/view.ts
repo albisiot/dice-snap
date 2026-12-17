@@ -69,6 +69,8 @@ export interface HandView {
   poison: number;
   /** Condanna: turno entro cui va giocata. */
   doomTurn: number | null;
+  /** Temporanea: turno entro cui va giocata, poi esce dal gioco. */
+  tempTurn: number | null;
   /** Marchio: nomi delle carte avversarie in gioco che raddoppiano se la giochi. */
   brandedBy: string[];
   /** Doppio: giocata, i suoi «Sempre» contano doppio. */
@@ -204,6 +206,7 @@ export function buildView(g: G, viewer: Side): SideView {
       presMod: h.presMod + handBonus(g, viewer, h),
       poison: h.poison ?? 0,
       doomTurn: h.doomTurn ?? null,
+      tempTurn: h.tempTurn ?? null,
       brandedBy: brandNames(g, viewer, h.brandBy),
       doubled: !!h.doubled,
       created: !!h.created,

@@ -46,6 +46,7 @@ export function cloneG(g: G, opts: { quiet?: boolean; deciders?: [Decider, Decid
   const rt = freshRuntime(quiet);
   // Le prove del bot dentro una ripetizione restano dentro la ripetizione (niente ripetizioni infinite).
   rt.repeating = g.rt.repeating;
+  rt.resolving = g.rt.resolving;
   return { s, db: g.db, decide: opts.deciders ?? g.decide, rt };
 }
 
@@ -1159,7 +1160,7 @@ export function addToHand(
   g: G,
   side: Side,
   code: string,
-  mods: { costMod?: number; presMod?: number; created?: boolean } = {},
+  mods: { costMod?: number; presMod?: number; created?: boolean; temp?: boolean } = {},
 ): HandCard | null {
   const sd = g.s.sides[side];
   if (sd.hand.length >= CONFIG.handLimit) return null;
@@ -1175,6 +1176,8 @@ export function addToHand(
     drawnTurn: g.s.turn,
   };
   if (mods.created) hc.created = true;
+  // Temporanea: va giocata nel primo turno in cui si può (questo, o il prossimo se il turno si sta già risolvendo).
+  if (mods.temp) hc.tempTurn = g.rt.resolving ? g.s.turn + 1 : g.s.turn;
   sd.hand.push(hc);
   emit(g, { type: 'hand_added', side, code });
   return hc;

@@ -183,6 +183,8 @@ in corso restano salvati sul dispositivo (localStorage).
   Costo in più oppure Costo e Influenza a caso; regola «nessuno aggiunge carte alla mano, tranne pescandole».
 - **Totale fermo**: «Ferma il totale di un rione» (il tuo, dell'avversario o di tutti e due; qui, negli altri rioni o in
   ognuno) lo lascia al valore di quel momento, e da lì non cambia più; sul tabellone ha il segno ❄.
+- **Copie temporanee**: la copia in mano di «Copia un'altra carta» può avere un Costo preciso, metà dell'Influenza (per
+  eccesso) ed essere temporanea (⏳): se non la giochi nel primo turno in cui puoi, esce dal gioco.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

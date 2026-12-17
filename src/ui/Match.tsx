@@ -679,6 +679,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                       presence={c.presence + h.presMod}
                       poison={h.poison}
                       doomTurn={h.doomTurn}
+                      tempTurn={h.tempTurn}
                       brandedBy={h.brandedBy}
                       doubled={h.doubled}
                       created={h.created}

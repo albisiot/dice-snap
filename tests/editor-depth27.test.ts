@@ -1,7 +1,8 @@
 // Meccaniche grandi del secondo file di carte, una alla volta.
 // «Ferma il totale di un rione»: il totale resta al valore di adesso e da lì in poi non cambia più.
+// «Copia un'altra carta» in mano: Costo preciso, metà dell'Influenza, copia temporanea (esce dal gioco se non la giochi in tempo).
 import { describe, expect, it } from 'vitest';
-import { changePresence, computeBoard, destroyZone } from '../src/engine/core';
+import { addToHand, changePresence, computeBoard, destroyZone } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
 import { resolveTurn, startTurn } from '../src/engine/game';
 import type { CardDef, EffectSpec, G } from '../src/engine/types';
@@ -114,5 +115,71 @@ describe('Ferma il totale di un rione', () => {
     expect(foeView.totals[0]).toBe(4);
     expect(foeView.hiddenFoe).toBe(false);
     expect(buildView(g, 0).zones[0].frozen).toEqual([false, false]);
+  });
+});
+
+describe('Copia in mano: Costo preciso, metà Influenza, temporanea', () => {
+  const loki = [e('copy_card', { source: 'event_unit', dest: 'hand', ch: 'set', cset: 1, ph: 'half', temp: 'yes' }, { on: 'own_draw' })];
+  /** Una carta in gioco che copia ogni carta che peschi; il mazzo ha solo D3 (Costo 3, Influenza 5). */
+  function lokiTable(fx = loki): G {
+    const g = table(fx);
+    place(g, 0, 1, 'FX');
+    g.s.sides[0].deck = ['D3', 'D3'];
+    return g;
+  }
+
+  it('scrive il testo giusto', () => {
+    expect(validateEffects(loki)).toBeNull();
+    expect(text(loki)).toContain(`(costa 1, con metà della sua Influenza, per eccesso). È temporanea: se non la giochi nel primo turno in cui puoi, esce dal gioco.`);
+    expect(text([e('copy_card', { source: 'event_unit', dest: 'hand', costMod: -1, presMod: 2 }, { on: 'own_draw' })])).toContain('(costa 1 in meno, +2 Influenza).');
+  });
+
+  it('la copia costa 1, ha metà Influenza per eccesso e, se non la giochi, a fine turno esce dal gioco', () => {
+    const g = lokiTable();
+    startTurn(g);
+    const copy = g.s.sides[0].hand.find((h) => h.created)!;
+    expect(copy.code).toBe('D3');
+    expect(3 + copy.costMod).toBe(1);
+    expect(5 + copy.presMod).toBe(3);
+    expect(copy.tempTurn).toBe(g.s.turn);
+    expect(buildView(g, 0).hand.find((h) => h.hid === copy.hid)!.tempTurn).toBe(g.s.turn);
+    resolveTurn(g, [[], []]);
+    expect(g.s.sides[0].hand.some((h) => h.hid === copy.hid)).toBe(false);
+    expect(g.s.sides[0].hand.some((h) => h.code === 'D3' && !h.created)).toBe(true); // la carta pescata resta
+    expect(g.s.sides[0].exiled).toContain('D3');
+    expect(g.s.log.some((l) => l.text.includes('temporanea, non è stata giocata in tempo'))).toBe(true);
+  });
+
+  it('se la giochi nel turno giusto entra in gioco normalmente', () => {
+    const g = lokiTable();
+    startTurn(g);
+    const copy = g.s.sides[0].hand.find((h) => h.created)!;
+    g.s.sides[0].charge = 1;
+    resolveTurn(g, [[{ hid: copy.hid, zone: 0 }], []]);
+    const u = g.s.units.find((x) => x.code === 'D3' && x.zone === 0)!;
+    expect(u).toBeDefined();
+    expect(computeBoard(g).pres.get(u.uid)).toBe(3);
+    expect(g.s.sides[0].exiled).not.toContain('D3');
+  });
+
+  it('una copia temporanea che arriva durante lo svelamento si può giocare nel turno dopo', () => {
+    const f = [e('copy_card', { source: 'self', dest: 'hand', temp: 'yes' })];
+    const g = table(f);
+    play(g);
+    const copy = g.s.sides[0].hand.find((h) => h.code === 'FX')!;
+    expect(copy.tempTurn).toBe(g.s.turn + 1);
+    startTurn(g);
+    expect(g.s.sides[0].hand.some((h) => h.hid === copy.hid)).toBe(true);
+    resolveTurn(g, [[], []]);
+    expect(g.s.sides[0].hand.some((h) => h.hid === copy.hid)).toBe(false);
+  });
+
+  it('senza le opzioni nuove la copia resta come prima (modifiche di Costo e Influenza, non temporanea)', () => {
+    const g = lokiTable([e('copy_card', { source: 'event_unit', dest: 'hand', costMod: -1, presMod: 2 }, { on: 'own_draw' })]);
+    startTurn(g);
+    const copy = g.s.sides[0].hand.find((h) => h.created)!;
+    expect([copy.costMod, copy.presMod, copy.tempTurn]).toEqual([-1, 2, undefined]);
+    addToHand(g, 0, 'D2', { temp: true });
+    expect(g.s.sides[0].hand.at(-1)!.tempTurn).toBe(g.s.turn);
   });
 });

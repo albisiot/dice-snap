@@ -105,6 +105,7 @@ export function HandCard({
   inDeck,
   poison,
   doomTurn,
+  tempTurn,
   brandedBy,
   doubled,
   created,
@@ -122,6 +123,8 @@ export function HandCard({
   inDeck?: boolean;
   poison?: number;
   doomTurn?: number | null;
+  /** Temporanea: va giocata entro questo turno, poi esce dal gioco. */
+  tempTurn?: number | null;
   brandedBy?: string[];
   doubled?: boolean;
   created?: boolean;
@@ -138,7 +141,8 @@ export function HandCard({
   const p = presence ?? card.presence;
   const branded = !!brandedBy?.length;
   const locked = lockedTurn !== undefined && lockedTurn !== null;
-  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || branded || !!doubled || !!created || locked || !!muted || !!textOf || !!mine;
+  const temp = tempTurn !== undefined && tempTurn !== null;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || temp || branded || !!doubled || !!created || locked || !!muted || !!textOf || !!mine;
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
@@ -170,6 +174,11 @@ export function HandCard({
           {doomTurn !== undefined && doomTurn !== null && (
             <span className="hmark doom" title={`Condanna: giocala entro il turno ${doomTurn}`}>
               ⌛ T{doomTurn}
+            </span>
+          )}
+          {temp && (
+            <span className="hmark doom" title={`Temporanea: giocala entro il turno ${tempTurn}, altrimenti esce dal gioco`}>
+              ⏳ T{tempTurn}
             </span>
           )}
           {branded && (
@@ -217,6 +226,7 @@ export function HandCard({
 export function handMarkLines(h: {
   poison: number;
   doomTurn: number | null;
+  tempTurn?: number | null;
   brandedBy: string[];
   doubled: boolean;
   created?: boolean;
@@ -231,6 +241,7 @@ export function handMarkLines(h: {
   if (h.created) out.push('Carta creata durante la partita (non era nel tuo mazzo iniziale).');
   if (h.poison) out.push(`Avvelenata: perde ${h.poison} ${W.pres} a ogni fine turno finché resta in mano.`);
   if (h.doomTurn !== null) out.push(`Condannata: giocala entro il turno ${h.doomTurn}, altrimenti la scarti.`);
+  if (h.tempTurn !== undefined && h.tempTurn !== null) out.push(`Temporanea: giocala entro il turno ${h.tempTurn}, altrimenti esce dal gioco.`);
   if (h.brandedBy.length) out.push(`Marchiata: se la giochi, ${h.brandedBy.join(', ')} dell'avversario ${h.brandedBy.length > 1 ? 'raddoppiano' : 'raddoppia'} la sua ${W.pres}.`);
   if (h.doubled) out.push('Doppio: quando la giochi, i suoi «Sempre» contano doppio.');
   return out;

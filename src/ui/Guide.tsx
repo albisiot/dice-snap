@@ -424,6 +424,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             ha il segno ❄. Un rione distrutto non vale niente lo stesso.
           </li>
           <li>
+            <b>Copie temporanee</b>: «Copia un'altra carta» nella tua mano può dare alla copia un Costo preciso e metà dell'{W.pres} della
+            carta copiata (per eccesso), e può farla <b>temporanea</b> (segno ⏳): se non la giochi nel primo turno in cui puoi, a fine turno
+            esce dal gioco. Se arriva in mano mentre le carte si svelano, quel turno è il prossimo.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

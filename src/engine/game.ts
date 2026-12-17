@@ -165,6 +165,7 @@ export function createGame(db: Db, setup: Setup, deciders?: [Decider, Decider]):
 export function startTurn(g: G) {
   const s = g.s;
   if (s.phase === 'over') return;
+  g.rt.resolving = false;
   s.turn++;
   s.firstThisTurn = null;
   log(g, `— Turno ${s.turn} —`);
@@ -583,11 +584,20 @@ function applyForced(g: G, side: Side, plays: Play[], acts: number[]): { plays: 
 
 // ---------- Segni sulle carte in mano (sezione 3.5, punto 6) ----------
 
-/** Il veleno toglie Influenza (mai sotto 0), la condanna scarta la carta non giocata in tempo. */
+/** Il veleno toglie Influenza (mai sotto 0), la condanna scarta la carta non giocata in tempo, la carta temporanea esce dal gioco. */
 function handMarks(g: G) {
   for (const side of [0, 1] as Side[]) {
     const sd = g.s.sides[side];
     for (const hc of sd.hand.slice()) {
+      if (hc.tempTurn !== undefined && g.s.turn >= hc.tempTurn) {
+        const i = sd.hand.indexOf(hc);
+        if (i >= 0) {
+          sd.hand.splice(i, 1);
+          sd.exiled.push(hc.code);
+          log(g, `${card(g, hc.code).name}, temporanea, non è stata giocata in tempo: esce dal gioco.`, undefined, side);
+        }
+        continue;
+      }
       if (hc.poison) {
         const now = card(g, hc.code).presence + hc.presMod;
         const lost = Math.min(hc.poison, Math.max(0, now));
@@ -828,6 +838,7 @@ export function resolveTurn(
     const err = validatePlays(g, side, plays[side], acts[side], moves[side]);
     if (err) throw new Error(`Giocate di ${sideName(side)} non valide: ${err}`);
   }
+  g.rt.resolving = true;
 
   // Giocate obbligate lasciate da certi effetti. «Le gioca il caso» annulla anche gli spostamenti.
   const forced = ([0, 1] as Side[]).map((side) => applyForced(g, side, plays[side], acts[side]));
@@ -913,6 +924,7 @@ export function resolveTurn(
   }
 
   s.marks = s.marks.filter((m) => m.until > s.turn);
+  g.rt.resolving = false;
   frame(g, 'Fine del turno');
 }
 
