@@ -292,7 +292,31 @@ export function baseOf(g: G, u: Unit): number {
 export function baseTotals(g: G): number[][] {
   const t = Array.from({ length: CONFIG.zones }, () => [0, 0]);
   for (const u of g.s.units) t[u.zone][u.side] += u.data.neg ? baseOf(g, u) : Math.max(0, baseOf(g, u));
+  applyFrozen(g, t);
   return t;
+}
+
+/** Il totale fermato vince su tutto il resto (tranne un rione distrutto). */
+function applyFrozen(g: G, totals: number[][]) {
+  for (let z = 0; z < CONFIG.zones; z++) {
+    const fr = g.s.zones[z].frozen;
+    if (!fr || g.s.zones[z].destroyed) continue;
+    for (const side of [0, 1] as Side[]) {
+      const v = fr[side];
+      if (v !== null && v !== undefined) totals[z][side] = v;
+    }
+  }
+}
+
+/** Ferma il totale di un lato in un rione al valore di adesso: da lì in poi non cambia più. */
+export function freezeTotal(g: G, z: number, side: Side, by?: Unit): boolean {
+  const slot = g.s.zones[z];
+  if (!slot || slot.destroyed) return false;
+  const v = computeBoard(g).totals[z][side];
+  slot.frozen = slot.frozen ?? [null, null];
+  slot.frozen[side] = v;
+  log(g, `${by ? '{0}: i' : 'I'}l totale di ${sideName(side)} nel ${zoneName(z)} resta fermo a ${v}.`, by ? [by] : undefined, side);
+  return true;
 }
 
 export function baseLeaders(g: G): (Side | null)[] {
@@ -460,6 +484,7 @@ export function computeBoard(g: G): BoardInfo {
     const each = Math.floor(sum / alive.length);
     alive.forEach((z, i) => (totals[z][side] = each + (i < sum - each * alive.length ? 1 : 0)));
   }
+  applyFrozen(g, totals);
 
   const leader = totals.map((t, z): Side | null => {
     if (s.zones[z].destroyed) return null;

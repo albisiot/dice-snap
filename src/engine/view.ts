@@ -42,6 +42,8 @@ export interface ZoneView {
   destroyed: boolean;
   silenced: boolean;
   totals: [number, number];
+  /** Totali fermati da un effetto: non cambiano più, qualunque cosa succeda. */
+  frozen: [boolean, boolean];
   /** Il totale avversario contiene carte coperte («10+?»). */
   hiddenFoe: boolean;
   leader: Side | null | '?';
@@ -128,12 +130,17 @@ export function buildView(g: G, viewer: Side): SideView {
     const units: [UnitView[], UnitView[]] = [[], []];
     let hiddenFoe = false;
     const totals: [number, number] = [b.totals[z][0], b.totals[z][1]];
+    const fr = s.zones[z].frozen;
+    const frozen: [boolean, boolean] = s.zones[z].destroyed
+      ? [false, false]
+      : [fr?.[0] !== null && fr?.[0] !== undefined, fr?.[1] !== null && fr?.[1] !== undefined];
     // Nell'ordine dei posti: i primi due sono la prima linea.
     for (const u of s.units.slice().sort((a, b) => a.order - b.order)) {
       if (u.zone !== z) continue;
       const hidden = isHiddenFor(g, u, viewer);
       const pres = b.pres.get(u.uid) ?? 0;
-      if (hidden) {
+      // Un totale fermo non dipende più dalle carte coperte: si vede intero.
+      if (hidden && !frozen[u.side]) {
         hiddenFoe = true;
         totals[u.side] -= pres;
       }
@@ -169,6 +176,7 @@ export function buildView(g: G, viewer: Side): SideView {
       silenced: s.zones[z].silenced,
       event: s.showEvent && s.showEvent.zone === z ? { side: s.showEvent.side, code: s.showEvent.code } : null,
       totals,
+      frozen,
       hiddenFoe,
       leader: hiddenFoe ? '?' : b.leader[z],
       units,

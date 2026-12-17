@@ -492,9 +492,10 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               {renderSlots(zv.idx, 1)}
               {renderEvents(zv.idx, 1)}
               <div className="zcenter">
-                <div className={`total foe ${lead === 1 ? 'lead' : ''}`}>
+                <div className={`total foe ${lead === 1 ? 'lead' : ''}`} title={zv.frozen[1] ? 'Totale fermo: non cambia più' : undefined}>
                   {zv.totals[1]}
                   {zv.hiddenFoe ? '+?' : ''}
+                  {zv.frozen[1] && <span className="frozen" aria-label="totale fermo">❄</span>}
                 </div>
                 <div>
                   <div className="zlabel">
@@ -542,7 +543,10 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     </div>
                   )}
                 </div>
-                <div className={`total me ${lead === 0 ? 'lead' : ''}`}>{zv.totals[0]}</div>
+                <div className={`total me ${lead === 0 ? 'lead' : ''}`} title={zv.frozen[0] ? 'Totale fermo: non cambia più' : undefined}>
+                  {zv.totals[0]}
+                  {zv.frozen[0] && <span className="frozen" aria-label="totale fermo">❄</span>}
+                </div>
               </div>
               {renderEvents(zv.idx, 0)}
               {renderSlots(zv.idx, 0)}
@@ -756,6 +760,17 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               )}
               {zv.destroyed && <div className="error small">Il {W.zone} è distrutto: le regole non valgono più.</div>}
               {!zv.destroyed && zv.silenced && <div className="error small">Il {W.zone} ha perso gli effetti: le regole non valgono più.</div>}
+              {(zv.frozen[0] || zv.frozen[1]) && (
+                <div className="muted small">
+                  ❄{' '}
+                  {zv.frozen[0] && zv.frozen[1]
+                    ? 'I totali di tutti e due qui sono fermi: non cambiano più'
+                    : zv.frozen[0]
+                      ? 'Il tuo totale qui è fermo: non cambia più'
+                      : "Il totale dell'avversario qui è fermo: non cambia più"}
+                  , qualunque cosa succeda.
+                </div>
+              )}
               {!zv.revealed && rules.length > 0 && (
                 <div className="muted small">Non è ancora scoperto: le regole valgono dal turno {zv.idx + 1}.</div>
               )}

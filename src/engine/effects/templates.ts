@@ -26,6 +26,7 @@ import {
   changeSide,
   computeBoard,
   destroyZone,
+  freezeTotal,
   discardFromDeck,
   discardFromHand,
   drawCard,
@@ -2093,6 +2094,40 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       if (str(p, 'which') !== 'others') return void destroyZone(g, self.zone);
       if (self.zone < 0) return;
       for (const z of [0, 1, 2]) if (z !== self.zone && !g.s.zones[z].destroyed) destroyZone(g, z);
+    },
+  },
+  {
+    id: 'freeze_total',
+    moment: 'arrive',
+    label: 'Ferma il totale di un rione',
+    params: [
+      en('who', 'Di chi', o([['mine', 'il tuo'], ['foe', "quello dell'avversario"], ['both', 'di tutti e due']])),
+      en('where', 'Dove', o([['here', 'questo rione'], ['others', 'gli altri rioni'], ['all', 'ogni rione']])),
+      COND(),
+    ],
+    text: (p) => {
+      const pre = condPrefix(str(p, 'cond'));
+      const who = str(p, 'who');
+      const where = { here: 'in questo rione', others: 'negli altri rioni', all: 'in ogni rione' }[str(p, 'where')] ?? 'in questo rione';
+      const many = who === 'both' || str(p, 'where') !== 'here';
+      const subj =
+        who === 'both'
+          ? `i totali di tutti e due i giocatori ${where}`
+          : who === 'foe'
+            ? `${many ? 'i totali' : 'il totale'} dell'avversario ${where}`
+            : `${many ? 'i tuoi totali' : 'il tuo totale'} ${where}`;
+      const verb = many ? 'restano fermi al valore di adesso: da qui in poi non cambiano più' : 'resta fermo al valore di adesso: da qui in poi non cambia più';
+      const s = `${subj} ${verb}, qualunque cosa succeda.`;
+      return pre + (pre ? s : s.charAt(0).toUpperCase() + s.slice(1));
+    },
+    act: (p) => (g, self) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
+      const where = str(p, 'where');
+      if (where === 'here' && self.zone < 0) return;
+      const zones = where === 'here' ? [self.zone] : [0, 1, 2].filter((z) => z < g.s.zones.length && (where === 'all' || z !== self.zone));
+      const who = str(p, 'who');
+      const sides: Side[] = who === 'both' ? [self.side, other(self.side)] : [who === 'foe' ? other(self.side) : self.side];
+      for (const z of zones) for (const sd of sides) freezeTotal(g, z, sd, self);
     },
   },
   {

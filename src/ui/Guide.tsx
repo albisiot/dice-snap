@@ -419,6 +419,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             aggiungere carte alla mano, tranne pescandole».
           </li>
           <li>
+            <b>Totale fermo</b>: «Ferma il totale di un rione» (il tuo, quello dell'avversario o di tutti e due; in questo rione, negli altri o
+            in ogni rione) lo lascia al valore di quel momento: da lì in poi non cambia più, qualunque carta arrivi o se ne vada. Sul tabellone
+            ha il segno ❄. Un rione distrutto non vale niente lo stesso.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

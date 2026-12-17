@@ -324,6 +324,8 @@ export interface ZoneSlot {
   silenced: boolean;
   /** Effetti dell'Imprevisto già usati («una volta per turno»): «turno:lato». */
   used?: string[];
+  /** Totali fermati da un effetto («resta fermo»): per lato, il valore che conta da lì in poi. */
+  frozen?: (number | null)[];
 }
 
 export interface Result {
