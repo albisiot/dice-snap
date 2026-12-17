@@ -12,7 +12,7 @@ export const CONFIG = {
   poolSize: 24, // carte fuori dai mazzi che gli effetti possono creare («una carta a caso»)
   turnTimerSeconds: 25, // non usato contro il bot
   hiddenGuess: 4, // quanto vale per il bot una carta avversaria coperta
-  maxEffects: 4, // effetti al massimo su una carta
+  maxEffects: 6, // effetti al massimo su una carta
   reactionDepth: 12, // profondità massima delle reazioni a catena (rete di sicurezza)
 } as const;
 

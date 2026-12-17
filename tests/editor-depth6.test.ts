@@ -208,7 +208,9 @@ describe('quarto effetto', () => {
       e('draw', { n: 1 }),
     ];
     expect(validateEffects(four)).toBeNull();
-    expect(validateEffects([...four, e('draw', { n: 1 })])).toMatch(/4 effetti/);
+    // Fino a 6 effetti: con 7 no.
+    expect(validateEffects([...four, e('draw', { n: 1 }), e('draw', { n: 1 })])).toBeNull();
+    expect(validateEffects([...four, e('draw', { n: 1 }), e('draw', { n: 1 }), e('draw', { n: 1 })])).toMatch(/6 effetti/);
     const g = game(dbWith([...EXTRA, mk('F4', 1, 1, four)]));
     g.s.sides[0].hand = [];
     g.s.sides[0].deck = ['N25', 'N26', 'N27'];

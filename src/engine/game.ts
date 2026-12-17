@@ -12,6 +12,8 @@ import {
   fxCode,
   handFx,
   fxOf,
+  handBonus,
+  tagPlayed,
   freeSlots,
   freshRuntime,
   frame,
@@ -457,6 +459,8 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
 /** Le giocate obbligate che valgono per un lato in questo turno. */
 export function forcedModes(g: G, side: Side): ForceMode[] {
   const out: ForceMode[] = [];
+  // Una carta in mano può far giocare a caso le carte del suo lato (per esempio nei turni pari).
+  if (g.s.sides[side].hand.some((hc) => handFx(g, hc)?.autoplay?.(g, side, hc))) out.push('random');
   for (const m of g.s.marks) {
     if (m.kind !== 'force' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
@@ -633,7 +637,8 @@ function revealCard(g: G, side: Side, pend: Pending) {
     sd.lastPlayed = code;
     return;
   }
-  const u = makeUnit(g, side, pend.zone, code, c.name, c.presence + pend.hc.presMod);
+  // L'Influenza in più che aveva in mano (effetti «Sempre») resta.
+  const u = makeUnit(g, side, pend.zone, code, c.name, c.presence + pend.hc.presMod + handBonus(g, side, pend.hc));
   u.costMod = pend.hc.costMod;
   u.data.drawnTurn = pend.hc.drawnTurn;
   u.data.cost = pend.cost;
@@ -700,11 +705,15 @@ function revealCard(g: G, side: Side, pend: Pending) {
 
   s.units.push(u);
   sd.playedCodes.push(code);
+  // «Il tuo araldo è il prossimo personaggio che giochi».
+  for (const k of Object.keys(sd.heraldFor ?? {})) if (sd.heraldFor![k] === -1 && k !== code) sd.heraldFor![k] = u.uid;
   log(g, `${sideName(side)}: {0} nel ${zoneName(pend.zone)}.`, [u], side);
   emit(g, { type: 'arrived', unit: u, zone: u.zone, side, played: true });
   if (pend.hc.brandBy?.length) brandTriggered(g, u, pend.hc.brandBy);
   if (!silenceArrive && inPlay(g, u)) triggerArrive(g, u);
   emit(g, { type: 'arrive_effect', unit: u, zone: u.zone, side });
+  // Le azioni legate alla carta nel mazzo («quando la giochi, ripete questo effetto»).
+  for (const ch of pend.hc.chain ?? []) if (inPlay(g, u)) g.db.run?.(g, u, ch);
   for (const { mode, m } of posts) {
     if (!inPlay(g, u)) break;
     const src = m.source !== undefined ? findUnit(g, m.source) : undefined;
@@ -727,6 +736,8 @@ function revealCard(g: G, side: Side, pend: Pending) {
     else if (mode === 'deck_swap') swapWithDeck(g, u.side, u, 'random');
   }
   sd.lastPlayed = code;
+  // «I primi N personaggi che peschi»: quando li hai giocati tutti si uniscono.
+  if (pend.hc.tag) tagPlayed(g, side, pend.hc.tag, u);
   frame(g, `${sideName(side)}: ${c.name} nel ${zoneName(pend.zone)}`);
 }
 
@@ -864,6 +875,8 @@ export function resolveTurn(
   // A fine turno, dalla più vecchia; poi le carte in mano e nel mazzo.
   for (const u of s.units.slice()) {
     if (inPlay(g, u)) fxOf(g, u)?.endTurn?.(g, u);
+    // «In questo turno i tuoi effetti A fine turno scattano due volte».
+    if (inPlay(g, u) && s.sides[u.side].endTwice === s.turn) fxOf(g, u)?.endTurn?.(g, u);
   }
   for (let z = 0; z < CONFIG.zones; z++) threatFx(g, z)?.endTurn?.(g, z);
   deliverHidden(g, { type: 'turn_end' });

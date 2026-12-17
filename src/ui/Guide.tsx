@@ -379,6 +379,34 @@ export function Guide({ compact }: { compact?: boolean }) {
             carta invertita può scendere sotto 0.
           </li>
           <li>
+            <b>Numeri, bersagli e forme</b>: ogni carta può avere fino a 6 effetti. «Ripeti per ogni…» può colpire carte sempre diverse; i
+            rioni si possono indicare anche fissi (primo, secondo, terzo). L'{W.pres} scritta va da −10 a 30: una carta sotto 0 resta sotto 0
+            in gioco (il totale di un rione non scende sotto 0). Bersagli nuovi: «un'altra tua carta a caso in ogni rione» e «le carte con più{' '}
+            {W.pres} giocate dall'avversario in questo turno»; si può tornare «nel rione da cui si era spostata» e prendere +N la prima volta
+            che si sposta. «Si unisce» anche con carte di altri rioni, con {W.pres} in più. «Giudica»: N carte a caso, +N a quelle tue e −N a
+            quelle avversarie. «Cambia carte in un mazzo» può abbassare anche il Costo, ripetere l'effetto quando giochi quella carta o dare il
+            testo di una carta che costa N in più. Nell'EDITOR una carta può avere una «Forma successiva»: «Trasforma» (anche nel mazzo) e gli
+            scarti possono cambiarla in quella.
+          </li>
+          <li>
+            <b>Copie e testi</b>: «Ha i «Sempre» di altre carte» può prendere tutti i loro «Sempre», anche le regole; «Copia l'effetto» può
+            prendere solo i «Sempre» di una carta (segno «solo «Sempre»») o solo i personaggi. Alla pesca una carta può prendere il testo della
+            carta in fondo al mazzo avversario; dalla mano, quando guadagna {W.pres}, può creare un personaggio a caso con lo stesso aumento, o
+            scartarsi da sola a fine turno.
+          </li>
+          <li>
+            <b>Tempi e meccaniche nuove</b>: anche «A fine turno» e «A inizio turno» possono valere «una volta per turno / per partita» (conta
+            solo se l'effetto ha fatto qualcosa), anche su un solo effetto di un gruppo legato: «se il lato qui è pieno raddoppia (una volta per
+            partita); altrimenti +1». «Più forte di questa» guarda l'{W.pres} che aveva a inizio turno. Un «Sempre» può dare {W.pres} alle carte
+            nella tua mano (la tengono quando le giochi) o crescere con un conteggio; −N si possono dividere un punto alla volta fra più carte.
+            Nuovi effetti: carte nel mazzo di chi perde ogni rione; «i tuoi «A fine turno» scattano due volte»; «fa scattare gli «Attiva»
+            delle altre carte»; colpi caricati (quando giochi una carta pescata in questo turno) da contare dopo; «finché è in mano, nei turni
+            pari le tue carte le gioca il caso»; «si unisce con carte del tuo mazzo finché non ha guadagnato N»; l'araldo (il prossimo
+            personaggio che giochi: «se vinci il rione del tuo araldo»); «i prossimi N personaggi che peschi sono segnati» (giocati tutti, si
+            uniscono in questa carta, che entra nel rione dell'ultimo); «segna carte del tuo mazzo» e poi «trasforma le carte segnate in copie
+            di questa».
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

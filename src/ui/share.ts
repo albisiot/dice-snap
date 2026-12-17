@@ -214,6 +214,10 @@ function pickOverride(o: unknown): CardOverride | null {
     if (typeof o.team !== 'string') return null;
     out.team = o.team;
   }
+  if (o.next !== undefined) {
+    if (typeof o.next !== 'string') return null;
+    out.next = o.next;
+  }
   return Object.keys(out).length ? out : null;
 }
 

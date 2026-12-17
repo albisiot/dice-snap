@@ -7,6 +7,7 @@ import {
   FAMILIES,
   FAMILY_ABILITIES,
   type CardDef,
+  type Chain,
   type Decider,
   type DeckMod,
   type Ev,
@@ -168,19 +169,77 @@ export function objDone(g: G, side: Side, code: string | null): boolean {
 }
 
 /** L'effetto attivo di un'unità: null se è una pedina o se è silenziata (lei o il suo rione). */
+/** «Ha tutti i Sempre di…» mentre si calcola un altro prestito: niente prestiti a catena. */
+let borrowDepth = 0;
+
+/** Il testo di più carte insieme, compilato una volta sola («S:codice»: solo i suoi «Sempre»). */
+function comboFx(g: G, codes: string[]): ZoneEffect {
+  const key = codes.join('+');
+  if (!g.db.fx[key]) g.db.fx[key] = g.db.combo!(codes);
+  return g.db.fx[key];
+}
+
 export function fxOf(g: G, u: Unit): ZoneEffect | null {
   if (!u.code || u.silenced) return null;
   if (g.s.zones[u.zone]?.silenced) return null;
   // Testo sostituito: quello di un'altra carta al posto del suo.
   const own = u.text ?? u.code;
-  if (u.extra?.length && g.db.combo) {
-    // Testo copiato o preso con una fusione: il suo testo più quello delle altre carte, compilati una volta sola.
-    const codes = [own, ...u.extra];
-    const key = codes.join('+');
-    if (!g.db.fx[key]) g.db.fx[key] = g.db.combo(codes);
-    return g.db.fx[key];
+  // Testo copiato o preso con una fusione: il suo testo più quello delle altre carte.
+  const codes = u.extra?.length && g.db.combo ? [own, ...u.extra] : null;
+  const fx = codes ? comboFx(g, codes) : (g.db.fx[own] ?? null);
+  if (!fx?.borrows || borrowDepth > 0 || !g.db.combo) return fx;
+  // «Ha tutti i Sempre di…»: le carte cambiano durante la partita, quindi si guarda ogni volta.
+  borrowDepth++;
+  let more: string[];
+  try {
+    more = fx.borrows(g, u);
+  } finally {
+    borrowDepth--;
   }
-  return g.db.fx[own] ?? null;
+  return more.length ? comboFx(g, [...(codes ?? [own]), ...more.map((c) => `S:${c}`)]) : fx;
+}
+
+/**
+ * Una carta segnata da «i primi N personaggi che peschi» è stata giocata: quando sono state giocate tutte,
+ * quelle ancora in gioco si uniscono nella carta che le aveva segnate, che entra in gioco nel rione dell'ultima.
+ */
+export function tagPlayed(g: G, side: Side, tag: string, u: Unit) {
+  const sd = g.s.sides[side];
+  const tg = sd.tags?.find((x) => x.code === tag);
+  if (!tg) return;
+  tg.played++;
+  tg.uids.push(u.uid);
+  if (tg.played < tg.need) return;
+  sd.tags = sd.tags!.filter((x) => x !== tg);
+  // La carta che le aspetta: in mano, oppure nel mazzo.
+  const hi = sd.hand.findIndex((h) => h.code === tg.code);
+  const di = hi < 0 ? sd.deck.indexOf(tg.code) : -1;
+  if (hi < 0 && di < 0) return;
+  const zone = u.zone;
+  let gain = 0;
+  const parts = tg.uids.map((id) => findUnit(g, id)).filter((x): x is Unit => !!x && inPlay(g, x) && x.side === side);
+  for (const x of parts) {
+    gain += Math.max(0, presenceOf(g, x));
+    removeUnit(g, x);
+    if (x.code) sd.exiled.push(x.code);
+    emit(g, { type: 'left', unit: x, zone: x.zone, side: x.side, by: side });
+  }
+  let mod = 0;
+  if (hi >= 0) mod = sd.hand.splice(hi, 1)[0].presMod;
+  else mod = takeFromDeck(g, side, di).p;
+  log(g, `${parts.length === 1 ? 'Una carta si unisce' : `${parts.length} carte si uniscono`} in ${card(g, tg.code).name}.`, undefined, side);
+  const v = putIntoPlay(g, side, zone, tg.code, false, { presMod: mod + gain });
+  if (!v) sd.hand.push({ hid: newId(g), code: tg.code, costMod: 0, presMod: mod + gain, drawnTurn: g.s.turn });
+}
+
+/** L'Influenza in più che le carte in gioco danno a una carta in mano (effetti «Sempre»). */
+export function handBonus(g: G, side: Side, hc: HandCard): number {
+  let n = 0;
+  for (const u of g.s.units) {
+    const f = fxOf(g, u)?.handBonus;
+    if (f) n += f(g, u, side, hc);
+  }
+  return n;
 }
 
 /** L'effetto di una carta in mano: niente se l'ha perso, quello di un'altra carta se il testo è stato sostituito. */
@@ -573,6 +632,7 @@ export function moveUnit(g: G, u: Unit, to: number, by: Side | null): boolean {
   u.data.movedAt = u.order; // per «l'ultima tua carta spostata»
   u.data.movedTurn = g.s.turn; // per «spostate in questo turno»
   u.data.moves = (u.data.moves ?? 0) + 1;
+  u.data.prevZone = from; // per «nel rione da cui si era spostata»
   const sdm = g.s.sides[u.side];
   sdm.movedCount = (sdm.movedCount ?? 0) + 1;
   if (by === u.side) sdm.movedByMeTurn = g.s.turn;
@@ -582,6 +642,12 @@ export function moveUnit(g: G, u: Unit, to: number, by: Side | null): boolean {
   log(g, `{0} si sposta dal ${zoneName(from)} al ${zoneName(to)}.`, [u]);
   emit(g, { type: 'moved', unit: u, from, to, side: u.side, by, zone: to });
   emit(g, { type: 'left', unit: u, from, to, side: u.side, by, zone: from });
+  // «Quando si sposta, ottiene +N» (una volta sola).
+  const mb = u.data.mvBoost;
+  if (mb && inPlay(g, u)) {
+    delete u.data.mvBoost;
+    changePresence(g, u, mb, u.side);
+  }
   return true;
 }
 
@@ -661,7 +727,8 @@ export function makeUnit(g: G, side: Side, zone: number, code: string | null, na
     arrivedTurn: g.s.turn,
     silenced: false,
     costMod: 0,
-    data: {},
+    // Una carta con l'Influenza scritta sotto 0 resta sotto 0 anche in gioco.
+    data: code && (g.db.cards[code]?.presence ?? 0) < 0 ? { neg: 1 } : {},
   };
 }
 
@@ -888,7 +955,29 @@ function rankAt(deck: string[], i: number): number {
 export function deckModAt(g: G, side: Side, i: number): DeckMod {
   const sd = g.s.sides[side];
   const m = sd.deckMods?.[sd.deck[i]]?.[rankAt(sd.deck, i)];
-  return m ? { c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}) } : { c: 0, p: 0 };
+  return m ? { c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}), ...(m.ch ? { ch: m.ch } : {}), ...(m.mk ? { mk: m.mk } : {}) } : { c: 0, p: 0 };
+}
+
+/** Segna la carta in posizione i del mazzo per la carta `by` (codice): «trasforma le carte segnate». */
+export function markDeckCard(g: G, side: Side, i: number, by: string) {
+  const sd = g.s.sides[side];
+  const code = sd.deck[i];
+  if (code === undefined) return;
+  const list = ((sd.deckMods ??= {})[code] ??= []);
+  const k = rankAt(sd.deck, i);
+  while (list.length <= k) list.push({ c: 0, p: 0 });
+  if (!(list[k].mk ?? []).includes(by)) list[k].mk = [...(list[k].mk ?? []), by];
+}
+
+/** Lega un'azione alla carta in posizione i del mazzo: si rifà quando quella carta viene giocata. */
+export function chainDeckCard(g: G, side: Side, i: number, c: Chain) {
+  const sd = g.s.sides[side];
+  const code = sd.deck[i];
+  if (code === undefined) return;
+  const list = ((sd.deckMods ??= {})[code] ??= []);
+  const k = rankAt(sd.deck, i);
+  while (list.length <= k) list.push({ c: 0, p: 0 });
+  list[k].ch = [...(list[k].ch ?? []), c].slice(-3);
 }
 
 /** Cambia il testo della carta in posizione i del mazzo: quello di un'altra carta, oppure '' (nessun testo). */
@@ -926,7 +1015,7 @@ export function boostHand(g: G, side: Side, hc: HandCard, n: number) {
 }
 
 /** Toglie dal mazzo la carta in posizione i e restituisce il codice con la sua modifica. */
-export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: number; p: number; t?: string } {
+export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: number; p: number; t?: string; ch?: Chain[]; mk?: string[] } {
   const sd = g.s.sides[side];
   const code = sd.deck[i];
   const k = rankAt(sd.deck, i);
@@ -937,7 +1026,7 @@ export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: nu
     if (list.length === 0) delete sd.deckMods![code];
   }
   sd.deck.splice(i, 1);
-  return { code, c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}) };
+  return { code, c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}), ...(m.ch ? { ch: m.ch } : {}), ...(m.mk ? { mk: m.mk } : {}) };
 }
 
 /** Mette `code` nella posizione i del mazzo, con la sua modifica (le copie sotto tengono la loro). */
@@ -1002,6 +1091,16 @@ export function drawAt(g: G, side: Side, index: number, from: Side = side, start
   const t = takeFromDeck(g, from, index);
   const code = t.code;
   const hc: HandCard = { hid: newId(g), code, costMod: t.c, presMod: t.p, drawnTurn: g.s.turn };
+  if (t.ch) hc.chain = t.ch;
+  if (t.mk) hc.mk = t.mk;
+  // «I primi N personaggi che peschi»: questa è una di quelle (solo dal tuo mazzo).
+  if (from === side && !isEventCode(g, code)) {
+    const tg = sd.tags?.find((x) => x.drawn < x.need && x.code !== code);
+    if (tg) {
+      hc.tag = tg.code;
+      tg.drawn++;
+    }
+  }
   if (t.t === '') hc.muted = true;
   else if (t.t) hc.textOf = t.t;
   const ci = fd.createdDeck.indexOf(code);

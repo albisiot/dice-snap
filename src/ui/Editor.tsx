@@ -1,4 +1,4 @@
-// EDITOR: per ogni carta, Costo, Influenza e fino a 4 effetti scelti da una lista di modelli;
+// EDITOR: per ogni carta, Costo, Influenza e fino a 6 effetti scelti da una lista di modelli;
 // in più si creano carte nuove (nome, banda, rarità, abilità e storia compresi).
 // Ogni modello ha parametri con limiti e genera da solo il testo. Il motore ricontrolla tutto:
 // un valore fuori limite viene rifiutato e la carta tiene il suo effetto.
@@ -6,7 +6,7 @@ import { useMemo, useRef, useState } from 'react';
 import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type CardOverride, type Overrides } from '../data/catalog';
 import { CUSTOM_LIMITS, MAX_CUSTOM, blankCard, checkCustomCard, cleanIncoming, customFor, customRefs, nextCustomCode, uniqueName, usersOf, type MergeResult } from '../data/custom';
 import { CONFIG } from '../engine/config';
-import { EVENT_ARRIVE, EVENT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
+import { EVENT_ARRIVE, EVENT_MOMENTS, LIMIT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
 import { DRAW_ACTIONS, GS_ACTIONS, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
@@ -90,7 +90,7 @@ function toSpec(ed: EditEffect): EffectSpec {
       if (FILTER_N.includes(ed.ef)) spec.en = ed.en;
       if (CARD_FILTERS.includes(ed.ef)) spec.ec = ed.ec;
     }
-    if (ed.moment === 'react' && (ed.limit === 'turn' || ed.limit === 'game')) spec.limit = ed.limit;
+    if ((ed.moment === 'react' || LIMIT_MOMENTS.includes(ed.moment)) && (ed.limit === 'turn' || ed.limit === 'game')) spec.limit = ed.limit;
     if (ed.moment === 'react' && ed.grow > 0 && t && amountKey(t)) spec.grow = ed.grow;
     if (ed.moment === 'activate') {
       spec.onCost = ed.onCost;
@@ -111,6 +111,11 @@ function toSpecs(effects: EditEffect[]): EffectSpec[] {
       for (const k of ['on', 'ef', 'en', 'ec', 'onCost', 'onEach', 'after', 'limit'] as const) delete spec[k];
       delete spec.grow;
       for (const k of ['on', 'ef', 'en', 'ec', 'onCost', 'onEach', 'after', 'limit'] as const) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
+      // A fine turno e a inizio turno ogni effetto legato ha il suo «Quante volte».
+      if (LIMIT_MOMENTS.includes(prev.on ?? '')) {
+        if (ed.limit === 'turn' || ed.limit === 'game') spec.limit = ed.limit;
+        else delete spec.limit;
+      }
       spec.link = ed.link as EffectSpec['link'];
     }
     out.push(spec);
@@ -496,6 +501,8 @@ function CardForm({
   const [stats, setStats] = useState<Stats>({ ...card.stats });
   const [lore, setLore] = useState(card.lore);
   const [team, setTeam] = useState(card.team ?? '');
+  const [next, setNext] = useState(card.next ?? '');
+  const nextChoices = useMemo(() => allCards.filter((c) => c.code !== card.code).sort((a, b) => a.name.localeCompare(b.name, 'it')), [allCards, card.code]);
   const teamV = team.trim().replace(/\s+/g, ' ');
   const teams = useMemo(() => [...new Set(allCards.map((c) => c.team).filter((t): t is string => !!t))].sort((a, b) => a.localeCompare(b, 'it')), [allCards]);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -506,8 +513,8 @@ function CardForm({
   const specs = toSpecs(effects);
   const kind = isEvent ? ('event' as const) : undefined;
   const pres = isEvent ? 0 : presence;
-  const { kind: _k, team: _t, ...plain } = card;
-  const teamPart = teamV ? { team: teamV } : {};
+  const { kind: _k, team: _t, next: _n, ...plain } = card;
+  const teamPart = { ...(teamV ? { team: teamV } : {}), ...(next ? { next } : {}) };
   const identity = isCustom ? { name: name.trim(), epithet: epithet.trim(), faction, rarity, stats, lore: lore.trim() } : {};
   const preview: CardDef = isEvent
     ? { ...plain, ...identity, ...teamPart, kind: 'event', cost, presence: 0, effects: specs }
@@ -524,6 +531,7 @@ function CardForm({
     const o: CardOverride = { cost, presence: pres, effects: specs };
     if (isEvent !== (original.kind === 'event')) o.kind = isEvent ? 'event' : 'character';
     if (teamV !== (original.team ?? '')) o.team = teamV;
+    if (next !== (original.next ?? '')) o.next = next;
     onSave(o);
   };
   const moments = isEvent ? MOMENT_ORDER.filter((m) => EVENT_MOMENTS.includes(m)) : MOMENT_ORDER;
@@ -678,10 +686,21 @@ function CardForm({
             ))}
           </datalist>
         </label>
+        <label className="field" title="La carta in cui si trasforma con gli effetti «forma successiva» (per esempio «Allo scarto: torna in mano nella sua forma successiva»).">
+          <span>Forma successiva (facoltativa)</span>
+          <select value={next} onChange={(e) => setNext(e.target.value)} style={{ maxWidth: 200 }}>
+            <option value="">nessuna</option>
+            {nextChoices.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name} ({c.code})
+              </option>
+            ))}
+          </select>
+        </label>
         {!isEvent && (
           <label className="field">
-            <span>{W.pres} (0–30)</span>
-            <input type="number" min={0} max={30} value={presence} onChange={(e) => setPresence(Number(e.target.value))} style={{ width: 80 }} />
+            <span>{W.pres} (−10–30)</span>
+            <input type="number" min={-10} max={30} value={presence} onChange={(e) => setPresence(Number(e.target.value))} style={{ width: 80 }} />
           </label>
         )}
         <div className="small muted grow" style={{ minWidth: 200 }}>
@@ -790,7 +809,7 @@ function CardForm({
                   </select>
                 </label>
               )}
-              {!linked && ed.moment === 'react' && TEMPLATES[ed.template]?.act && (
+              {((!linked && (ed.moment === 'react' || LIMIT_MOMENTS.includes(ed.moment))) || (linked && LIMIT_MOMENTS.includes(shownMoment))) && TEMPLATES[ed.template]?.act && (
                 <label className="field">
                   <span>Quante volte</span>
                   <select value={ed.limit} onChange={(e) => update(i, { limit: e.target.value })}>

@@ -2,6 +2,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { familyOf } from '../engine/core';
 import { cardTexts } from '../engine/effects/compile';
+import { cardName } from '../engine/effects/templates';
 import { ABILITY_NAMES, FACTION_ONE, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
 import { FAMILY_ABILITIES, FAMILIES, type CardDef, type Faction, type Rarity, type Threat } from '../engine/types';
 import type { UnitView } from '../engine/view';
@@ -342,6 +343,7 @@ export function BigCard({ card, threat, extra }: { card: CardDef; threat?: Threa
           <h3>{card.name}</h3>
           <div className="muted small">{card.epithet}</div>
           {card.team && <div className="small">Squadra: {card.team}</div>}
+          {card.next && <div className="small">Forma successiva: {cardName(card.next)}</div>}
           <div className="row wrap" style={{ marginTop: 6, gap: 6 }}>
             <span className="chip" style={{ borderColor: FACTION_COLOR[card.faction] }}>
               {FACTION_ONE[card.faction]}

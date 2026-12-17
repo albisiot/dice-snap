@@ -2,6 +2,7 @@
 // + modifiche locali dell'EDITOR (salvate nel browser) + carte create con l'EDITOR (vedi custom.ts). Le modifiche si ricontrollano sempre:
 // un valore fuori limite viene scartato e la carta tiene il suo effetto.
 import { validateCardNumbers, validateEffects } from '../engine/effects/compile';
+import { isCardCode } from '../engine/effects/templates';
 import type { CardDef, EffectSpec } from '../engine/types';
 import { CARDS } from './cards';
 import { loadCustomCards } from './custom';
@@ -16,6 +17,8 @@ export interface CardOverride {
   kind?: 'event' | 'character';
   /** La squadra; '' la toglie. */
   team?: string;
+  /** La forma successiva (il codice di un'altra carta); '' la toglie. */
+  next?: string;
 }
 
 /** Una squadra scritta bene (spazi ripuliti, al massimo 24 caratteri, niente caratteri di controllo); null se non va. */
@@ -74,6 +77,13 @@ export function applyOverridesWith(known: ReadonlySet<string> | undefined, base:
         else {
           const { team: _old, ...rest } = out;
           out = team ? { ...rest, team } : rest;
+        }
+      }
+      if (o.next !== undefined) {
+        if (typeof o.next !== 'string' || (o.next !== '' && (o.next === c.code || !isCardCode(o.next, known)))) errors.push(`${c.code}: forma successiva non valida.`);
+        else {
+          const { next: _old, ...rest } = out;
+          out = o.next ? { ...rest, next: o.next } : rest;
         }
       }
     }

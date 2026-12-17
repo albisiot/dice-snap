@@ -1,7 +1,7 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { card, computeBoard, findUnit, fxOf, isFrontLine, other } from './core';
+import { card, computeBoard, findUnit, fxOf, handBonus, isFrontLine, other } from './core';
 import { isHiddenFor } from './deciders';
 import { canActivateNow, canMoveNow, activationCost, forcedModes, handCostAnywhere, seesFirst, zoneClosing } from './game';
 import type { ForceMode, G, LogLine, Move, Play, Result, Seen, Side, Threat, Unit } from './types';
@@ -154,7 +154,7 @@ export function buildView(g: G, viewer: Side): SideView {
         doubled: !hidden && !!u.data.doubled,
         canMove: u.side === viewer && s.phase === 'plan' && canMoveNow(g, u),
         front: isFrontLine(g, u),
-        extra: hidden ? [] : (u.extra ?? []).map((c) => card(g, c).name),
+        extra: hidden ? [] : (u.extra ?? []).flatMap((c) => (g.db.cards[c.replace(/^S:/, '')] ? [card(g, c.replace(/^S:/, '')).name + (c.startsWith('S:') ? ' (solo «Sempre»)' : '')] : [])),
         textOf: hidden || !u.text ? null : card(g, u.text).name,
         created: !hidden && !!u.data.created,
       });
@@ -193,7 +193,7 @@ export function buildView(g: G, viewer: Side): SideView {
       code: h.code,
       cost: handCostAnywhere(g, viewer, h),
       costMod: h.costMod,
-      presMod: h.presMod,
+      presMod: h.presMod + handBonus(g, viewer, h),
       poison: h.poison ?? 0,
       doomTurn: h.doomTurn ?? null,
       brandedBy: brandNames(g, viewer, h.brandBy),

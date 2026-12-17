@@ -164,7 +164,8 @@ describe('EDITOR', () => {
           expect(validateEffects([e(id, params)]), `${id} ${o.v}`).toBeNull();
           const text = t.text({ ...defs, ...params });
           expect(text, `${id} ${o.v}`).not.toMatch(/undefined|NaN|7777|  |\.\./);
-          if (o.v !== 'n') expect(text, `${id} ${o.v}`).toContain('dove X è');
+          if (o.v === 'count') expect(text, `${id} ${o.v}`).toContain('per ogni');
+          else if (o.v !== 'n') expect(text, `${id} ${o.v}`).toContain('dove X è');
         }
       }
     }

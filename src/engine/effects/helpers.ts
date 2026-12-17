@@ -83,6 +83,8 @@ export const TARGET_LABELS: Record<string, string> = {
   own_weakest_each: 'la tua carta più debole in ogni rione',
   own_strongest_each: 'la tua carta più forte in ogni rione',
   own_random_each: 'una tua carta a caso in ogni rione',
+  own_random_other_each: "un'altra tua carta a caso in ogni rione",
+  foe_top_new: `le carte con più ${W.pres} giocate dall'avversario in questo turno (tutte quelle a pari merito)`,
   foe_weakest_each: 'la carta avversaria più debole in ogni rione',
   foe_strongest_each: 'la carta avversaria più forte in ogni rione',
   own_alone_else: 'le tue carte rimaste da sole negli altri rioni',
@@ -138,6 +140,7 @@ export const T_OWN_GROUP = [
   'own_weakest_each',
   'own_strongest_each',
   'own_random_each',
+  'own_random_other_each',
   'own_alone_else',
 ];
 export const T_FOE_ONE = [
@@ -184,7 +187,8 @@ export function withFilter(key: string, kind: string, n: number): string {
 /** Le carte candidate per un bersaglio (filtrate, prima di scegliere la più forte/debole). */
 function candidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
   const [base, f] = key.split('|');
-  const list = baseCandidates(g, self, base, ev);
+  const ex = g.rt.exclude;
+  const list = ex ? baseCandidates(g, self, base, ev).filter((u) => !ex.has(u.uid)) : baseCandidates(g, self, base, ev);
   if (!f || list.length === 0) return list;
   const [kind, n] = f.split(':');
   const board = computeBoard(g);
@@ -325,6 +329,13 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
     case 'own_strongest_each':
     case 'own_random_each':
       return s.units.filter((u) => u.side === mine);
+    case 'own_random_other_each':
+      return s.units.filter((u) => u.side === mine && u !== self);
+    case 'foe_top_new': {
+      const list = s.units.filter((u) => u.side === foe && u.data.played === s.turn);
+      const b = computeBoard(g);
+      return topOnly(list, (x) => b.pres.get(x.uid) ?? 0);
+    }
     case 'foe_weakest_each':
     case 'foe_strongest_each':
       return s.units.filter((u) => u.side === foe);
@@ -374,6 +385,12 @@ function pickExtreme(list: Unit[], board: BoardInfo, strongest: boolean): Unit |
 
 /** I bersagli (senza scelte della persona). */
 export function selectTargets(g: G, self: Unit, key: string, ev?: Ev, filter?: (u: Unit, b: BoardInfo) => boolean): Unit[] {
+  const out = selectTargets0(g, self, key, ev, filter);
+  if (g.rt.exclude) for (const u of out) g.rt.exclude.add(u.uid);
+  return out;
+}
+
+function selectTargets0(g: G, self: Unit, key: string, ev?: Ev, filter?: (u: Unit, b: BoardInfo) => boolean): Unit[] {
   // «Quante carte»: «own_random_any#3» sceglie 3 carte diverse.
   const cm = /#(\d+)/.exec(key);
   const k = cm ? Number(cm[1]) : 1;
@@ -476,7 +493,10 @@ export function forTargets(
     if (t2) fn(g2, s2, t2);
   };
   const idx = list.length === 1 ? 0 : g.decide[self.side](g, self.side, { title: `${self.name}: ${title}`, options, optional: false }, apply);
-  if (idx >= 0 && idx < list.length) fn(g, self, list[idx]);
+  if (idx >= 0 && idx < list.length) {
+    g.rt.exclude?.add(list[idx].uid);
+    fn(g, self, list[idx]);
+  }
 }
 
 // ---------- Filtri sui bersagli e sulle carte degli inneschi ----------
@@ -836,6 +856,7 @@ export const CONDITIONS: Opt[] = [
   { v: 'event_turn', label: 'se in questo turno hai giocato un Evento' },
   { v: 'empty_zone', label: 'se hai un rione senza carte tue' },
   { v: 'both_full', label: 'se questo rione è pieno da entrambe le parti' },
+  { v: 'herald_win', label: 'se stai vincendo il rione del tuo araldo (scelto con «Araldo»)' },
   { v: 'foe_more_here', label: "se qui l'avversario ha più carte di te" },
   { v: 'created_here', label: 'se qui hai una carta creata' },
   { v: 'discarded_any', label: 'se hai scartato almeno una carta in questa partita' },
@@ -1099,6 +1120,13 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return Array.from({ length: CONFIG.zones }, (_, i) => i).some((i) => unitsIn(g, i, mine).length === 0);
     case 'both_full':
       return inZone && freeSlots(g, mine, z) <= 0 && freeSlots(g, foe, z) <= 0;
+    case 'herald_win': {
+      const id = self.code ? s.sides[mine].heraldFor?.[self.code] : undefined;
+      const h = id !== undefined && id >= 0 ? s.units.find((u) => u.uid === id) : undefined;
+      if (!h) return false;
+      const t = baseTotals(g)[h.zone];
+      return t[mine] > t[foe];
+    }
     case 'foe_more_here':
       return inZone && unitsIn(g, z, foe).length > unitsIn(g, z, mine).length;
     case 'created_here':
@@ -1135,7 +1163,7 @@ export function cond(g: G, self: Unit, key: string): boolean {
     }
     case 'foe_played_stronger': {
       if (!s.units.includes(self)) return false;
-      const me = baseOf(g, self);
+      const me = self.data.snapB ?? baseOf(g, self);
       return s.units.some((u) => u.side === foe && u.data.played === s.turn && baseOf(g, u) > me);
     }
     case 'own_strongest': {
@@ -1235,6 +1263,7 @@ export const COUNTS: Opt[] = [
   { v: 'foe_deck', label: "carta nel mazzo dell'avversario" },
   { v: 'stealers', label: `tua carta che ha rubato ${W.pres}` },
   { v: 'discard_turns', label: 'turno in cui hai scartato almeno una carta' },
+  { v: 'charges', label: 'colpo caricato da questa carta' },
   { v: 'foe_discarded', label: "carta che l'avversario ha scartato in questa partita" },
   { v: 'elim_pres', label: `punto di ${W.pres} scritta delle carte eliminate, tue e avversarie` },
   { v: 'discard_pres', label: `punto di ${W.pres} scritta delle carte nei tuoi scarti` },
@@ -1258,6 +1287,9 @@ export const PICK_WHERE: Opt[] = [
   { v: 'left', label: 'nel rione a sinistra' },
   { v: 'right', label: 'nel rione a destra' },
   { v: 'near', label: 'nei rioni vicini' },
+  { v: 'zone0', label: 'nel primo rione (quello a sinistra)' },
+  { v: 'zone1', label: 'nel rione centrale' },
+  { v: 'zone2', label: 'nel terzo rione (quello a destra)' },
   { v: 'hand', label: 'in mano' },
   { v: 'here_hand', label: 'qui e in mano' },
   { v: 'any_hand', label: 'in gioco e in mano' },
@@ -1269,6 +1301,9 @@ const PICK_PLACE: Record<string, string> = {
   left: 'nel rione a sinistra',
   right: 'nel rione a destra',
   near: 'nei rioni vicini',
+  zone0: 'nel primo rione',
+  zone1: 'nel rione centrale',
+  zone2: 'nel terzo rione',
 };
 const PICK_HAND: Record<string, string> = { own: 'nella tua mano', foe: "nella mano dell'avversario", any: 'in mano (tua o avversaria)' };
 
@@ -1305,6 +1340,10 @@ function pickCount(g: G, self: Unit, key: string): number {
         return inZone && zz === z + 1;
       case 'near':
         return inZone && neighbors(z).includes(zz);
+      case 'zone0':
+      case 'zone1':
+      case 'zone2':
+        return zz === Number(where.slice(4));
       case 'hand':
         return false;
     }
@@ -1482,6 +1521,8 @@ export function count(g: G, self: Unit, key: string): number {
       return (s.sides[mine].stealers ?? []).length;
     case 'discard_turns':
       return s.sides[mine].discardTurns ?? 0;
+    case 'charges':
+      return self.code ? (s.sides[mine].charges?.[self.code] ?? 0) : 0;
     case 'foe_discarded':
       return s.sides[foe].discarded;
   }

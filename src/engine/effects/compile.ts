@@ -1,7 +1,7 @@
 // Dalle specifiche salvate ({ template, params, on?, after? }) agli effetti del motore,
 // più il testo per i giocatori e il controllo dei limiti (lo stesso usato dall'EDITOR).
 import { CONFIG } from '../config';
-import { findUnit, makeUnit, objDone, rand } from '../core';
+import { baseOf, findUnit, makeUnit, objDone, presenceOf, rand } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, type P } from './helpers';
@@ -25,6 +25,8 @@ export function specConds(spec: EffectSpec): string[] {
 }
 
 export const LIMIT_TEXT: Record<string, string> = { turn: 'una volta per turno', game: 'una volta per partita' };
+/** I momenti (oltre alle reazioni) che possono avere «una volta per turno / per partita». */
+export const LIMIT_MOMENTS = ['endTurn', 'startTurn'];
 
 export const LINKS: { v: 'then' | 'else' | 'or' | 'rand' | 'turn'; label: string; prefix: string }[] = [
   { v: 'then', label: "Se lo fai: solo se l'effetto prima ha fatto qualcosa", prefix: 'Se lo fai, ' },
@@ -74,7 +76,8 @@ export function specLabel(spec: EffectSpec): string {
       const extra = [spec.limit ? LIMIT_TEXT[spec.limit] : '', spec.grow ? `migliora di 1 ogni ${spec.grow === 1 ? 'volta' : `${spec.grow} volte`}` : ''].filter(Boolean);
       return triggerLabel(spec.on, efKey(spec), spec.en) + (extra.length ? ` (${extra.join('; ')})` : '');
     }
-    return ON_MOMENTS.find((m) => m.v === spec.on)?.label ?? spec.on;
+    const lim = spec.limit && LIMIT_MOMENTS.includes(spec.on) ? ` (${LIMIT_TEXT[spec.limit]})` : '';
+    return (ON_MOMENTS.find((m) => m.v === spec.on)?.label ?? spec.on) + lim;
   }
   return MOMENTS[t.moment].label;
 }
@@ -112,8 +115,18 @@ export function specText(spec: EffectSpec): SpecText {
 export function cardTexts(c: CardDef): SpecText[] {
   const out: SpecText[] = [];
   const list = c.effects.filter((e) => e.template !== 'none');
+  // Un gruppo legato con limiti diversi («raddoppia, una volta per partita; altrimenti +1»): il limite va nel testo di ogni effetto.
+  const heads: number[] = [];
+  list.forEach((e, i) => heads.push(e.link && i > 0 ? heads[i - 1] : i));
+  const mixed = new Set(list.flatMap((e, i) => (LIMIT_MOMENTS.includes(e.on ?? '') && (e.limit ?? '') !== (list[heads[i]].limit ?? '') ? [heads[i]] : [])));
+  const withLim = (b: string, lim?: string) => (lim && LIMIT_TEXT[lim] ? `${b.replace(/\.$/, '')} (${LIMIT_TEXT[lim]}).` : b);
   list.forEach((e, i) => {
     const txt = specText(e);
+    const mix = mixed.has(heads[i]);
+    if (mix) {
+      txt.label = specLabel({ ...e, limit: undefined });
+      txt.body = withLim(txt.body, e.limit);
+    }
     const prev = out[out.length - 1];
     // Negli Eventi l'«All'arrivo» si legge «Quando la giochi», e le «altre» carte sono semplicemente le tue carte.
     if (c.kind === 'event' && txt.moment === 'arrive') {
@@ -126,7 +139,7 @@ export function cardTexts(c: CardDef): SpecText[] {
     }
     if (ALT_LINKS.includes(txt.link)) {
       const own = TEMPLATES[e.template];
-      const body = own ? own.text(withDefaults(own, e.params)) : txt.body;
+      const body = own ? (mix ? withLim(own.text(withDefaults(own, e.params)), e.limit) : own.text(withDefaults(own, e.params))) : txt.body;
       const lead = ALT_HEAD[txt.link];
       const head = prev.body.startsWith(lead) ? prev.body : `${lead}${lowerFirst(prev.body)}`;
       prev.body = `${head.replace(/\.$/, '')}${ALT_JOIN[txt.link]}${lowerFirst(body)}`;
@@ -171,7 +184,8 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
   if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
   if (spec.limit !== undefined) {
     if (typeof spec.limit !== 'string' || !Object.hasOwn(LIMIT_TEXT, spec.limit)) return `Limite sconosciuto: ${String(spec.limit)}.`;
-    if (!TRIGGERS.some((tr) => tr.v === spec.on)) return '«Una volta per turno» e «una volta per partita» valgono solo per le reazioni («Quando…»).';
+    if (!TRIGGERS.some((tr) => tr.v === spec.on) && !LIMIT_MOMENTS.includes(spec.on ?? ''))
+      return '«Una volta per turno» e «una volta per partita» valgono solo per le reazioni («Quando…»), «A fine turno» e «A inizio turno».';
   }
   if (spec.grow !== undefined) {
     if (typeof spec.grow !== 'number' || !Number.isInteger(spec.grow) || spec.grow < 1 || spec.grow > 5) return '«Migliora ogni N volte» va da 1 a 5.';
@@ -247,14 +261,15 @@ export function sameMoment(a: EffectSpec, b: EffectSpec): boolean {
     (a.ec ?? '') === (b.ec ?? '') &&
     (a.onCost ?? 0) === (b.onCost ?? 0) &&
     !!a.onEach === !!b.onEach &&
-    (a.limit ?? '') === (b.limit ?? '') &&
+    // A fine turno e a inizio turno ogni effetto legato può avere il suo «una volta per partita».
+    ((a.limit ?? '') === (b.limit ?? '') || LIMIT_MOMENTS.includes(a.on ?? '')) &&
     a.after === b.after
   );
 }
 
 export function validateCardNumbers(cost: number, presence: number, kind?: CardDef['kind']): string | null {
   if (!Number.isInteger(cost) || cost < 0 || cost > 9) return 'Il Costo va da 0 a 9.';
-  if (!Number.isInteger(presence) || presence < 0 || presence > 30) return `L'${W.pres} va da 0 a 30.`;
+  if (!Number.isInteger(presence) || presence < -10 || presence > 30) return `L'${W.pres} va da −10 a 30.`;
   if (kind === 'event' && presence !== 0) return `Un Evento non ha ${W.pres}: deve essere 0.`;
   return null;
 }
@@ -293,7 +308,7 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
   const t = TEMPLATES[spec.template];
   const p = withDefaults(t, spec.params);
   if (t.act) {
-    const act = groupAct ?? t.act(p);
+    const act = groupAct ?? limitWrap(spec, t.act(p), key);
     const on = spec.on ?? 'arrive';
     switch (on) {
       case 'arrive':
@@ -466,6 +481,35 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
   }
   const obj = parts.find((p) => p.objective);
   if (obj) fx.objective = obj.objective;
+  const borrows = all('borrows');
+  if (borrows.length) fx.borrows = borrows.length === 1 ? borrows[0] : (g, self) => borrows.flatMap((f) => f(g, self));
+  const ap = all('autoplay');
+  if (ap.length) fx.autoplay = (g, side, hc) => ap.some((f) => f(g, side, hc));
+  const hb = all('handBonus');
+  if (hb.length) fx.handBonus = hb.length === 1 ? hb[0] : (g, self, side, hc) => hb.reduce((n, f) => n + f(g, self, side, hc), 0);
+  // «Più forte di questa»: l'Influenza all'inizio del momento della carta, per tutti i suoi effetti di quel momento.
+  if (parts.some((p) => p.snap)) {
+    fx.snap = true;
+    for (const k of ['arrive', 'endTurn', 'startTurn'] as const) {
+      const f = fx[k];
+      if (!f) continue;
+      fx[k] = (g: G, u: Unit) => {
+        const had = u.data.snapB !== undefined;
+        if (!had) {
+          u.data.snapB = baseOf(g, u);
+          u.data.snapP = presenceOf(g, u);
+        }
+        try {
+          f(g, u);
+        } finally {
+          if (!had) {
+            delete u.data.snapB;
+            delete u.data.snapP;
+          }
+        }
+      };
+    }
+  }
 
   const playSelf = all('playSelf');
   if (playSelf.length) fx.playSelf = (g, side, zone, code) => playSelf.every((f) => f(g, side, zone, code));
@@ -596,10 +640,25 @@ function evOn(g2: G, ev?: Ev): Ev | undefined {
 }
 
 /** Un gruppo di effetti legati diventa una sola azione: «A. Se lo fai, B. Altrimenti, C.» o «Scegli: A; oppure B». */
-function groupAct(group: EffectSpec[]): ActFn {
-  const acts = group.map((e) => {
+/**
+ * «Una volta per turno / per partita» per un effetto che non è una reazione («A fine turno», «A inizio turno»):
+ * conta come usato solo se ha fatto qualcosa (così una condizione falsa non lo consuma).
+ */
+function limitWrap(spec: EffectSpec, act: ActFn, key: string): ActFn {
+  const lim = spec.limit;
+  if (!lim || !LIMIT_MOMENTS.includes(spec.on ?? '')) return act;
+  const k = `lim${key}`;
+  return (g, u, ev) => {
+    const last = u.data[k];
+    if (lim === 'turn' ? last === g.s.turn : last !== undefined) return;
+    if (traced(g, u, () => act(g, u, ev)).did) u.data[k] = g.s.turn;
+  };
+}
+
+function groupAct(group: EffectSpec[], key = ''): ActFn {
+  const acts = group.map((e, i) => {
     const t = TEMPLATES[e.template];
-    return t.act!(withDefaults(t, e.params));
+    return limitWrap(e, t.act!(withDefaults(t, e.params)), `${key}m${i}`);
   });
   const labels = group.map((e) => {
     const t = TEMPLATES[e.template];
@@ -659,7 +718,9 @@ function compileParts(effects: EffectSpec[], prefix = ''): ZoneEffect[] {
     const linkable = (k: number) => !!list[k].link && isActionTemplate(list[k].template) && isActionTemplate(list[k - 1].template) && sameMoment(list[k - 1], list[k]);
     while (j < list.length && isActionTemplate(list[i].template) && linkable(j)) j++;
     const group = list.slice(i, j);
-    const part = group.length > 1 ? partOf(group[0], groupAct(group), `${prefix}${i}`) : partOf(group[0], undefined, `${prefix}${i}`);
+    const part = group.length > 1 ? partOf(group[0], groupAct(group, `${prefix}${i}`), `${prefix}${i}`) : partOf(group[0], undefined, `${prefix}${i}`);
+    // «Più forte di questa»: con l'Influenza che aveva all'inizio del suo momento.
+    if (group.some((e) => Object.values(e.params ?? {}).some((v) => v === 'foe_played_stronger' || v === 'foe_new_stronger'))) part.snap = true;
     parts.push(group[0].after === 'objective' ? gate(part) : part);
     i = j;
   }
@@ -687,7 +748,13 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
   }
   // Carte con un testo copiato: il loro testo più quello delle altre (gli «Attiva» e gli Obiettivi restano quelli della prima).
   // Ogni carta tiene i suoi legami: l'effetto copiato non si lega all'ultimo effetto della carta che copia.
-  const combo = (codes: string[]) => merge(codes.flatMap((code) => compileParts(map[code]?.effects ?? [], code)));
+  // «S:codice»: solo gli effetti «Sempre» di quella carta (per «ha i Sempre di…»).
+  const partsOf = (code: string) =>
+    code.startsWith('S:')
+      ? compileParts((map[code.slice(2)]?.effects ?? []).filter((e) => TEMPLATES[e.template]?.moment === 'ongoing'), code)
+      : compileParts(map[code]?.effects ?? [], code);
+  const combo = (codes: string[]) => merge(codes.flatMap(partsOf));
   const hidden = new Set(Object.keys(fx).filter((code) => fx[code].hidden));
-  return { cards: map, fx, threats, threatFx, combo, hidden };
+  const run = (g: G, self: Unit, c: { tid: string; p: Record<string, unknown> }) => TEMPLATES[c.tid]?.act?.(c.p as P)(g, self);
+  return { cards: map, fx, threats, threatFx, combo, hidden, run };
 }

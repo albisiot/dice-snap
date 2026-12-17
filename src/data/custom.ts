@@ -1,7 +1,7 @@
 // Carte create con l'EDITOR (salvate nel browser): stesse regole e stessi controlli delle carte
 // del catalogo, con codici propri (X00–X99, poi Y00…) che non si scontrano mai con quelli ufficiali.
 import { validateCardNumbers, validateEffects } from '../engine/effects/compile';
-import { TEMPLATES, setExtraCards } from '../engine/effects/templates';
+import { TEMPLATES, isCardCode, setExtraCards } from '../engine/effects/templates';
 import { ABILITIES, type CardDef, type EffectSpec, type Faction, type Rarity, type Stats } from '../engine/types';
 import { CARDS } from './cards';
 
@@ -110,6 +110,8 @@ export function checkCustomCard(raw: unknown, opts: { known?: ReadonlySet<string
   };
   if (team) card.team = team;
   if (kind) card.kind = kind;
+  // La forma successiva: una carta che esiste (se non c'è più, la carta resta senza).
+  if (typeof raw.next === 'string' && raw.next && raw.next !== raw.code && isCardCode(raw.next, opts.known)) card.next = raw.next;
   return { card, error: null };
 }
 
@@ -248,7 +250,7 @@ export function customRefs(effects: EffectSpec[] | undefined): string[] {
   }
   return out;
 }
-const refsOf = (card: CardDef) => customRefs(card.effects);
+const refsOf = (card: CardDef) => [...customRefs(card.effects), ...(isCustomCode(card.next) ? [card.next] : [])];
 
 const pointsTo = (e: EffectSpec, code: string) => e.ec === code || (TEMPLATES[e.template]?.params ?? []).some((d) => d.type === 'card' && e.params?.[d.key] === code);
 
@@ -265,7 +267,7 @@ export function dropCardRefs(effects: EffectSpec[], code: string): EffectSpec[] 
 
 /** I nomi delle carte i cui effetti indicano questa carta. */
 export function usersOf(code: string, cards: CardDef[]): string[] {
-  return cards.filter((c) => c.code !== code && c.effects.some((e) => pointsTo(e, code))).map((c) => c.name);
+  return cards.filter((c) => c.code !== code && (c.next === code || c.effects.some((e) => pointsTo(e, code)))).map((c) => c.name);
 }
 
 /** Le carte create da mandare insieme a queste carte (un mazzo, o una carta): anche quelle che i loro effetti indicano. */

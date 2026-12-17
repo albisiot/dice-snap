@@ -68,6 +68,8 @@ export interface CardDef {
   team?: string;
   /** «event»: un Evento. Quando lo giochi fa il suo effetto nel rione scelto e va negli scarti: niente posto, niente Influenza. */
   kind?: 'event';
+  /** La forma successiva (facoltativa): il codice della carta in cui si trasforma con gli effetti «forma successiva». */
+  next?: string;
 }
 
 export interface Threat {
@@ -156,6 +158,12 @@ export interface HandCard {
   muted?: boolean;
   /** Il testo che ha al posto del suo (anche quando viene giocata): quello di questa carta. */
   textOf?: string;
+  /** Azioni da rifare quando viene giocata (arrivano dal mazzo). */
+  chain?: Chain[];
+  /** Segnata da queste carte (codici) quando era nel mazzo: «trasforma le carte segnate». */
+  mk?: string[];
+  /** Pescata come uno dei «primi N personaggi che peschi» di questa carta (codice). */
+  tag?: string;
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
@@ -190,7 +198,24 @@ export interface Seen {
   codes?: string[];
 }
 
+/** «I primi N personaggi che peschi sono segnati»: quando li hai giocati tutti, si uniscono in questa carta. */
+export interface DrawTag {
+  code: string;
+  need: number;
+  drawn: number;
+  played: number;
+  uids: number[];
+}
+
 export interface SideState {
+  /** «In questo turno i tuoi effetti A fine turno scattano due volte»: il turno. */
+  endTwice?: number;
+  /** Colpi caricati, per codice della carta che li carica. */
+  charges?: Record<string, number>;
+  /** L'araldo di una carta (codice → uid della carta in gioco; -1: il prossimo personaggio che giochi). */
+  heraldFor?: Record<string, number>;
+  /** «I primi N personaggi che peschi»: le carte che li aspettano. */
+  tags?: DrawTag[];
   deck: string[];
   hand: HandCard[];
   eliminated: string[];
@@ -272,6 +297,16 @@ export interface DeckMod {
   p: number;
   /** Il testo al posto del suo: il codice di un'altra carta, oppure '' (nessun testo). */
   t?: string;
+  /** Azioni da rifare quando questa carta viene giocata (es. «quando la giochi, ripete questo effetto»). */
+  ch?: Chain[];
+  /** Segnata da queste carte (codici): «trasforma le carte segnate». */
+  mk?: string[];
+}
+
+/** Un'azione legata a una carta del mazzo o della mano: si rifà quando la carta viene giocata. */
+export interface Chain {
+  tid: string;
+  p: Record<string, unknown>;
 }
 
 export interface LogLine {
@@ -395,6 +430,8 @@ export type GuardAction = 'eliminate' | 'move' | 'control';
 export interface ZoneEffect {
   arrive?(g: G, self: Unit): void;
   ongoing?(g: G, self: Unit, add: (target: Unit, delta: number) => void): void;
+  /** «Ha tutti i Sempre di…»: i codici delle carte di cui ha anche gli effetti «Sempre», adesso. */
+  borrows?(g: G, self: Unit): string[];
   endTurn?(g: G, self: Unit): void;
   startTurn?(g: G, self: Unit): void;
   activate?(g: G, self: Unit): void;
@@ -449,6 +486,12 @@ export interface ZoneEffect {
   fixed?: boolean;
   /** Questa carta si gioca e si sposta anche dove un effetto lo vieta (servono solo posti liberi). */
   freeSelf?: boolean;
+  /** In mano: in questo turno le carte di quel lato le gioca il caso. */
+  autoplay?(g: G, side: Side, hc: HandCard): boolean;
+  /** «Sempre»: Influenza in più per le carte in mano (la tengono quando vengono giocate). */
+  handBonus?(g: G, self: Unit, side: Side, hc: HandCard): number;
+  /** I confronti «più forte di questa» usano l'Influenza che aveva all'inizio del suo momento. */
+  snap?: boolean;
   /** La tua Influenza totale si divide in parti uguali fra i rioni. */
   splitTotal?: boolean;
   /** Raddoppia gli aumenti di Influenza di questa carta o delle tue altre carte, o le riduzioni alle carte avversarie. */
@@ -498,6 +541,8 @@ export interface Runtime {
   drawDepth?: number;
   /** Carte riportate in gioco una dentro l'altra (per non girare all'infinito). */
   reviveDepth?: number;
+  /** «Su carte sempre diverse»: le carte già colpite dalle ripetizioni di questo effetto. */
+  exclude?: Set<number>;
 }
 
 export interface PrevHit {
@@ -520,6 +565,8 @@ export interface Db {
   combo?: (codes: string[]) => ZoneEffect;
   /** Le carte con un effetto «Dalla mano o dal mazzo» (per non guardare tutte le altre a ogni evento). */
   hidden?: Set<string>;
+  /** Fa un'azione di un modello con self (per le azioni legate alle carte: «quando la giochi, ripete…»). */
+  run?: (g: G, self: Unit, c: Chain) => void;
 }
 
 /** Contesto di una partita: lo stato clonabile + ciò che non si clona. */

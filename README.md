@@ -55,7 +55,7 @@ in corso restano salvati sul dispositivo (localStorage).
 - **Eventi e quarto effetto**: gli Eventi fanno il loro effetto «Quando la giochi» nel rione scelto e vanno negli scarti
   (niente posto, niente Influenza); inneschi «Quando giochi un Evento» e «Quando l'avversario gioca un Evento», filtro
   «solo Eventi / niente Eventi» per mano e mazzo, condizione «se in questo turno hai giocato un Evento», obiettivo «avere
-  giocato N Eventi». Ogni carta può avere fino a 4 effetti.
+  giocato N Eventi». Ogni carta può avere fino a 6 effetti.
 - **Condizioni, conteggi e mete che ricordano la partita**: condizioni «esattamente 2 carte in questo turno», «una carta
   con All'arrivo / di Costo 1 o meno / di Costo 4 o più in questo turno», «l'avversario ha giocato una carta con più
   Influenza di questa», «la carta con più Influenza in gioco è tua / è questa», «una carta spostata in questo turno o
@@ -161,7 +161,19 @@ in corso restano salvati sul dispositivo (localStorage).
   Costo N in su); carte che si giocano e si spostano ovunque; Dadi persi per sempre o pari all'Influenza; carte messe in
   gioco coperte; rioni scambiati di posto, Imprevisti copiati o scelti, altri rioni distrutti, Influenza totale divisa in
   parti uguali; raddoppi di aumenti, riduzioni e sconti; Influenza invertita (anche sotto 0).
-- **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 4 effetti scelti da una lista di modelli con parametri;
+- **Numeri, bersagli e forme**: fino a 6 effetti per carta; «Ripeti per ogni…» su carte sempre diverse; rioni fissi (primo,
+  secondo, terzo); Influenza scritta da −10 a 30; «un'altra tua carta a caso in ogni rione», «le carte più forti giocate
+  dall'avversario in questo turno», «nel rione da cui si era spostata», +N la prima volta che si sposta, «Giudica» (+N alle
+  tue, −N alle avversarie); carte del mazzo che ripetono l'effetto quando le giochi, costano meno o prendono il testo di una
+  carta più cara; la «Forma successiva» di una carta (campo dell'EDITOR) per «Trasforma», per il mazzo e per gli scarti.
+- **Copie e testi**: tutti i «Sempre» delle carte scelte (anche le regole) o solo i «Sempre» di una carta; copie solo di
+  personaggi; il testo della carta in fondo al mazzo avversario; dalla mano, un personaggio a caso con lo stesso aumento.
+- **Tempi e meccaniche nuove**: «una volta per turno / per partita» anche a fine e a inizio turno (anche su un solo effetto di
+  un gruppo legato); «più forte di questa» con l'Influenza di inizio turno; «Sempre» per le carte in mano; −N divisi un
+  punto alla volta; carte nel mazzo di chi perde ogni rione; «A fine turno» due volte; «Attiva» delle altre carte; colpi
+  caricati; carte giocate a caso nei turni pari; fusione con le carte del mazzo; l'araldo; i prossimi personaggi pescati
+  segnati (giocati tutti, si uniscono in questa carta); carte del mazzo segnate e trasformate in copie di questa.
+- **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,
   storia, Costo, Influenza, tipo, effetti); «Copia come nuova» parte da una carta esistente. Hanno codici propri
