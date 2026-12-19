@@ -1,7 +1,7 @@
 // Dalle specifiche salvate ({ template, params, on?, after? }) agli effetti del motore,
 // più il testo per i giocatori e il controllo dei limiti (lo stesso usato dall'EDITOR).
 import { CONFIG } from '../config';
-import { baseOf, findUnit, makeUnit, objDone, presenceOf, rand } from '../core';
+import { baseOf, findUnit, fxOf, log, makeUnit, objDone, presenceOf, rand } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, type P } from './helpers';
@@ -12,7 +12,10 @@ import { amountKey, condKey, isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACT
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
 export function usesPrev(spec: EffectSpec): boolean {
   return (
-    Object.values(spec.params ?? {}).some((v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|') || v === 'from_prev_cost' || v === 'from_prev_pres' || v === 'prev_zones')) ||
+    spec.template === 'rerun_prev' ||
+    Object.values(spec.params ?? {}).some(
+      (v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|') || v === 'from_prev_cost' || v === 'from_prev_pres' || v === 'prev_zones' || v === 'prev_deck'),
+    ) ||
     specConds(spec).some(isPrevKey)
   );
 }
@@ -240,7 +243,7 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
   }
   for (let i = 0; i < effects.length; i++) {
     if (usesPrev(effects[i]) && effects[i].link !== 'then')
-      return `Effetto ${i + 1}: «la stessa carta», «al posto di ogni carta colpita», «se la carta colpita…» e i valori presi dalla carta colpita prima valgono solo in un effetto legato con «Se lo fai».`;
+      return `Effetto ${i + 1}: «la stessa carta», «la carta colpita dall'effetto prima», «al posto di ogni carta colpita», «se la carta colpita…» e i valori presi dalla carta colpita prima valgono solo in un effetto legato con «Se lo fai».`;
   }
   const moments = effects.map(specMoment);
   if (moments.filter((m) => m === 'objective').length > 1) return 'Al massimo un Obiettivo per carta.';
@@ -708,8 +711,11 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
         }
         const r = traced(g, self, () => acts[pick](g, self, ev));
         did = r.did;
-        g.rt.hits = r.hits;
-        g.rt.prev = r.prev;
+        // Un effetto che non colpisce altre carte (per esempio dà Influenza a questa) lascia «la carta colpita» di prima.
+        if (r.prev.length) {
+          g.rt.hits = r.hits;
+          g.rt.prev = r.prev;
+        }
       }
     } finally {
       g.rt.hits = saved;
@@ -767,6 +773,17 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
         : compileParts(map[code]?.effects ?? [], code);
   const combo = (codes: string[]) => merge(codes.flatMap(partsOf));
   const hidden = new Set(Object.keys(fx).filter((code) => fx[code].hidden));
-  const run = (g: G, self: Unit, c: { tid: string; p: Record<string, unknown> }) => TEMPLATES[c.tid]?.act?.(c.p as P)(g, self);
+  const run = (g: G, self: Unit, c: { tid: string; p: Record<string, unknown> }) => {
+    // «Quando giochi la carta colpita, questa carta rifà il suo «All'arrivo»»: la fa la carta di prima, se è ancora in gioco.
+    if (c.tid === '@arrive') {
+      const src = findUnit(g, Number(c.p.src));
+      const fx = src && g.s.units.includes(src) ? fxOf(g, src) : null;
+      if (!src || !fx?.arrive) return;
+      log(g, "{0} rifà il suo «All'arrivo».", [src]);
+      fx.arrive(g, src);
+      return;
+    }
+    TEMPLATES[c.tid]?.act?.(c.p as P)(g, self);
+  };
   return { cards: map, fx, threats, threatFx, combo, hidden, run };
 }

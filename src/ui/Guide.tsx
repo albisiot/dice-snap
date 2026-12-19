@@ -466,6 +466,12 @@ export function Guide({ compact }: { compact?: boolean }) {
             che guardano il Costo (per esempio «la più economica») e resta se la carta torna in mano.
           </li>
           <li>
+            <b>La carta colpita nel mazzo</b>: negli effetti legati con «Se lo fai», «la carta colpita dall'effetto prima» vale anche per una
+            carta del mazzo (per esempio per pescarla). Un effetto che tocca solo questa carta (per esempio le dà {W.pres}) non cambia la
+            carta colpita. La condizione «se questa carta ha più {W.pres} della carta colpita» le confronta. «Quando giochi la carta colpita,
+            rifà il suo «All'arrivo»»: quando giochi quella carta, questa carta (se è ancora in gioco) rifà tutto il suo «All'arrivo».
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

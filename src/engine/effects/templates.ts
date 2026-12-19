@@ -5466,6 +5466,7 @@ const DECK_WHICH = o([
   ['strongest', `quella con più ${W.pres}`],
   ['random', 'a caso'],
   ['all', 'tutte'],
+  ['prev_deck', "la carta colpita dall'effetto prima (serve «Se lo fai»)"],
 ]);
 export const DECK_FILTERS = HAND_FILTERS;
 
@@ -5475,7 +5476,7 @@ function deckParams(all: boolean): ParamDef[] {
     en('which', 'Quali carte', all ? DECK_WHICH : DECK_WHICH.filter((x) => x.v !== 'all')),
     en('df', 'Solo carte…', DECK_FILTERS, 'none'),
     { ...int('dn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'df')) },
-    { ...int('k', 'Quante carte', 1, 3, 1), showIf: (p) => str(p, 'which') !== 'all' },
+    { ...int('k', 'Quante carte', 1, 3, 1), showIf: (p) => !['all', 'prev_deck'].includes(str(p, 'which')) },
   ];
 }
 
@@ -5517,6 +5518,16 @@ function pickDeck(g: G, side: Side, p: P, skip?: (code: string) => boolean): num
       while (idx.length && out.length < k) out.push(idx.splice(Math.floor(rand(g) * idx.length), 1)[0]);
       return out;
     }
+    case 'prev_deck': {
+      // Le carte del mazzo colpite dall'effetto prima (di una copia uguale, la più in alto).
+      const out: number[] = [];
+      for (const h of g.rt.prev) {
+        if (!h.code || h.uid !== undefined || h.side !== side) continue;
+        const i = idx.find((j) => deck[j] === h.code && !out.includes(j));
+        if (i !== undefined) out.push(i);
+      }
+      return out;
+    }
   }
   return idx.slice(0, k);
 }
@@ -5532,6 +5543,8 @@ function deckNoun(p: P): string {
   const of = foe ? "del mazzo dell'avversario" : 'del tuo mazzo';
   const at = foe ? "al mazzo dell'avversario" : 'al tuo mazzo';
   switch (which) {
+    case 'prev_deck':
+      return `la carta colpita dall'effetto prima${f} (se è ancora nel mazzo)`;
     case 'top':
       if (f) return k > 1 ? `le prime ${k} carte${f} ${of}` : `la prima carta${f} ${of}`;
       return k > 1 ? `le ${k} carte in cima ${at}` : `la carta in cima ${at}`;
@@ -5768,6 +5781,29 @@ const DECK_TEMPLATES: TemplateDef[] = [
       let got = 0;
       for (const i of idx.slice().sort((a, b) => b - a)) if (drawAt(g, self.side, i, from)) got++;
       if (got && from !== self.side) log(g, `{0} prende ${nCards(got)} dal mazzo avversario.`, [self]);
+    },
+  },
+  {
+    id: 'rerun_prev',
+    moment: 'arrive',
+    label: "Quando giochi la carta colpita, rifà il suo «All'arrivo»",
+    params: [],
+    text: () => "Quando giochi la carta colpita dall'effetto prima (in mano o nel tuo mazzo), questa carta, se è ancora in gioco, rifà il suo «All'arrivo».",
+    act: () => (g, self) => {
+      if (self.zone < 0 || !self.code) return;
+      const sd = g.s.sides[self.side];
+      const ch = { tid: '@arrive', p: { src: self.uid } };
+      for (const h of g.rt.prev) {
+        if (!h.code || h.uid !== undefined || h.side !== self.side) continue;
+        // Appena pescata o presa in mano: è l'ultima con quel nome in mano.
+        const hc = h.how === 'drawn' || h.how === 'hand_added' ? [...sd.hand].reverse().find((x) => x.code === h.code) : undefined;
+        if (hc) {
+          hc.chain = [...(hc.chain ?? []), ch].slice(-3);
+          continue;
+        }
+        const i = sd.deck.indexOf(h.code);
+        if (i >= 0) chainDeckCard(g, self.side, i, ch);
+      }
     },
   },
   {

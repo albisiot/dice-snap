@@ -202,6 +202,9 @@ in corso restano salvati sul dispositivo (localStorage).
   impedire di perdere l'effetto.
 - **Costo in gioco**: «Cambia il Costo di carte in gioco» abbassa o alza il Costo di una carta già in gioco; conta per
   gli effetti che guardano il Costo e resta se la carta torna in mano.
+- **La carta colpita nel mazzo**: negli effetti legati, «la carta colpita dall'effetto prima» vale anche nel mazzo (per
+  esempio «Peschi la carta colpita»); un effetto che tocca solo questa carta non la cambia; condizione «se questa carta
+  ha più Influenza della carta colpita»; «Quando giochi la carta colpita, rifà il suo «All'arrivo»».
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

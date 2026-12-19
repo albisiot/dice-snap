@@ -879,6 +879,7 @@ export const CONDITIONS: Opt[] = [
   { v: 'prev_costly', label: 'se la carta colpita costa 4 o più' },
   { v: 'prev_cheap', label: 'se la carta colpita costa 2 o meno' },
   { v: 'prev_strong', label: `se la carta colpita ha ${W.pres} scritta 4 o più` },
+  { v: 'prev_weaker', label: `se questa carta ha più ${W.pres} della carta colpita` },
   { v: 'turn_even', label: 'nei turni pari' },
   { v: 'turn_odd', label: 'nei turni dispari' },
   { v: 'not_new', label: 'se non è arrivata in questo turno' },
@@ -1167,6 +1168,18 @@ export function cond(g: G, self: Unit, key: string): boolean {
         if (!c) return false;
         return key === 'prev_costly' ? c.cost >= 4 : key === 'prev_cheap' ? c.cost <= 2 : c.presence >= 4;
       });
+    case 'prev_weaker': {
+      // In gioco conta l'Influenza di adesso; nel mazzo o in mano quella scritta (con le modifiche fatte lì).
+      const board = computeBoard(g);
+      const mineNow = board.pres.get(self.uid) ?? baseOf(g, self);
+      const vals = g.rt.prev.flatMap((h) => {
+        const u = h.uid !== undefined ? findUnit(g, h.uid) : undefined;
+        if (u && s.units.includes(u)) return [board.pres.get(u.uid) ?? baseOf(g, u)];
+        const c = h.code ? g.db.cards[h.code] : undefined;
+        return c ? [h.pres ?? c.presence] : [];
+      });
+      return vals.length > 0 && mineNow > Math.max(...vals);
+    }
     case 'turn_even':
       return s.turn % 2 === 0;
     case 'turn_odd':

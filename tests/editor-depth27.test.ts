@@ -8,6 +8,7 @@
 // «Ha gli «A fine turno» di altre carte»; «Copia l'effetto» di tutte le tue altre carte (per esempio i loro «All'arrivo»).
 // «Quando il suo testo cambia», «Rimette il testo originale», le carte con il testo cambiato e la quantità che cresce.
 // «Protegge» dalla perdita dell'effetto e «Cambia il Costo di carte in gioco».
+// «Pesca la carta colpita», «se questa carta ha più Influenza della carta colpita» e «rifà il suo «All'arrivo»» quando giochi quella carta.
 import { describe, expect, it } from 'vitest';
 import { addToHand, changePresence, computeBoard, destroyZone, fuseInto, returnToHand, silence } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
@@ -693,5 +694,85 @@ describe("Il testo che non si toglie e il Costo in gioco", () => {
     play(g);
     expect(foe.costMod).toBe(1);
     expect(g.s.log.some((l) => l.text.includes('costa 1 in più'))).toBe(true);
+  });
+});
+
+describe("Pesca la carta colpita e rifà l'«All'arrivo» quando la giochi", () => {
+  const fx = [
+    e('deck_buff', { side: 'own', which: 'top', df: 'character', k: 1, what: 'mute' }),
+    e('give', { target: 'self', amtOf: 'prev' }, { link: 'then' }),
+    e('deck_draw', { side: 'own', which: 'prev_deck', cond: 'prev_weaker' }, { link: 'then' }),
+    e('rerun_prev', {}, { link: 'then' }),
+  ];
+  function faustTable(pres: number): G {
+    const g = game(dbWith([...MORE, mk('FA', 2, pres, fx)]), { seed: 1 });
+    g.s.sides[0].hand = [];
+    g.s.sides[1].hand = [];
+    g.s.sides[0].deck = ['D3', 'D5', 'D2', 'D3'];
+    g.s.sides[0].deckMods = {};
+    return g;
+  }
+
+  it('scrive il testo giusto', () => {
+    expect(validateEffects(fx)).toBeNull();
+    const t = text(fx);
+    expect(t).toContain("peschi la carta colpita dall'effetto prima (se è ancora nel mazzo)");
+    expect(t.toLowerCase()).toContain('se questa carta ha più influenza della carta colpita');
+    expect(t).toContain("questa carta, se è ancora in gioco, rifà il suo «All'arrivo»");
+    expect(validateEffects([e('rerun_prev')])).toContain("la carta colpita dall'effetto prima");
+  });
+
+  it('pesca il personaggio se ha più Influenza, e quando lo giochi rifà tutto', () => {
+    const g = faustTable(4);
+    resolveTurn(g, [[playFromHand(g, 0, 'FA', 1)], []]);
+    const fa = g.s.units.find((u) => u.code === 'FA')!;
+    expect(fa.bonus).toBe(5); // l'Influenza di D3
+    const drawn = g.s.sides[0].hand.find((h) => h.code === 'D3');
+    expect(drawn?.muted).toBe(true);
+    expect(drawn?.chain?.[0]?.tid).toBe('@arrive');
+    expect(g.s.sides[0].deck[0]).toBe('D5');
+    g.s.sides[0].charge = 99;
+    resolveTurn(g, [[{ hid: drawn!.hid, zone: 0 }], []]);
+    const d3 = g.s.units.find((u) => u.code === 'D3' && u.side === 0)!;
+    expect(d3.silenced).toBe(true); // giocata senza effetto
+    expect(fa.bonus).toBe(9); // + l'Influenza di D5
+    expect(g.s.log.some((l) => l.text.includes("rifà il suo «All'arrivo»"))).toBe(true);
+    const next = g.s.sides[0].hand.find((h) => h.code === 'D5');
+    expect(next?.muted).toBe(true);
+    expect(next?.chain?.[0]?.tid).toBe('@arrive');
+  });
+
+  it('con meno Influenza non pesca: la carta resta nel mazzo, senza testo e senza catena', () => {
+    const g = faustTable(-6);
+    resolveTurn(g, [[playFromHand(g, 0, 'FA', 1)], []]);
+    const fa = g.s.units.find((u) => u.code === 'FA')!;
+    expect(fa.bonus).toBe(5);
+    expect(g.s.sides[0].hand.some((h) => h.code === 'D3')).toBe(false);
+    expect(g.s.sides[0].deck[0]).toBe('D3');
+    expect(g.s.sides[0].deckMods?.D3?.[0]?.t).toBe('');
+    expect(g.s.sides[0].deckMods?.D3?.[0]?.ch).toBeUndefined();
+  });
+
+  it('se la carta di prima non è più in gioco, non rifà niente', () => {
+    const g = faustTable(4);
+    resolveTurn(g, [[playFromHand(g, 0, 'FA', 1)], []]);
+    const fa = g.s.units.find((u) => u.code === 'FA')!;
+    g.s.units = g.s.units.filter((u) => u !== fa);
+    const drawn = g.s.sides[0].hand.find((h) => h.code === 'D3')!;
+    g.s.sides[0].charge = 99;
+    resolveTurn(g, [[{ hid: drawn.hid, zone: 0 }], []]);
+    expect(g.s.log.some((l) => l.text.includes("rifà il suo «All'arrivo»"))).toBe(false);
+    expect(g.s.sides[0].hand.some((h) => h.code === 'D5')).toBe(false);
+  });
+
+  it('un effetto legato su questa carta non cancella «la carta colpita» di prima', () => {
+    const g = table([
+      e('give', { target: 'foe_strongest_here', amount: 1 }),
+      e('give', { target: 'self', amount: 1 }, { link: 'then' }),
+      e('give', { target: 'prev_unit', amount: 2 }, { link: 'then' }),
+    ]);
+    const foe = place(g, 1, 1, 'D3');
+    play(g);
+    expect(foe.bonus).toBe(3);
   });
 });
