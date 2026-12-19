@@ -4,6 +4,7 @@
 // «Indebolisce le carte avversarie» su una sola carta e con l'Influenza di questa carta; «Inverte l'Influenza» di questa carta.
 // «Si unisce» prendendo il testo due volte (i suoi effetti contano doppio).
 // «Obbliga le giocate finché è in gioco»: per esempio la prima carta di ogni turno la gioca il caso.
+// «Mette in gioco» al posto di ogni carta colpita dall'effetto prima; «Elimina» le carte nei rioni vicini.
 import { describe, expect, it } from 'vitest';
 import { addToHand, changePresence, computeBoard, destroyZone, fuseInto } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
@@ -387,5 +388,66 @@ describe('Obbliga le giocate finché è in gioco', () => {
     ];
     expect(validateEffects(fx)).toBeNull();
     expect(text(fx)).toContain('Ogni turno la tua prima carta la gioca il caso');
+  });
+});
+
+describe('Al posto di ogni carta colpita, e «Elimina» nei rioni vicini', () => {
+  const ultron = [
+    e('o_buff', { scope: 'neighbors', amount: 2, tf: 'front', cond: 'front_line' }),
+    e('eliminate', { target: 'own_neighbors', tf: 'front', cond: 'back_line' }),
+    e('summon', { from: 'card', code: 'DRONE', where: 'prev_zones', side: 'own', arrive: 'no' }, { link: 'then' }),
+    e('give', { target: 'prev_unit', amount: 1, each: 'prev_hits' }, { link: 'then' }),
+  ];
+  function ultronTable(): G {
+    const g = game(dbWith([...MORE, mk('DRONE', 1, 1), mk('FX', 3, 0, ultron)]), { seed: 1 });
+    g.s.sides[0].hand = [];
+    g.s.sides[1].hand = [];
+    return g;
+  }
+  const presOf = (g: G, u: { uid: number }) => computeBoard(g).pres.get(u.uid);
+
+  it('scrive il testo giusto e vuole il legame «Se lo fai»', () => {
+    const real = ultron.map((x) => (x.template === 'summon' ? { ...x, params: { ...x.params, code: 'C01' } } : x));
+    expect(validateEffects(real)).toBeNull();
+    const t = text(real);
+    expect(t).toContain('Se è in seconda linea, elimina le tue carte nei rioni vicini');
+    expect(t).toMatch(/Se lo fai, mette in gioco .+ al posto di ogni carta colpita dall'effetto prima \(nel suo rione\), senza il suo «All'arrivo»\./);
+    expect(validateEffects([e('summon', { from: 'card', code: 'C01', where: 'prev_zones' })])).toContain('«Se lo fai»');
+  });
+
+  it('in seconda linea: elimina le tue carte in prima linea nei rioni vicini e mette un drone al posto di ognuna', () => {
+    const g = ultronTable();
+    const a = place(g, 0, 0, 'D2');
+    const b = place(g, 0, 0, 'D5');
+    const back = place(g, 0, 0, 'D3'); // seconda linea: resta
+    const c = place(g, 0, 2, 'D2');
+    const foe = place(g, 1, 0, 'D3'); // avversaria: resta
+    place(g, 0, 1, 'D2');
+    place(g, 0, 1, 'D2');
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    for (const u of [a, b, c]) expect(g.s.units.includes(u)).toBe(false);
+    expect(g.s.units.includes(back)).toBe(true);
+    expect(g.s.units.includes(foe)).toBe(true);
+    const drones = g.s.units.filter((u) => u.code === 'DRONE');
+    expect(drones.map((u) => u.zone).sort()).toEqual([0, 0, 2]);
+    // +1 per ogni carta colpita: 1 + 3.
+    for (const d of drones) expect(presOf(g, d)).toBe(4);
+  });
+
+  it('in prima linea: niente eliminazioni, le tue carte in prima linea nei rioni vicini hanno +2', () => {
+    const g = ultronTable();
+    const a = place(g, 0, 0, 'D2');
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    expect(g.s.units.includes(a)).toBe(true);
+    expect(g.s.units.some((u) => u.code === 'DRONE')).toBe(false);
+    expect(presOf(g, a)).toBe(5);
+  });
+
+  it('senza carte da eliminare non mette nessun drone', () => {
+    const g = ultronTable();
+    place(g, 0, 1, 'D2');
+    place(g, 0, 1, 'D2');
+    resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
+    expect(g.s.units.some((u) => u.code === 'DRONE')).toBe(false);
   });
 });

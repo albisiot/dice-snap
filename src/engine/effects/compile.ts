@@ -12,7 +12,7 @@ import { amountKey, condKey, isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACT
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
 export function usesPrev(spec: EffectSpec): boolean {
   return (
-    Object.values(spec.params ?? {}).some((v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|') || v === 'from_prev_cost' || v === 'from_prev_pres')) ||
+    Object.values(spec.params ?? {}).some((v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|') || v === 'from_prev_cost' || v === 'from_prev_pres' || v === 'prev_zones')) ||
     specConds(spec).some(isPrevKey)
   );
 }
@@ -240,7 +240,7 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
   }
   for (let i = 0; i < effects.length; i++) {
     if (usesPrev(effects[i]) && effects[i].link !== 'then')
-      return `Effetto ${i + 1}: «la stessa carta», «se la carta colpita…» e i valori presi dalla carta colpita prima valgono solo in un effetto legato con «Se lo fai».`;
+      return `Effetto ${i + 1}: «la stessa carta», «al posto di ogni carta colpita», «se la carta colpita…» e i valori presi dalla carta colpita prima valgono solo in un effetto legato con «Se lo fai».`;
   }
   const moments = effects.map(specMoment);
   if (moments.filter((m) => m === 'objective').length > 1) return 'Al massimo un Obiettivo per carta.';
@@ -635,7 +635,7 @@ function traced(g: G, self: Unit, run: () => void): { did: boolean; hits: number
         if (e.type === 'eliminated') Object.assign(old, { how: 'eliminated', pres: e.pres });
         continue;
       }
-      const h: PrevHit = { uid: e.unit.uid, code: e.unit.code ?? '', side: e.unit.side, how: e.type, pres: e.pres };
+      const h: PrevHit = { uid: e.unit.uid, code: e.unit.code ?? '', side: e.unit.side, how: e.type, pres: e.pres, zone: e.unit.zone };
       units.set(e.unit.uid, h);
       prev.push(h);
     } else if (e.code) prev.push({ code: e.code, side: e.side, how: e.type, pres: e.pres });

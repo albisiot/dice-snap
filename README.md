@@ -192,6 +192,8 @@ in corso restano salvati sul dispositivo (localStorage).
 - **Giocate obbligate finché è in gioco**: un «Sempre» obbliga le giocate di ogni turno (per te, per l'avversario o per tutti
   e due): la prima carta la gioca il caso (una carta a caso della mano, in un rione a caso), tutte le carte a caso, almeno
   una carta, oppure la prima carta in un altro rione.
+- **Al posto delle carte colpite**: legato con «Se lo fai», «Mette in gioco» mette una carta al posto di ogni carta colpita
+  dall'effetto prima, nel suo rione; «Elimina» può colpire le tue carte o quelle avversarie nei rioni vicini.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

@@ -445,6 +445,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             un altro {W.zone}. Vale dal turno dopo quello in cui la carta arriva, finché resta in gioco.
           </li>
           <li>
+            <b>Al posto delle carte colpite</b>: in un effetto legato con «Se lo fai», «Mette in gioco» può mettere una carta al posto di ogni
+            carta colpita dall'effetto prima, nel rione dov'era (per esempio una per ogni carta eliminata). «Elimina» può colpire anche le tue
+            carte, o quelle avversarie, nei rioni vicini.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

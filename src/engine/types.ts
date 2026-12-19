@@ -566,6 +566,8 @@ export interface PrevHit {
   /** Che cosa le è successo (eliminated, discarded, lost…) e l'Influenza che aveva quando è uscita. */
   how?: string;
   pres?: number;
+  /** Il rione dov'era la carta quando è stata colpita. */
+  zone?: number;
 }
 
 export interface Db {

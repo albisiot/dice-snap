@@ -367,7 +367,12 @@ function evZoneOf(ev?: Ev): number | undefined {
   return ev.type === 'moved' ? ev.to : (ev.unit?.zone ?? ev.zone);
 }
 /** Dove si mette in gioco una carta: un rione, oppure una per ogni rione indicato. */
-const SUMMON_WHERE: [string, string][] = [...PLACE_WHERE, ['others', 'in ogni altro rione'], ['all', 'in ogni rione']];
+const SUMMON_WHERE: [string, string][] = [
+  ...PLACE_WHERE,
+  ['others', 'in ogni altro rione'],
+  ['all', 'in ogni rione'],
+  ['prev_zones', "al posto di ogni carta colpita dall'effetto prima (nel suo rione)"],
+];
 /** I rioni per «where» dal punto di vista di self (per side): un rione solo, oppure tutti quelli indicati. */
 function placeZones(g: G, self: Unit, side: Side, where: string, ev?: Ev): number[] {
   const all = [0, 1, 2].filter((z) => !g.s.zones[z]?.destroyed);
@@ -398,6 +403,9 @@ function placeZones(g: G, self: Unit, side: Side, where: string, ev?: Ev): numbe
       return one(evZoneOf(ev));
     case 'ev_from':
       return one(ev?.type === 'moved' ? ev.from : undefined);
+    case 'prev_zones':
+      // Una carta per ogni carta colpita dall'effetto prima, nel rione dov'era.
+      return g.rt.prev.flatMap((h) => (h.zone !== undefined && all.includes(h.zone) ? [h.zone] : []));
     case 'weakest': {
       if (free.length === 0) return [];
       const b = computeBoard(g);
@@ -1350,7 +1358,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ...TARGETS_ANY_ONE,
           ...targetOpts(['foe_all_here', 'own_random_here', 'own_all_here', 'any_weakest_here', 'all_here']),
           ...targetOpts(['own_strongest_here', 'own_cheapest_here', 'own_first_here', 'own_last_here', 'own_weakest_else', 'own_strongest_else', 'own_random_else']),
-          ...targetOpts(['foe_all', 'all_any', 'foe_all_others', 'own_all_others']),
+          ...targetOpts(['foe_all', 'all_any', 'foe_all_others', 'own_all_others', 'own_neighbors', 'foe_neighbors']),
         ],
         'foe_weakest_here',
       ),
@@ -2451,6 +2459,8 @@ const ACTION_TEMPLATES: TemplateDef[] = [
               }[from];
       const side = str(p, 'side') !== 'foe' ? '' : from.startsWith('foe_') ? ' dalla sua parte' : " dalla parte dell'avversario";
       const pres = num(p, 'pres') !== 0 ? `, con ${signed(num(p, 'pres'))} ${W.pres}` : '';
+      if (str(p, 'where') === 'prev_zones')
+        return `Mette in gioco ${what}${side}${presFromText(p)}${pres} al posto di ogni carta colpita dall'effetto prima (nel suo rione), ${arriveText(p, false)}.`;
       return `Mette in gioco ${Object.fromEntries(SUMMON_WHERE)[str(p, 'where')]} ${what}${side}${presFromText(p)}${pres}, ${arriveText(p, false)}.`;
     },
     act: (p) => (g, self, ev) => {

@@ -190,7 +190,7 @@ describe('EDITOR', () => {
     for (const [id, base] of cases) {
       for (const d of TEMPLATES[id].params.filter((x) => ['where', 'dest', 'scope', 'side', 'target'].includes(x.key) && x.options)) {
         for (const o of d.options!) {
-          if (o.v === 'prev_unit') continue;
+          if (o.v === 'prev_unit' || o.v === 'prev_zones') continue;
           const params = { ...base, [d.key]: o.v };
           expect(validateEffects([e(id, params)]), `${id} ${d.key}=${o.v}`).toBeNull();
           expect(TEMPLATES[id].text({ ...TEMPLATES[id].params.reduce((a, x) => ({ ...a, [x.key]: x.def }), {}), ...params }), `${id} ${o.v}`).not.toMatch(/undefined|NaN|  /);
