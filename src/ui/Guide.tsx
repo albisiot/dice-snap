@@ -429,6 +429,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             esce dal gioco. Se arriva in mano mentre le carte si svelano, quel turno è il prossimo.
           </li>
           <li>
+            <b>Una sola carta avversaria</b>: «Indebolisce (o rinforza) le carte avversarie» può colpire solo quella con più (o meno) {W.pres}
+            (a parità, la prima arrivata), e la quantità può essere l'{W.pres} di questa carta, anche negativa: con −10 la carta avversaria
+            perde 10. «Inverte l'{W.pres}» può invertire anche questa carta.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

@@ -2644,19 +2644,52 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
     label: 'Indebolisce (o rinforza) le carte avversarie',
     params: [
       en('scope', 'Dove', ZONE_SCOPES),
-      int('amount', 'Quanto', 1, 3, 1),
+      en(
+        'k',
+        'Quante',
+        o([
+          ['all', 'tutte'],
+          ['top', `solo quella con più ${W.pres} (a parità, la prima arrivata)`],
+          ['low', `solo quella con meno ${W.pres} (a parità, la prima arrivata)`],
+        ]),
+      ),
+      en('amtOf', 'Quantità', o([['n', 'un numero fisso (N)'], ['self', `l'${W.pres} di questa carta (anche negativa)`]]), 'n'),
+      { ...int('amount', 'Quanto', 1, 3, 1), showIf: (p) => str(p, 'amtOf') !== 'self' },
       en('dir', 'In più o in meno', o([['down', 'in meno (−N)'], ['up', 'in più (+N)']])),
       ...FILTER_PARAMS(true),
     ],
-    text: (p) => `Le carte avversarie${groupFilter(p)} ${SCOPE_TEXT[str(p, 'scope')]} hanno ${str(p, 'dir') === 'up' ? '+' : '−'}${num(p, 'amount')} ${W.pres}.`,
+    text: (p) => {
+      const k = str(p, 'k') || 'all';
+      const where = SCOPE_TEXT[str(p, 'scope')];
+      const one = k !== 'all';
+      const subj = one
+        ? `La carta avversaria con ${k === 'top' ? 'più' : 'meno'} ${W.pres}${groupFilter(p)} ${where} (a parità, la prima arrivata)`
+        : `Le carte avversarie${groupFilter(p)} ${where}`;
+      const verb = one ? 'ha' : 'hanno';
+      const up = str(p, 'dir') === 'up';
+      if (str(p, 'amtOf') === 'self') {
+        const back = up ? (one ? 'la perde' : 'la perdono') : one ? 'la prende' : 'la prendono';
+        return `${subj} ${verb} ${up ? '+' : '−'}X ${W.pres}, dove X è l'${W.pres} di questa carta (se X è negativa, ${back}).`;
+      }
+      return `${subj} ${verb} ${up ? '+' : '−'}${num(p, 'amount')} ${W.pres}.`;
+    },
     build: (p) => ({
       ongoing: (g, self, add) => {
         const pres = (x: Unit) => baseOf(g, x);
-        const list = g.s.units.filter(
+        let list = g.s.units.filter(
           (u) => u.side !== self.side && inScope(self, u.zone, str(p, 'scope')) && unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), pres, self),
         );
-        const d = str(p, 'dir') === 'up' ? num(p, 'amount') : -num(p, 'amount');
-        for (const u of str(p, 'tf') === 'top_pres' ? topOnly(list, pres) : list) add(u, d);
+        if (str(p, 'tf') === 'top_pres') list = topOnly(list, pres);
+        // Una sola carta: la più forte (o la più debole); a parità la prima arrivata, così il conto è sempre lo stesso.
+        const k = str(p, 'k');
+        if ((k === 'top' || k === 'low') && list.length > 1) {
+          const best = list.reduce((a, b) => (k === 'top' ? pres(b) > pres(a) : pres(b) < pres(a)) ? b : a);
+          list = [best];
+        }
+        const n = str(p, 'amtOf') === 'self' ? baseOf(g, self) : num(p, 'amount');
+        const d = str(p, 'dir') === 'up' ? n : -n;
+        if (d === 0) return;
+        for (const u of list) add(u, d);
       },
     }),
   },
@@ -6382,7 +6415,10 @@ const LAST_TEMPLATES: TemplateDef[] = [
     id: 'invert_pres',
     moment: 'arrive',
     label: `Inverte l'${W.pres}`,
-    params: [en('target', 'A chi', [{ v: 'low_all', label: `le altre carte con meno ${W.pres} qui (tutte quelle a pari merito)` }, ...TARGETS_ANY_ONE], 'low_all'), COND()],
+    params: [
+      en('target', 'A chi', [{ v: 'low_all', label: `le altre carte con meno ${W.pres} qui (tutte quelle a pari merito)` }, { v: 'self', label: 'questa carta' }, ...TARGETS_ANY_ONE], 'low_all'),
+      COND(),
+    ],
     text: (p) => {
       const pre = condPrefix(str(p, 'cond'));
       const who = str(p, 'target') === 'low_all' ? `delle altre carte con meno ${W.pres} qui (tutte quelle a pari merito)` : di(TL(p.target));

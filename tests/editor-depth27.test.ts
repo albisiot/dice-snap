@@ -1,6 +1,7 @@
 // Meccaniche grandi del secondo file di carte, una alla volta.
 // «Ferma il totale di un rione»: il totale resta al valore di adesso e da lì in poi non cambia più.
 // «Copia un'altra carta» in mano: Costo preciso, metà dell'Influenza, copia temporanea (esce dal gioco se non la giochi in tempo).
+// «Indebolisce le carte avversarie» su una sola carta e con l'Influenza di questa carta; «Inverte l'Influenza» di questa carta.
 import { describe, expect, it } from 'vitest';
 import { addToHand, changePresence, computeBoard, destroyZone } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
@@ -181,5 +182,74 @@ describe('Copia in mano: Costo preciso, metà Influenza, temporanea', () => {
     expect([copy.costMod, copy.presMod, copy.tempTurn]).toEqual([-1, 2, undefined]);
     addToHand(g, 0, 'D2', { temp: true });
     expect(g.s.sides[0].hand.at(-1)!.tempTurn).toBe(g.s.turn);
+  });
+});
+
+describe('Una sola carta avversaria, quanto l\'Influenza di questa carta; inverte questa carta', () => {
+  const negFx = [
+    e('o_debuff', { scope: 'here', k: 'top', amtOf: 'self', dir: 'up', cond: 'front_line' }),
+    e('invert_pres', { target: 'self', cond: 'back_line' }),
+  ];
+  function negTable(fx = negFx): G {
+    const g = game(dbWith([...MORE, mk('NEG', 4, -10, fx)]), { seed: 1 });
+    g.s.sides[0].hand = [];
+    g.s.sides[1].hand = [];
+    return g;
+  }
+  const presOf = (g: G, u: { uid: number }) => computeBoard(g).pres.get(u.uid);
+
+  it('scrive il testo giusto', () => {
+    expect(validateEffects(negFx)).toBeNull();
+    const t = text(negFx);
+    expect(t).toContain('Sempre: Se è in prima linea, la carta avversaria con più Influenza qui (a parità, la prima arrivata) ha +X Influenza, dove X è l\'Influenza di questa carta (se X è negativa, la perde).');
+    expect(t).toContain("inverte l'Influenza di questa carta: se è positiva diventa negativa, e viceversa.");
+    expect(text([e('o_debuff', { scope: 'here', amtOf: 'self', dir: 'down' })])).toContain('Le carte avversarie qui hanno −X Influenza, dove X è l\'Influenza di questa carta (se X è negativa, la prendono).');
+    expect(text([e('o_debuff', { scope: 'here', k: 'low', amount: 2 })])).toContain('La carta avversaria con meno Influenza qui (a parità, la prima arrivata) ha −2 Influenza.');
+  });
+
+  it('in prima linea: la carta avversaria più forte qui prende −10 (le altre no)', () => {
+    const g = negTable();
+    const neg = place(g, 0, 1, 'NEG');
+    const weak = place(g, 1, 1, 'D5'); // 4
+    const strong = place(g, 1, 1, 'D3'); // 5
+    const far = place(g, 1, 0, 'D3');
+    expect(presOf(g, neg)).toBe(-10); // scritta −10: conta −10
+    expect(presOf(g, strong)).toBe(0);
+    expect(presOf(g, weak)).toBe(4);
+    expect(presOf(g, far)).toBe(5);
+  });
+
+  it('a parità prende la prima arrivata', () => {
+    const g = negTable([e('o_debuff', { scope: 'here', k: 'top', amount: 2 })]);
+    place(g, 0, 1, 'NEG');
+    const first = place(g, 1, 1, 'D2');
+    const second = place(g, 1, 1, 'D2');
+    expect([presOf(g, first), presOf(g, second)]).toEqual([1, 3]);
+  });
+
+  it('in seconda linea: all\'arrivo inverte la sua Influenza (da −10 a +10) e il «Sempre» non vale', () => {
+    const g = negTable();
+    place(g, 0, 1, 'D2');
+    place(g, 0, 1, 'D2');
+    const foe = place(g, 1, 1, 'D3');
+    resolveTurn(g, [[playFromHand(g, 0, 'NEG', 1)], []]);
+    const neg = g.s.units.find((u) => u.code === 'NEG')!;
+    expect(presOf(g, neg)).toBe(10);
+    expect(presOf(g, foe)).toBe(5);
+    expect(computeBoard(g).totals[1][0]).toBe(16);
+  });
+
+  it('con «in meno» e l\'Influenza di questa carta toglie quella; senza le opzioni nuove resta come prima', () => {
+    let g = table([e('o_debuff', { scope: 'here', amtOf: 'self', dir: 'down' })]);
+    const a = place(g, 1, 1, 'D3');
+    const b = place(g, 1, 1, 'D5');
+    play(g);
+    expect([presOf(g, a), presOf(g, b)]).toEqual([1, 0]); // −4 a tutte e due
+
+    g = table([e('o_debuff', { scope: 'here', amount: 1 })]);
+    const c = place(g, 1, 1, 'D3');
+    const d = place(g, 1, 1, 'D5');
+    play(g);
+    expect([presOf(g, c), presOf(g, d)]).toEqual([4, 3]);
   });
 });
