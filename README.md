@@ -189,6 +189,9 @@ in corso restano salvati sul dispositivo (localStorage).
   quantità pari all'Influenza di questa carta (anche negativa); «Inverte l'Influenza» può invertire anche questa carta.
 - **Testo preso due volte**: «Si unisce» può prendere due copie del testo della carta unita (i suoi effetti contano doppio;
   nella scheda «(×2)»); «Riporta in mano» arriva a +2 di Costo.
+- **Giocate obbligate finché è in gioco**: un «Sempre» obbliga le giocate di ogni turno (per te, per l'avversario o per tutti
+  e due): la prima carta la gioca il caso (una carta a caso della mano, in un rione a caso), tutte le carte a caso, almeno
+  una carta, oppure la prima carta in un altro rione.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

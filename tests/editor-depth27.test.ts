@@ -3,13 +3,14 @@
 // «Copia un'altra carta» in mano: Costo preciso, metà dell'Influenza, copia temporanea (esce dal gioco se non la giochi in tempo).
 // «Indebolisce le carte avversarie» su una sola carta e con l'Influenza di questa carta; «Inverte l'Influenza» di questa carta.
 // «Si unisce» prendendo il testo due volte (i suoi effetti contano doppio).
+// «Obbliga le giocate finché è in gioco»: per esempio la prima carta di ogni turno la gioca il caso.
 import { describe, expect, it } from 'vitest';
 import { addToHand, changePresence, computeBoard, destroyZone, fuseInto } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
-import { resolveTurn, startTurn } from '../src/engine/game';
+import { forcedModes, resolveTurn, startTurn } from '../src/engine/game';
 import type { CardDef, EffectSpec, G } from '../src/engine/types';
 import { buildView } from '../src/engine/view';
-import { dbWith, game, mk, place, playFromHand } from './helpers';
+import { dbWith, game, hand, mk, place, playFromHand } from './helpers';
 
 const e = (template: string, params: Record<string, number | string> = {}, extra: Partial<EffectSpec> = {}): EffectSpec => ({ template, params, ...extra });
 const text = (fx: EffectSpec[]) => cardPlainText(mk('X', 1, 1, fx));
@@ -319,5 +320,72 @@ describe('Si unisce prendendo due copie del testo', () => {
     expect(here[0].extra ?? []).toEqual([]); // la copia ha solo il testo di Hive
     const back = g.s.sides[0].hand.find((h) => h.code === 'HIVE')!;
     expect(back.costMod).toBe(2);
+  });
+});
+
+describe('Obbliga le giocate finché è in gioco', () => {
+  const force = (mode = 'first', who = 'own', extra: Record<string, string> = {}) => [e('o_force', { mode, who, ...extra })];
+  const mine = (g: G, side: 0 | 1 = 0) => g.s.units.filter((u) => u.side === side && u.code !== 'FX');
+
+  it('scrive il testo giusto per ogni scelta', () => {
+    for (const mode of ['first', 'random', 'must', 'elsewhere']) for (const who of ['own', 'foe', 'all']) {
+      expect(validateEffects(force(mode, who))).toBeNull();
+      expect(text(force(mode, who)).length).toBeGreaterThan(20);
+    }
+    expect(text(force())).toContain('Sempre: Ogni turno la tua prima carta la gioca il caso: una carta a caso della tua mano, in un rione a caso, anche se non ne scegli nessuna. Le altre le scegli tu.');
+    expect(text(force('first', 'foe'))).toContain("la prima carta dell'avversario la gioca il caso");
+    expect(text(force('must', 'all'))).toContain('ogni giocatore deve giocare almeno una carta');
+  });
+
+  it('se non scegli nessuna carta, ne gioca una il caso', () => {
+    const g = table(force());
+    place(g, 0, 1, 'FX');
+    hand(g, 0, 'D2');
+    hand(g, 0, 'D3');
+    g.s.sides[0].charge = 9;
+    expect(forcedModes(g, 0)).toEqual(['first']);
+    expect(forcedModes(g, 1)).toEqual([]);
+    expect(buildView(g, 0).forced).toEqual(['first']);
+    expect(buildView(g, 0).foeForced).toEqual([]);
+    resolveTurn(g, [[], []]);
+    expect(mine(g).length).toBe(1);
+    expect(['D2', 'D3']).toContain(mine(g)[0].code);
+    expect(g.s.log.some((l) => l.text.includes('la gioca il caso: una carta a caso'))).toBe(true);
+  });
+
+  it('la prima carta scelta la cambia il caso; le altre restano dove le hai messe', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const g = table(force(), seed);
+      place(g, 0, 1, 'FX');
+      const a = playFromHand(g, 0, 'D2', 0);
+      const b = playFromHand(g, 0, 'D3', 2);
+      hand(g, 0, 'D5');
+      resolveTurn(g, [[a, b], []]);
+      const cards = mine(g);
+      expect(cards.length).toBe(2);
+      expect(cards.some((u) => u.code === 'D3' && u.zone === 2)).toBe(true);
+      expect(cards.filter((u) => u.code !== 'D3').every((u) => u.code === 'D2' || u.code === 'D5')).toBe(true);
+    }
+  });
+
+  it("«per l'avversario» vale solo per l'avversario, e la condizione lo spegne", () => {
+    let g = table(force('first', 'foe'));
+    place(g, 0, 1, 'FX');
+    expect(forcedModes(g, 0)).toEqual([]);
+    expect(forcedModes(g, 1)).toEqual(['first']);
+    g = table(force('first', 'own', { cond: 'winning_here' }));
+    place(g, 0, 1, 'FX');
+    expect(forcedModes(g, 0)).toEqual(['first']);
+    place(g, 1, 1, 'D3'); // 5 contro 4: non stai più vincendo qui
+    expect(forcedModes(g, 0)).toEqual([]);
+  });
+
+  it('Phalanx of One: la ricetta è valida', () => {
+    const fx = [
+      e('o_force', { mode: 'first', who: 'own' }),
+      e('set_text', { target: 'own_all_here', into: 'self', cond: 'winning_here' }, { on: 'startTurn' }),
+    ];
+    expect(validateEffects(fx)).toBeNull();
+    expect(text(fx)).toContain('Ogni turno la tua prima carta la gioca il caso');
   });
 });

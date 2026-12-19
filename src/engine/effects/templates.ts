@@ -67,7 +67,7 @@ import {
 import { CARDS } from '../../data/cards';
 import { THREATS } from '../../data/threats';
 import { W } from '../theme';
-import type { Ev, G, HandCard, Side, Unit, ZoneEffect } from '../types';
+import type { Ev, ForceMode, G, HandCard, Side, Unit, ZoneEffect } from '../types';
 import {
   ACT_COUNTS,
   CARD_FILTERS,
@@ -607,6 +607,28 @@ const FORCE_TEXT: Record<string, string> = {
   random: "Nel prossimo turno le carte dell'avversario le gioca il caso: carte e rioni a sorte.",
   must: "Nel prossimo turno l'avversario deve giocare almeno una carta: se non lo fa, ne gioca una il caso.",
   elsewhere: `Nel prossimo turno la prima carta dell'avversario va in un altro ${W.zone}, a sorte.`,
+};
+
+/** I testi di «Obbliga le giocate finché è in gioco», per chi e come. */
+const O_FORCE_TEXT: Record<string, Record<string, string>> = {
+  own: {
+    first: `Ogni turno la tua prima carta la gioca il caso: una carta a caso della tua mano, in un ${W.zone} a caso, anche se non ne scegli nessuna. Le altre le scegli tu.`,
+    random: 'Ogni turno le tue carte le gioca il caso: carte e rioni a sorte.',
+    must: 'Ogni turno devi giocare almeno una carta: se non lo fai, ne gioca una il caso.',
+    elsewhere: `Ogni turno la tua prima carta va in un altro ${W.zone}, a sorte.`,
+  },
+  foe: {
+    first: `Ogni turno la prima carta dell'avversario la gioca il caso: una carta a caso della sua mano, in un ${W.zone} a caso, anche se non ne sceglie nessuna. Le altre restano quelle scelte.`,
+    random: "Ogni turno le carte dell'avversario le gioca il caso: carte e rioni a sorte.",
+    must: "Ogni turno l'avversario deve giocare almeno una carta: se non lo fa, ne gioca una il caso.",
+    elsewhere: `Ogni turno la prima carta dell'avversario va in un altro ${W.zone}, a sorte.`,
+  },
+  all: {
+    first: `Ogni turno la prima carta di ogni giocatore la gioca il caso: una carta a caso della sua mano, in un ${W.zone} a caso, anche se non ne sceglie nessuna. Le altre restano quelle scelte.`,
+    random: 'Ogni turno le carte di tutti e due i giocatori le gioca il caso: carte e rioni a sorte.',
+    must: 'Ogni turno ogni giocatore deve giocare almeno una carta: se non lo fa, ne gioca una il caso.',
+    elsewhere: `Ogni turno la prima carta di ogni giocatore va in un altro ${W.zone}, a sorte.`,
+  },
 };
 
 const HAND_WHICH = o([
@@ -6267,6 +6289,30 @@ const RULE_TEMPLATES: TemplateDef[] = [
     },
   },
   {
+    id: 'o_force',
+    moment: 'ongoing',
+    label: 'Obbliga le giocate finché è in gioco',
+    params: [
+      en(
+        'mode',
+        'Come',
+        o([
+          ['first', 'la prima carta di ogni turno la gioca il caso'],
+          ['random', 'tutte le carte le gioca il caso'],
+          ['must', 'bisogna giocare almeno una carta'],
+          ['elsewhere', `la prima carta va in un altro ${W.zone}`],
+        ]),
+      ),
+      en('who', 'Per chi', o([['own', 'per te'], ['foe', "per l'avversario"], ['all', 'per tutti e due']])),
+    ],
+    text: (p) => O_FORCE_TEXT[str(p, 'who')]?.[str(p, 'mode')] ?? '',
+    build: (p) => {
+      const mode = str(p, 'mode') as ForceMode;
+      const w = str(p, 'who');
+      return { forces: (_g, self, side) => (w === 'all' || (w === 'foe' ? side !== self.side : side === self.side) ? [mode] : null) };
+    },
+  },
+  {
     id: 'o_rule',
     moment: 'ongoing',
     label: 'Regola finché è in gioco',
@@ -6529,7 +6575,7 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
   if (!key || key === 'always') return part;
   const ok = (g: G, u: Unit) => cond(g, u, key);
   const out: ZoneEffect = { ...part };
-  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'grantsMove', 'blocksEnter', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors'] as const;
+  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'grantsMove', 'blocksEnter', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors', 'forces'] as const;
   for (const k of hooks) {
     const f = part[k] as ((...a: unknown[]) => unknown) | undefined;
     if (!f) continue;

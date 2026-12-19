@@ -19,12 +19,14 @@ const FORCED_ME: Record<ForceMode, string> = {
   must: 'Questo turno devi giocare almeno una carta: se non lo fai, ne gioca una il caso.',
   elsewhere: `Questo turno la tua prima carta va in un altro ${W.zone}, a sorte.`,
   bot: 'Questo turno le tue carte le gioca il bot al posto tuo. Premi «Fine turno».',
+  first: `Questo turno la tua prima carta la gioca il caso: una carta a caso della tua mano, in un ${W.zone} a caso, anche se non ne scegli nessuna. Le altre le scegli tu.`,
 };
 const FORCED_FOE: Record<ForceMode, string> = {
   random: 'gioca a caso',
   must: 'deve giocare almeno una carta',
   elsewhere: `prima carta in un altro ${W.zone}`,
   bot: 'gioca da bot',
+  first: 'prima carta a caso',
 };
 
 /** Altezza minima di un posto sul tabellone: sotto, le carte non si leggono più e il tabellone scorre. */

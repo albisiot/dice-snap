@@ -169,7 +169,7 @@ export interface HandCard {
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
-export type ForceMode = 'random' | 'must' | 'elsewhere' | 'bot';
+export type ForceMode = 'random' | 'must' | 'elsewhere' | 'bot' | 'first';
 
 export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first' | 'force' | 'see_first' | 'move_into';
 
@@ -486,6 +486,8 @@ export interface ZoneEffect {
   firstHere?(g: G, self: Unit, side: Side): boolean;
   /** «Sempre»: quante carte al massimo quel lato può giocare in un turno (null o undefined: nessun limite). */
   playLimit?(g: G, self: Unit, side: Side): number | null | undefined;
+  /** «Sempre»: obbliga le giocate di quel lato (per esempio «la prima carta la gioca il caso»). */
+  forces?(g: G, self: Unit, side: Side): ForceMode[] | null | undefined;
   /** «Sempre»: per quel lato nessun effetto chiude un rione (contano solo i posti e i rioni distrutti). */
   freePlay?(g: G, self: Unit, side: Side): boolean;
   /** «Sempre»: quella carta lascia il suo rione solo spostandosi (niente eliminazioni, ritorni in mano, cambi di lato). */

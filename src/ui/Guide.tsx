@@ -107,7 +107,8 @@ export function Guide({ compact }: { compact?: boolean }) {
           <b>Giocate obbligate</b>
           <span>
             Alcuni effetti decidono il turno dopo al posto tuo: le carte le gioca il caso (carte e {W.zones} a sorte), oppure devi giocare almeno
-            una carta (se non lo fai, ne gioca una il caso), oppure la tua prima carta va in un altro {W.zone}. Un avviso sopra la mano te lo dice.
+            una carta (se non lo fai, ne gioca una il caso), oppure la tua prima carta va in un altro {W.zone}, oppure la tua prima carta la
+            gioca il caso (una carta a caso della mano, in un {W.zone} a caso; le altre le scegli tu). Un avviso sopra la mano te lo dice.
           </span>
           <b>👁 Vedere prima</b>
           <span>
@@ -437,6 +438,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             <b>Testo preso due volte</b>: «Si unisce» può prendere due copie del testo della carta unita: i suoi effetti contano doppio (mai
             più di due copie dello stesso testo). Nella scheda della carta il testo preso due volte ha il segno «(×2)». «Riporta in mano»
             può far costare la carta fino a 2 in più.
+          </li>
+          <li>
+            <b>Giocate obbligate finché è in gioco</b>: un «Sempre» può obbligare le giocate di ogni turno, per te, per l'avversario o per tutti e
+            due: la prima carta la gioca il caso, tutte le carte le gioca il caso, bisogna giocare almeno una carta, oppure la prima carta va in
+            un altro {W.zone}. Vale dal turno dopo quello in cui la carta arriva, finché resta in gioco.
           </li>
           <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,

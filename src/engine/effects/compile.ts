@@ -408,7 +408,7 @@ function gate(part: ZoneEffect): ZoneEffect {
   const ok = (g: G, u: Unit) => objDone(g, u.side, u.code);
   const okSide = (g: G, side: Side, code: string) => objDone(g, side, code);
   const out: ZoneEffect & { flagsAfter?: boolean } = { ...part };
-  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'blocksEnter', 'pins', 'grantsMove', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors'] as const;
+  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'blocksEnter', 'pins', 'grantsMove', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors', 'forces'] as const;
   for (const k of unitHooks) {
     const f = part[k] as UnitHook | undefined;
     if (!f) continue;
@@ -567,6 +567,8 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
       }
       return m;
     };
+  const forces = all('forces');
+  if (forces.length) fx.forces = (g, self, side) => forces.flatMap((f) => f(g, self, side) ?? []);
   const tieBreak = all('tieBreak');
   if (tieBreak.length)
     fx.tieBreak = (g, self, z) => {

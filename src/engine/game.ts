@@ -473,6 +473,8 @@ export function forcedModes(g: G, side: Side): ForceMode[] {
     const mode = m.mode as ForceMode;
     if (!out.includes(mode)) out.push(mode);
   }
+  // Un «Sempre» in gioco può obbligare le giocate di un lato (per esempio «la prima carta la gioca il caso»).
+  for (const p of g.s.units) for (const m of fxOf(g, p)?.forces?.(g, p, side) ?? []) if (!out.includes(m)) out.push(m);
   return out;
 }
 
@@ -557,6 +559,37 @@ function applyForced(g: G, side: Side, plays: Play[], acts: number[]): { plays: 
     log(
       g,
       out.length > 0 ? `${who} doveva giocare almeno una carta: ne gioca una il caso.` : `${who} doveva giocare almeno una carta, ma non può giocarne nessuna.`,
+      undefined,
+      side,
+    );
+  }
+  // «La prima carta la gioca il caso»: al posto della prima carta scelta (o di nessuna) va una carta a caso della mano,
+  // in un rione a caso, con i Dadi e i posti lasciati dalle altre carte scelte.
+  if (modes.includes('first')) {
+    const rest = out.slice(1);
+    const used = Array(CONFIG.zones).fill(0);
+    let budget = sd.charge - actsCost(g, acts);
+    for (const p of rest) {
+      const h = sd.hand.find((x) => x.hid === p.hid)!;
+      if (!isEventCode(g, h.code)) used[p.zone]++;
+      budget -= playCost(g, side, h, p.zone);
+    }
+    const taken = new Set(rest.map((p) => p.hid));
+    const lim = playLimitFor(g, side);
+    let pick: Play | null = null;
+    if (!lim || rest.length < lim.n) {
+      for (const hc of shuffleInPlace(g, sd.hand.filter((h) => !taken.has(h.hid)))) {
+        const zs = zonesFor(g, side, hc, used, budget);
+        if (zs.length > 0) {
+          pick = { hid: hc.hid, zone: zs[randInt(g, zs.length)] };
+          break;
+        }
+      }
+    }
+    out = pick ? [pick, ...rest] : rest;
+    log(
+      g,
+      pick ? `La prima carta di ${who} la gioca il caso: una carta a caso, in un ${W.zone} a caso.` : `La prima carta di ${who} la doveva giocare il caso, ma non c'è una carta da giocare.`,
       undefined,
       side,
     );
