@@ -2952,16 +2952,25 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
   {
     id: 'o_borrow',
     moment: 'ongoing',
-    label: 'Ha i «Sempre» di altre carte',
+    label: 'Ha i «Sempre» o gli «A fine turno» di altre carte',
     params: [
       en('who', 'Di quali carte', o(BORROW_WHO)),
       ...FILTER_PARAMS(),
-      en('what', 'Quali «Sempre»', o([['pres', `quelli sull'${W.pres}`], ['all', 'tutti (anche le regole, come «non si può…»)']])),
+      en(
+        'what',
+        'Quali effetti',
+        o([
+          ['pres', `i «Sempre» sull'${W.pres}`],
+          ['all', 'tutti i «Sempre» (anche le regole, come «non si può…»)'],
+          ['end', 'gli «A fine turno»'],
+        ]),
+      ),
     ],
-    text: (p) =>
-      str(p, 'what') === 'all'
-        ? `Ha anche tutti gli effetti «Sempre» ${Object.fromEntries(BORROW_WHO)[str(p, 'who')]}${groupFilter(p)}.`
-        : `Ha anche gli effetti «Sempre» sull'${W.pres} ${Object.fromEntries(BORROW_WHO)[str(p, 'who')]}${groupFilter(p)}.`,
+    text: (p) => {
+      const who = `${Object.fromEntries(BORROW_WHO)[str(p, 'who')]}${groupFilter(p)}`;
+      if (str(p, 'what') === 'end') return `Ha anche gli effetti «A fine turno» ${who}: a fine turno li fa come suoi.`;
+      return str(p, 'what') === 'all' ? `Ha anche tutti gli effetti «Sempre» ${who}.` : `Ha anche gli effetti «Sempre» sull'${W.pres} ${who}.`;
+    },
     build: (p) => {
       const who = str(p, 'who');
       const here = who.endsWith('_here');
@@ -2975,6 +2984,9 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
             unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), (x) => baseOf(g, x), self),
         );
       if (str(p, 'what') === 'all') return { borrows: (g, self) => [...new Set(list(g, self).map((u) => u.text ?? u.code!))].filter((c) => c !== self.code) };
+      // «E:codice»: solo gli effetti «A fine turno» di quella carta.
+      if (str(p, 'what') === 'end')
+        return { borrows: (g, self) => [...new Set(list(g, self).map((u) => u.text ?? u.code!))].filter((c) => c !== self.code).map((c) => `E:${c}`) };
       return {
         ongoing: (g, self, add) => {
           if (borrowing > 0) return;
@@ -4322,6 +4334,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
           ...targetOpts(['own_strongest_here', 'own_front', 'own_behind', 'own_choose_any', 'own_last', 'foe_strongest_here', 'foe_choose_any', 'foe_last']),
           ...targetOpts(['own_cheapest_here', 'own_costliest_any', 'own_last_here', 'any_last_here', 'own_last_played']),
           ...targetOpts(['any_strongest_here', 'any_random_new_here', 'event_unit']),
+          ...targetOpts(['own_all', 'own_all_here']),
           ...CODE_SOURCES,
         ],
         'own_front',
@@ -4337,7 +4350,8 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     ],
     text: (p) => {
       const k = num(p, 'sk') || 1;
-      const many = str(p, 'source') === 'catalog_random' && k > 1;
+      const group = ['own_all', 'own_all_here'].includes(str(p, 'source'));
+      const many = (str(p, 'source') === 'catalog_random' && k > 1) || group;
       const sg = str(p, 'sg');
       const grows = !!sg && sg !== 'none' && FILTER_N.includes(str(p, 'sf'));
       // N che cresce: «con Costo N (N: 1 per ogni Dado che ti è avanzato)».
@@ -4347,6 +4361,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       if (str(p, 'ch') === 'yes' && isCodeSource(str(p, 'source'))) src += ' (solo personaggi)';
       if (str(p, 'mode') === 'arrive') return many ? `Fa scattare come suoi gli «All'arrivo» ${di(src)}.` : `Fa scattare come suo l'«All'arrivo» ${di(src)}.`;
       if (str(p, 'mode') === 'ongoing') return `Ottiene anche gli effetti «Sempre» ${di(src)}.`;
+      if (group) return `Ottiene anche i testi ${di(src)} (al massimo ${MAX_EXTRA}), senza rifarne gli «All'arrivo».`;
       return `Ottiene anche il testo ${di(src)}, senza rifarne l'«All'arrivo».`;
     },
     act: (p) => (g, self, ev) => {

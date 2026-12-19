@@ -351,7 +351,7 @@ export function Guide({ compact }: { compact?: boolean }) {
             <b>Testo delle carte</b>: «Cambia carte in un mazzo» può togliere il testo alle carte del mazzo (giocate, entrano senza effetto).
             «Cambia il testo di carte in mano» e «Cambia il testo di carte in gioco» danno a quelle carte il testo di questa carta, di una
             carta precisa o di una carta a caso con lo stesso Costo (segno ⇄): in gioco non rifanno l'«All'arrivo», in mano lo fanno quando le
-            giochi. «Ha i «Sempre» di altre carte» usa come suoi i «Sempre» sull'{W.pres} delle carte scelte, finché è in gioco. «Copia
+            giochi. «Ha i «Sempre» o gli «A fine turno» di altre carte» usa come suoi i «Sempre» sull'{W.pres} delle carte scelte, finché è in gioco. «Copia
             l'effetto di un'altra carta» prende anche una carta a caso del tuo mazzo o fino a 3 carte a caso del catalogo, con un filtro il cui
             N può crescere (per esempio «Costo N, 1 per ogni {W.die} avanzato»). Due effetti legati possono essere anche «Oppure, a caso» (se
             ne fa uno solo, a caso) o «A giro» (ogni turno uno diverso, in ordine).
@@ -390,7 +390,7 @@ export function Guide({ compact }: { compact?: boolean }) {
             scarti possono cambiarla in quella.
           </li>
           <li>
-            <b>Copie e testi</b>: «Ha i «Sempre» di altre carte» può prendere tutti i loro «Sempre», anche le regole; «Copia l'effetto» può
+            <b>Copie e testi</b>: «Ha i «Sempre» o gli «A fine turno» di altre carte» può prendere tutti i loro «Sempre», anche le regole; «Copia l'effetto» può
             prendere solo i «Sempre» di una carta (segno «solo «Sempre»») o solo i personaggi. Alla pesca una carta può prendere il testo della
             carta in fondo al mazzo avversario; dalla mano, quando guadagna {W.pres}, può creare un personaggio a caso con lo stesso aumento, o
             scartarsi da sola a fine turno.
@@ -448,6 +448,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             <b>Al posto delle carte colpite</b>: in un effetto legato con «Se lo fai», «Mette in gioco» può mettere una carta al posto di ogni
             carta colpita dall'effetto prima, nel rione dov'era (per esempio una per ogni carta eliminata). «Elimina» può colpire anche le tue
             carte, o quelle avversarie, nei rioni vicini.
+          </li>
+          <li>
+            <b>Effetti di tutte le tue carte</b>: «Ha i «Sempre» o gli «A fine turno» di altre carte» può prendere gli «A fine turno» delle
+            carte scelte (anche con un filtro, per esempio una squadra): a fine turno li fa come suoi. «Copia l'effetto» può far scattare gli
+            «All'arrivo» di tutte le tue altre carte, o di quelle qui. Una copia dentro un'altra copia non scatta.
           </li>
           <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,

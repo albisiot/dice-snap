@@ -5,6 +5,7 @@
 // «Si unisce» prendendo il testo due volte (i suoi effetti contano doppio).
 // «Obbliga le giocate finché è in gioco»: per esempio la prima carta di ogni turno la gioca il caso.
 // «Mette in gioco» al posto di ogni carta colpita dall'effetto prima; «Elimina» le carte nei rioni vicini.
+// «Ha gli «A fine turno» di altre carte»; «Copia l'effetto» di tutte le tue altre carte (per esempio i loro «All'arrivo»).
 import { describe, expect, it } from 'vitest';
 import { addToHand, changePresence, computeBoard, destroyZone, fuseInto } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
@@ -449,5 +450,84 @@ describe('Al posto di ogni carta colpita, e «Elimina» nei rioni vicini', () =>
     place(g, 0, 1, 'D2');
     resolveTurn(g, [[playFromHand(g, 0, 'FX', 1)], []]);
     expect(g.s.units.some((u) => u.code === 'DRONE')).toBe(false);
+  });
+});
+
+describe('Gli «A fine turno» di altre carte, e la copia da tutte le tue altre carte', () => {
+  const team = (c: CardDef, t: string): CardDef => ({ ...c, team: t });
+  const legion = [
+    e('copy_fx', { source: 'own_all', sf: 'team_of', sfc: 'MA', mode: 'arrive' }),
+    e('o_borrow', { who: 'own_all', tf: 'team_of', tfc: 'MA', what: 'all' }),
+    e('o_borrow', { who: 'own_all', tf: 'team_of', tfc: 'MA', what: 'end' }),
+  ];
+  // Due mutanti e un'altra carta, con gli stessi effetti: All'arrivo +2 a sé, Sempre +1 alle altre qui, A fine turno +1 a sé.
+  const mfx = [
+    e('give', { target: 'self', amount: 2 }),
+    e('o_buff', { scope: 'here', amount: 1 }),
+    e('give', { target: 'self', amount: 1 }, { on: 'endTurn' }),
+  ];
+  function legionTable(fx = legion): G {
+    const g = game(
+      dbWith([...MORE, team(mk('MA', 2, 1, mfx), 'Mutanti'), team(mk('MB', 2, 1, mfx), 'Mutanti'), team(mk('NO', 2, 1, mfx), 'Altri'), mk('LEG', 6, 7, fx)]),
+      { seed: 1 },
+    );
+    g.s.sides[0].hand = [];
+    g.s.sides[1].hand = [];
+    return g;
+  }
+  const presOf = (g: G, u: { uid: number }) => computeBoard(g).pres.get(u.uid);
+
+  it('scrive il testo giusto', () => {
+    const real = legion.map((x) => ({ ...x, params: { ...x.params, ...(x.params.sfc ? { sfc: 'C01' } : {}), ...(x.params.tfc ? { tfc: 'C01' } : {}) } }));
+    expect(validateEffects(real)).toBeNull();
+    const t = text(real);
+    expect(t).toContain("Fa scattare come suoi gli «All'arrivo» di tutte le tue altre carte");
+    expect(t).toContain('Ha anche gli effetti «A fine turno» delle tue altre carte in gioco');
+    expect(t).toContain('a fine turno li fa come suoi');
+    expect(text([e('copy_fx', { source: 'own_all_here', mode: 'text' })])).toContain('Ottiene anche i testi di ogni tua altra carta qui (al massimo 3)');
+  });
+
+  it("all'arrivo fa scattare gli «All'arrivo» di tutti i tuoi mutanti, non delle altre carte", () => {
+    const g = legionTable([legion[0]]);
+    place(g, 0, 0, 'MA');
+    place(g, 0, 2, 'MB');
+    place(g, 0, 0, 'NO');
+    resolveTurn(g, [[playFromHand(g, 0, 'LEG', 1)], []]);
+    const leg = g.s.units.find((u) => u.code === 'LEG')!;
+    expect(leg.bonus).toBe(4); // +2 da MA e +2 da MB, niente da NO
+  });
+
+  it("due carte così non si fanno scattare a vicenda all'infinito", () => {
+    const g = legionTable([e('copy_fx', { source: 'own_all', mode: 'arrive' })]);
+    const other = place(g, 0, 0, 'LEG');
+    place(g, 0, 2, 'MA');
+    resolveTurn(g, [[playFromHand(g, 0, 'LEG', 1)], []]);
+    const leg = g.s.units.find((u) => u.code === 'LEG' && u !== other)!;
+    expect(leg.bonus).toBe(2); // solo l'«All'arrivo» di MA; quello dell'altra carta copia, ma dentro una copia non scatta
+  });
+
+  it('a fine turno fa come suoi gli «A fine turno» dei mutanti, senza prenderne i «Sempre»', () => {
+    const g = legionTable([legion[2]]);
+    place(g, 0, 0, 'MA');
+    place(g, 0, 2, 'MB');
+    place(g, 0, 1, 'NO');
+    const leg = place(g, 0, 1, 'LEG');
+    const d = place(g, 0, 1, 'D2');
+    // Prima della fine del turno: D2 ha solo il +1 di NO (LEG non ha i «Sempre» dei mutanti).
+    expect(presOf(g, d)).toBe(4);
+    resolveTurn(g, [[], []]);
+    expect(leg.bonus).toBe(2); // +1 dall'«A fine turno» di MA e +1 da quello di MB
+    expect(presOf(g, d)).toBe(4);
+  });
+
+  it('con tutti e tre gli effetti: «Sempre» e «A fine turno» dei mutanti insieme', () => {
+    const g = legionTable();
+    place(g, 0, 0, 'MA');
+    place(g, 0, 2, 'MB');
+    resolveTurn(g, [[playFromHand(g, 0, 'LEG', 1)], []]);
+    const leg = g.s.units.find((u) => u.code === 'LEG')!;
+    expect(leg.bonus).toBe(6); // +4 dagli «All'arrivo», +2 dagli «A fine turno»
+    const d = place(g, 0, 1, 'D2');
+    expect(presOf(g, d)).toBe(5); // 3 + 1 + 1 dai «Sempre» di MA e MB
   });
 });

@@ -197,7 +197,8 @@ export function fxOf(g: G, u: Unit): ZoneEffect | null {
   } finally {
     borrowDepth--;
   }
-  return more.length ? comboFx(g, [...(codes ?? [own]), ...more.map((c) => `S:${c}`)]) : fx;
+  // «S:» solo i «Sempre», «E:» solo gli «A fine turno» (quando chi presta lo dice già).
+  return more.length ? comboFx(g, [...(codes ?? [own]), ...more.map((c) => (/^[SE]:/.test(c) ? c : `S:${c}`))]) : fx;
 }
 
 /**

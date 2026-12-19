@@ -758,11 +758,13 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
   }
   // Carte con un testo copiato: il loro testo più quello delle altre (gli «Attiva» e gli Obiettivi restano quelli della prima).
   // Ogni carta tiene i suoi legami: l'effetto copiato non si lega all'ultimo effetto della carta che copia.
-  // «S:codice»: solo gli effetti «Sempre» di quella carta (per «ha i Sempre di…»).
+  // «S:codice»: solo gli effetti «Sempre» di quella carta (per «ha i Sempre di…»); «E:codice»: solo i suoi «A fine turno».
   const partsOf = (code: string) =>
     code.startsWith('S:')
       ? compileParts((map[code.slice(2)]?.effects ?? []).filter((e) => TEMPLATES[e.template]?.moment === 'ongoing'), code)
-      : compileParts(map[code]?.effects ?? [], code);
+      : code.startsWith('E:')
+        ? compileParts((map[code.slice(2)]?.effects ?? []).filter((e) => specMoment(e) === 'endTurn'), code)
+        : compileParts(map[code]?.effects ?? [], code);
   const combo = (codes: string[]) => merge(codes.flatMap(partsOf));
   const hidden = new Set(Object.keys(fx).filter((code) => fx[code].hidden));
   const run = (g: G, self: Unit, c: { tid: string; p: Record<string, unknown> }) => TEMPLATES[c.tid]?.act?.(c.p as P)(g, self);

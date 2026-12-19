@@ -146,7 +146,7 @@ in corso restano salvati sul dispositivo (localStorage).
   rubata da questa carta; carte del mazzo o della mano avversaria messe in gioco dalla sua parte; «Toglie l'effetto a carte
   in mano» (giocate, entrano senza effetto); un effetto «Dalla mano o dal mazzo» quando la carta torna nella tua mano.
 - **Testo delle carte**: carte del mazzo senza testo; il testo di carte in mano o in gioco sostituito con quello di questa
-  carta, di una carta precisa o di una carta a caso con lo stesso Costo; «Ha i «Sempre» di altre carte» (sue, avversarie,
+  carta, di una carta precisa o di una carta a caso con lo stesso Costo; «Ha i «Sempre» o gli «A fine turno» di altre carte» (sue, avversarie,
   con un filtro); testi presi da una carta a caso del mazzo o da carte a caso del catalogo, con un N che cresce (per
   esempio il Costo pari ai Dadi avanzati); effetti legati «Oppure, a caso» e «A giro» (uno diverso per turno).
 - **Obiettivi**: le ricompense possono essere qualsiasi effetto «Solo dopo l'obiettivo» (scatta appena l'obiettivo è
@@ -194,6 +194,8 @@ in corso restano salvati sul dispositivo (localStorage).
   una carta, oppure la prima carta in un altro rione.
 - **Al posto delle carte colpite**: legato con «Se lo fai», «Mette in gioco» mette una carta al posto di ogni carta colpita
   dall'effetto prima, nel suo rione; «Elimina» può colpire le tue carte o quelle avversarie nei rioni vicini.
+- **Effetti di tutte le tue carte**: «Ha i «Sempre» o gli «A fine turno» di altre carte» prende anche gli «A fine turno»
+  (con un filtro, per esempio una squadra); «Copia l'effetto» fa scattare gli «All'arrivo» di tutte le tue altre carte.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,
