@@ -2,8 +2,9 @@
 // «Ferma il totale di un rione»: il totale resta al valore di adesso e da lì in poi non cambia più.
 // «Copia un'altra carta» in mano: Costo preciso, metà dell'Influenza, copia temporanea (esce dal gioco se non la giochi in tempo).
 // «Indebolisce le carte avversarie» su una sola carta e con l'Influenza di questa carta; «Inverte l'Influenza» di questa carta.
+// «Si unisce» prendendo il testo due volte (i suoi effetti contano doppio).
 import { describe, expect, it } from 'vitest';
-import { addToHand, changePresence, computeBoard, destroyZone } from '../src/engine/core';
+import { addToHand, changePresence, computeBoard, destroyZone, fuseInto } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
 import { resolveTurn, startTurn } from '../src/engine/game';
 import type { CardDef, EffectSpec, G } from '../src/engine/types';
@@ -251,5 +252,72 @@ describe('Una sola carta avversaria, quanto l\'Influenza di questa carta; invert
     const d = place(g, 1, 1, 'D5');
     play(g);
     expect([presOf(g, c), presOf(g, d)]).toEqual([4, 3]);
+  });
+});
+
+describe('Si unisce prendendo due copie del testo', () => {
+  const OB = mk('OB', 2, 3, [e('o_buff', { scope: 'here', amount: 1 })]);
+  const hiveFx = [
+    e('fuse', { target: 'own_random_any', text: 'twice' }),
+    e('summon', { from: 'self_copy', where: 'here', side: 'own', arrive: 'no' }, { on: 'startTurn' }),
+    e('return_board', { target: 'self', costMod: 2 }, { on: 'startTurn' }),
+  ];
+  function hiveTable(fx = hiveFx): G {
+    const g = game(dbWith([...MORE, OB, mk('HIVE', 1, -5, fx)]), { seed: 1 });
+    g.s.sides[0].hand = [];
+    g.s.sides[1].hand = [];
+    return g;
+  }
+  const presOf = (g: G, u: { uid: number }) => computeBoard(g).pres.get(u.uid);
+
+  it('scrive il testo giusto', () => {
+    expect(validateEffects(hiveFx)).toBeNull();
+    const t = text(hiveFx);
+    expect(t).toContain("Si unisce con un'altra tua carta a caso: ne prende l'Influenza e due copie del testo (i suoi effetti contano doppio)");
+    expect(t).toContain('costa 2 in più');
+  });
+
+  it('i «Sempre» della carta unita contano due volte, e la scheda mostra «(×2)»', () => {
+    const g = hiveTable();
+    place(g, 0, 0, 'OB');
+    resolveTurn(g, [[playFromHand(g, 0, 'HIVE', 1)], []]);
+    const hive = g.s.units.find((u) => u.code === 'HIVE')!;
+    expect(g.s.units.some((u) => u.code === 'OB')).toBe(false);
+    expect(hive.extra).toEqual(['OB', 'OB']);
+    expect(presOf(g, hive)).toBe(-2); // −5 + 3 dell'unione
+    const d = place(g, 0, 1, 'D2');
+    expect(presOf(g, d)).toBe(5); // 3 + 1 + 1
+    const uv = buildView(g, 0).zones[1].units[0].find((x) => x.uid === hive.uid)!;
+    expect(uv.extra).toEqual(['OB (×2)']);
+  });
+
+  it('con «sì» resta una copia sola; mai più di due copie dello stesso testo', () => {
+    let g = hiveTable([e('fuse', { target: 'own_random_any', text: 'yes' })]);
+    place(g, 0, 0, 'OB');
+    resolveTurn(g, [[playFromHand(g, 0, 'HIVE', 1)], []]);
+    let d = place(g, 0, 1, 'D2');
+    expect(presOf(g, d)).toBe(4);
+
+    // Unione a mano: OB (che ha già preso il testo di D3) dentro Hive, che aveva già OB una volta.
+    g = hiveTable([e('fuse', { target: 'own_random_any', text: 'twice' })]);
+    const a = place(g, 0, 0, 'OB');
+    a.extra = ['D3'];
+    const hive = place(g, 0, 1, 'HIVE');
+    hive.extra = ['OB'];
+    expect(fuseInto(g, hive, a, 2)).toBe(true);
+    expect(hive.extra).toEqual(['OB', 'OB', 'D3', 'D3']);
+  });
+
+  it('a inizio turno: una copia qui e l\'originale torna in mano a +2 di Costo', () => {
+    const g = hiveTable();
+    place(g, 0, 0, 'OB');
+    resolveTurn(g, [[playFromHand(g, 0, 'HIVE', 1)], []]);
+    startTurn(g);
+    const here = g.s.units.filter((u) => u.code === 'HIVE');
+    expect(here.length).toBe(1);
+    expect(here[0].zone).toBe(1);
+    expect(here[0].extra ?? []).toEqual([]); // la copia ha solo il testo di Hive
+    const back = g.s.sides[0].hand.find((h) => h.code === 'HIVE')!;
+    expect(back.costMod).toBe(2);
   });
 });

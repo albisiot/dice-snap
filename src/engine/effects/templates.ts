@@ -4498,7 +4498,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     label: 'Riporta in mano una tua carta in gioco',
     params: [
       en('target', 'Quale', targetOpts(['self', ...OWN_OTHERS, 'own_all_here', 'own_all', 'own_all_others', 'event_unit']), 'own_weakest_here'),
-      int('costMod', 'Modifica al Costo', -2, 1, 0),
+      int('costMod', 'Modifica al Costo', -2, 2, 0),
       { ...en('cdur', 'Il Costo cambiato vale', o([['perm', 'finché resta in mano'], ['next', 'solo nel prossimo turno']])), showIf: (p) => num(p, 'costMod') !== 0 },
       int('presMod', `Modifica all'${W.pres}`, -2, 3, 0),
     ],
@@ -4938,11 +4938,14 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         ]),
         'own_weakest_here',
       ),
-      en('text', 'Prende anche il testo', o([['yes', 'sì'], ['no', 'no']])),
+      en('text', 'Prende anche il testo', o([['yes', 'sì'], ['no', 'no'], ['twice', 'sì, due volte (i suoi effetti contano doppio)']])),
       int('bonus', `${W.pres} in più quando si unisce`, 0, 4, 0),
     ],
-    text: (p) =>
-      `Si unisce con ${TL(p.target)}: ne prende l'${W.pres}${str(p, 'text') === 'yes' ? ' e il testo' : ''}, e quella carta esce dal gioco (senza essere eliminata).${num(p, 'bonus') > 0 ? ` Quando si unisce ottiene anche +${num(p, 'bonus')} ${W.pres}.` : ''}`,
+    text: (p) => {
+      const t = str(p, 'text');
+      const what = t === 'twice' ? ' e due copie del testo (i suoi effetti contano doppio)' : t === 'yes' ? ' e il testo' : '';
+      return `Si unisce con ${TL(p.target)}: ne prende l'${W.pres}${what}, e quella carta esce dal gioco (senza essere eliminata).${num(p, 'bonus') > 0 ? ` Quando si unisce ottiene anche +${num(p, 'bonus')} ${W.pres}.` : ''}`;
+    },
     act: (p) => (g, self, ev) => {
       const key = str(p, 'target');
       forTargets(
@@ -4953,7 +4956,8 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         (g, s, t) => {
           // «Quella carta» solo se è qui; le altre fonti scelgono già dove.
           if (t.side !== s.side || (key.startsWith('event_unit') && t.zone !== s.zone)) return;
-          if (fuseInto(g, s, t, str(p, 'text') === 'yes') && num(p, 'bonus') > 0) changePresence(g, s, num(p, 'bonus'), s.side);
+          const tx = str(p, 'text');
+          if (fuseInto(g, s, t, tx === 'twice' ? 2 : tx === 'yes') && num(p, 'bonus') > 0) changePresence(g, s, num(p, 'bonus'), s.side);
         },
         'con quale carta unirsi?',
       );

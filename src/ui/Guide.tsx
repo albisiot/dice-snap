@@ -434,6 +434,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             perde 10. «Inverte l'{W.pres}» può invertire anche questa carta.
           </li>
           <li>
+            <b>Testo preso due volte</b>: «Si unisce» può prendere due copie del testo della carta unita: i suoi effetti contano doppio (mai
+            più di due copie dello stesso testo). Nella scheda della carta il testo preso due volte ha il segno «(×2)». «Riporta in mano»
+            può far costare la carta fino a 2 in più.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

@@ -919,12 +919,21 @@ export function returnToDeck(g: G, u: Unit, by: Side | null): boolean {
  * Fusione: `into` prende l'Influenza di `part` (e, se richiesto, anche il suo testo); `part` esce dal gioco
  * senza essere eliminata (va fra le esiliate del proprietario e non fa scattare «Quando viene eliminata»).
  */
-export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean): boolean {
+/** withText: 2 = prende il testo due volte (i suoi effetti contano doppio). */
+export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean | 2): boolean {
   if (!inPlay(g, into) || !inPlay(g, part) || into === part) return false;
   const gain = Math.max(0, presenceOf(g, part));
   removeUnit(g, part);
   if (part.code) g.s.sides[part.owner].exiled.push(part.code);
-  if (withText && part.code && part.code !== into.code) {
+  if (withText === 2 && part.code && part.code !== into.code) {
+    // Due copie di ogni testo (mai più di due della stessa carta).
+    const list = [...(into.extra ?? [])];
+    for (const c of new Set([part.code, ...(part.extra ?? [])])) {
+      if (c === into.code) continue;
+      while (list.filter((x) => x === c).length < 2) list.push(c);
+    }
+    into.extra = list;
+  } else if (withText && part.code && part.code !== into.code) {
     const add = [part.code, ...(part.extra ?? [])].filter((c) => c !== into.code && !(into.extra ?? []).includes(c));
     if (add.length) into.extra = [...(into.extra ?? []), ...add];
   }

@@ -825,7 +825,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     <div style={{ color: '#ffd98a' }}>
                       Ha anche il testo di: {detailUnit.extra.join(', ')}.
                       {detailUnit.extra.map((name) => {
-                        const c = Object.values(cards).find((x) => x.name === name.replace(/ \(solo «Sempre»\)$/, ''));
+                        const c = Object.values(cards).find((x) => x.name === name.replace(/ \(×\d+\)$/, '').replace(/ \(solo «Sempre»\)$/, ''));
                         return c ? (
                           <div key={name} style={{ marginTop: 4 }}>
                             <b>{name}</b>

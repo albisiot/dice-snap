@@ -123,6 +123,14 @@ function brandNames(g: G, viewer: Side, uids: number[] | undefined): string[] {
   return out;
 }
 
+/** I testi presi da altre carte, con i doppioni raggruppati («Nome (×2)»). */
+function extraNames(g: G, codes: string[]): string[] {
+  const names = codes.flatMap((c) => (g.db.cards[c.replace(/^S:/, '')] ? [card(g, c.replace(/^S:/, '')).name + (c.startsWith('S:') ? ' (solo «Sempre»)' : '')] : []));
+  const count = new Map<string, number>();
+  for (const n of names) count.set(n, (count.get(n) ?? 0) + 1);
+  return [...count].map(([n, k]) => (k > 1 ? `${n} (×${k})` : n));
+}
+
 export function buildView(g: G, viewer: Side): SideView {
   const s = g.s;
   const foe = other(viewer);
@@ -163,7 +171,7 @@ export function buildView(g: G, viewer: Side): SideView {
         doubled: !hidden && !!u.data.doubled,
         canMove: u.side === viewer && s.phase === 'plan' && canMoveNow(g, u),
         front: isFrontLine(g, u),
-        extra: hidden ? [] : (u.extra ?? []).flatMap((c) => (g.db.cards[c.replace(/^S:/, '')] ? [card(g, c.replace(/^S:/, '')).name + (c.startsWith('S:') ? ' (solo «Sempre»)' : '')] : [])),
+        extra: hidden ? [] : extraNames(g, u.extra ?? []),
         textOf: hidden || !u.text ? null : card(g, u.text).name,
         created: !hidden && !!u.data.created,
       });
