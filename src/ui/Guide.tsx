@@ -249,7 +249,7 @@ export function Guide({ compact }: { compact?: boolean }) {
           <li>
             <b>Contare quello che è successo</b>: le condizioni guardano anche cosa hai giocato in questo turno (esattamente 2 carte, una con
             «All'arrivo», una economica o costosa), se una carta è stata spostata ora o nel turno prima, se hai la carta con più {W.pres} in
-            gioco, se l'avversario ha scartato. I conteggi «per ogni…» e le mete degli obiettivi tengono il conto della partita: turni con tutti i
+            gioco, se l'avversario ha scartato. I conteggi «per ogni…» e le mete degli obiettivi tengono il conto della partita: turni con tutti i{' '}
             {W.dice} spesi o con {W.dice} avanzati, carte giocate nel turno prima, volte che le tue carte sono state spostate, rioni dove hai perso
             una carta, tue carte che hanno rubato {W.pres} (ognuna conta una volta sola).
           </li>
@@ -412,7 +412,7 @@ export function Guide({ compact }: { compact?: boolean }) {
             carta nella mano dell'avversario»); la Quantità X può essere il Costo delle carte colpite o scartate. Nuovi bersagli: «la tua altra
             carta più costosa» (anche per «Copia l'effetto»), «un'altra tua carta qui a tua scelta» per «Si unisce» e «Sposta», «tutte le altre
             carte qui» per «Rende Spostabile» (ognuno sposta le sue), «il personaggio con più {W.pres} nella mano dell'avversario» per «Mette in
-            gioco». Carte in mano «con meno (o più) {W.pres} di questa carta»; carte «pagate meno del loro Costo scritto». Condizioni: «se i
+            gioco». Carte in mano «con meno (o più) {W.pres} di questa carta»; carte «pagate meno del loro Costo scritto». Condizioni: «se i{' '}
             {W.dice} che hai in questo turno sono almeno N», «se tu e l'avversario avete giocato nello stesso rione», «se una tua carta si è
             unita con un'altra»; conteggio «rione dove la carta più costosa è tua»; meta «almeno N {W.pres} in più di quella scritta fra le tue
             carte». Dalla mano, «A inizio turno»: costa N in più, oppure Costo e {W.pres} a caso fra due numeri. Regola: «nessuno può
@@ -429,7 +429,7 @@ export function Guide({ compact }: { compact?: boolean }) {
             esce dal gioco. Se arriva in mano mentre le carte si svelano, quel turno è il prossimo.
           </li>
           <li>
-            <b>Una sola carta avversaria</b>: «Indebolisce (o rinforza) le carte avversarie» può colpire solo quella con più (o meno) {W.pres}
+            <b>Una sola carta avversaria</b>: «Indebolisce (o rinforza) le carte avversarie» può colpire solo quella con più (o meno) {W.pres}{' '}
             (a parità, la prima arrivata), e la quantità può essere l'{W.pres} di questa carta, anche negativa: con −10 la carta avversaria
             perde 10. «Inverte l'{W.pres}» può invertire anche questa carta.
           </li>
