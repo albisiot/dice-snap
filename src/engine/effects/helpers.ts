@@ -535,12 +535,15 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'new', label: 'arrivate in questo turno' },
   { v: 'movable', label: 'Spostabili' },
   { v: 'moved_turn', label: 'spostate in questo turno' },
+  { v: 'play_nth', label: 'giocata per N-esima in questo turno (N = 1 è la prima)' },
   { v: 'discounted', label: 'giocate pagando meno del loro Costo scritto' },
   { v: 'named', label: 'con il nome di una carta precisa (scegli sotto)' },
   { v: 'team_of', label: 'della squadra di una carta precisa (scegli sotto)' },
 ];
+/** «prima», «seconda»…: l'ordinale femminile di N. */
+export const ordinalF = (n: number): string => ['prima', 'seconda', 'terza', 'quarta', 'quinta', 'sesta', 'settima', 'ottava'][n - 1] ?? `${n}ª`;
 /** I filtri che usano il numero N. */
-export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'cost_pair', 'pres_le', 'pres_ge'];
+export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'cost_pair', 'pres_le', 'pres_ge', 'play_nth'];
 /** I filtri che indicano una carta precisa: nel motore diventano «named@C01», «team_of@C01». */
 export const CARD_FILTERS = ['named', 'team_of'];
 /** Il nome di una carta nei testi («Roccia»): lo imposta templates.ts, che conosce anche le carte create. */
@@ -614,6 +617,8 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return plural ? 'Spostabili' : 'Spostabile';
     case 'moved_turn':
       return plural ? 'spostate in questo turno' : 'spostata in questo turno';
+    case 'play_nth':
+      return plural ? `giocate per ${ordinalF(n)} in questo turno` : `che è la ${ordinalF(n)} giocata in questo turno`;
     case 'discounted':
       return plural ? 'pagate meno del loro Costo scritto' : 'pagata meno del suo Costo scritto';
     case 'no_fx':
@@ -725,6 +730,8 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
       return !!fxOf(g, u)?.movable;
     case 'moved_turn':
       return u.data.movedTurn === g.s.turn;
+    case 'play_nth':
+      return u.data.played === g.s.turn && u.data.playN === n;
     case 'discounted':
       // Pagata meno del Costo scritto (anche gli Eventi ricordano quanto sono costati).
       return !!u.code && u.data.cost !== undefined && u.data.cost < card(g, u.code).cost;
@@ -849,6 +856,8 @@ export const CONDITIONS: Opt[] = [
   { v: 'leftover', label: `se ti sono avanzati ${W.dice}` },
   { v: 'foe_leftover', label: `se all'avversario sono avanzati ${W.dice}` },
   { v: 'drawn_now', label: "se l'hai pescata in questo turno" },
+  { v: 'drawn_fresh', label: "se l'hai giocata appena pescata (nel turno in cui l'hai pescata, o in quello dopo se l'hai pescata mentre il turno si risolveva)" },
+  { v: 'arrived_last', label: 'se è arrivata nel turno prima' },
   { v: 'other_family', label: "se qui hai una carta di un'altra famiglia" },
   { v: 'leading_more', label: "se conduci più rioni dell'avversario" },
   { v: 'trailing', label: "se conduci meno rioni dell'avversario" },
@@ -1085,6 +1094,11 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.sides[foe].leftover > 0;
     case 'drawn_now':
       return self.data.drawnTurn === s.turn;
+    case 'drawn_fresh':
+      // Il primo turno in cui la si poteva giocare: quello della pesca, o il dopo se è arrivata in mano durante la risoluzione.
+      return self.data.drawnTurn === s.turn || (!!self.data.lateDraw && self.data.drawnTurn === s.turn - 1);
+    case 'arrived_last':
+      return s.units.includes(self) && self.arrivedTurn === s.turn - 1;
     case 'other_family': {
       const f = unitFamily(g, self);
       return inZone && unitsIn(g, z, mine).some((u) => u !== self && u.code && unitFamily(g, u) !== f);
@@ -1331,6 +1345,8 @@ export const PICK_WHERE: Opt[] = [
   { v: 'hand', label: 'in mano' },
   { v: 'here_hand', label: 'qui e in mano' },
   { v: 'any_hand', label: 'in gioco e in mano' },
+  { v: 'deck', label: 'nel mazzo' },
+  { v: 'start_deck', label: "nel mazzo iniziale (com'era a inizio partita)" },
 ];
 const PICK_PLACE: Record<string, string> = {
   here: 'qui',
@@ -1344,11 +1360,14 @@ const PICK_PLACE: Record<string, string> = {
   zone2: 'nel terzo rione',
 };
 const PICK_HAND: Record<string, string> = { own: 'nella tua mano', foe: "nella mano dell'avversario", any: 'in mano (tua o avversaria)' };
+const PICK_DECK: Record<string, string> = { own: 'nel tuo mazzo', foe: "nel mazzo dell'avversario", any: 'nei mazzi (tuo o avversario)' };
+const PICK_START: Record<string, string> = { own: 'nel tuo mazzo iniziale', foe: "nel mazzo iniziale dell'avversario", any: 'nei mazzi iniziali (tuo o avversario)' };
 
 /** «pick~own~here_hand~cost_ge~5» → «tua altra carta con Costo 5 o più qui o nella tua mano». */
 function pickLabel(key: string): string {
   const [, who, where, f, n] = key.split('~');
   const ph = f && f !== 'none' ? ` ${filterPhrase(f, Number(n) || 0, false)}` : '';
+  if (where === 'deck' || where === 'start_deck') return `carta${ph} ${(where === 'deck' ? PICK_DECK : PICK_START)[who] ?? PICK_DECK.own}`;
   const noun = where === 'hand' ? 'carta' : who === 'own' ? 'tua altra carta' : who === 'foe' ? 'carta avversaria' : 'carta';
   const hand = PICK_HAND[who] ?? PICK_HAND.own;
   const place =
@@ -1383,10 +1402,21 @@ function pickCount(g: G, self: Unit, key: string): number {
       case 'zone2':
         return zz === Number(where.slice(4));
       case 'hand':
+      case 'deck':
+      case 'start_deck':
         return false;
     }
     return true;
   };
+  // Le carte di un mazzo: quello di adesso, o quello di inizio partita.
+  if (where === 'deck' || where === 'start_deck') {
+    let d = 0;
+    for (const sd of sides) {
+      const list = where === 'deck' ? g.s.sides[sd].deck : (g.s.sides[sd].startDeck ?? []);
+      d += list.filter((code) => (f === 'created' ? where === 'deck' && g.s.sides[sd].createdDeck.includes(code) : codePasses(g, code, f, n))).length;
+    }
+    return d;
+  }
   const pres = (x: Unit) => baseOf(g, x);
   let c = g.s.units.filter((u) => sides.includes(u.side) && u !== self && zoneOk(u.zone) && unitPasses(g, u, f, n, pres, self)).length;
   if (where === 'hand' || where === 'here_hand' || where === 'any_hand')

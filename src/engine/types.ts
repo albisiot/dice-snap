@@ -154,6 +154,8 @@ export interface HandCard {
   created?: boolean;
   /** Bloccata: non si può giocare in questo turno. */
   lockedTurn?: number;
+  /** Pescata (o arrivata in mano) mentre il turno si risolveva: la si gioca solo dal turno dopo. */
+  lateDraw?: boolean;
   /** Costo cambiato solo per un po': d in più o in meno dal turno from al turno until (inclusi). */
   tmpCost?: { d: number; from: number; until: number }[];
   /** Senza effetto: ha perso l'effetto mentre era in mano (entra in gioco senza effetto). */
@@ -169,7 +171,7 @@ export interface HandCard {
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
-export type ForceMode = 'random' | 'must' | 'elsewhere' | 'bot' | 'first';
+export type ForceMode = 'random' | 'must' | 'elsewhere' | 'bot' | 'first' | 'here';
 
 export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first' | 'force' | 'see_first' | 'move_into';
 
@@ -210,6 +212,8 @@ export interface DrawTag {
 }
 
 export interface SideState {
+  /** Le carte già svelate in questo turno (per «la N-esima carta che giochi»). */
+  revealN?: number;
   /** «In questo turno i tuoi effetti A fine turno scattano due volte»: il turno. */
   endTwice?: number;
   /** Colpi caricati, per codice della carta che li carica. */

@@ -481,6 +481,17 @@ export function Guide({ compact }: { compact?: boolean }) {
             (dopo non risultano più avanzati). «Protegge» può parare solo l'eliminazione, lasciando possibile l'esilio.
           </li>
           <li>
+            <b>Pesca, mazzo e ordine delle giocate</b>: la condizione «se l'hai giocata appena pescata» vale nel turno in cui la peschi, o in quello
+            dopo se è arrivata in mano mentre il turno si risolveva; «Costa N a una condizione» può anche far costare N in meno. «Per ogni…» può
+            contare le carte del mazzo, o del mazzo iniziale com'era a inizio partita, con un filtro. Il filtro «giocata per N-esima in questo turno»
+            colpisce per esempio la seconda carta che giochi; «Quando una tua carta viene spostata» scatta anche per questa carta. «Più (o meno)
+            {W.pres} a una condizione» può dare il doppio della sua {W.pres}; c'è la condizione «se è arrivata nel turno prima». «Obbliga le giocate
+            avversarie del prossimo turno» può costringere l'avversario a giocare qui la sua prima carta del prossimo turno, se può. «Mette carte create in un mazzo»
+            può cambiare {W.pres} e Costo delle copie; «Cambia carte in un mazzo» può dare l'{W.pres} di questa carta. «Cambia il totale di un
+            rione» può valere solo dove hai una carta con un «All'arrivo»; «{W.pres} alle carte in mano» può anche togliere Costo alle stesse
+            carte. «Scambia carte» può rimettere nel mazzo la tua carta più debole in gioco; «Ripete l'«All'arrivo»» può scegliere più carte diverse.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

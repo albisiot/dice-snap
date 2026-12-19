@@ -195,6 +195,7 @@ export function startTurn(g: G) {
     sd.leftover = 0;
     sd.playedZones = [];
     sd.playedCodes = [];
+    sd.revealN = 0;
   }
   // L'Imprevisto appena scoperto: il suo «Quando si scopre» (dopo pescate e Dadi del turno).
   if (s.turn <= CONFIG.zones) threatFx(g, s.turn - 1)?.revealed?.(g, s.turn - 1);
@@ -459,6 +460,16 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
 
 // ---------- Giocate obbligate (sezione 3.5, punto 2) ----------
 
+/** Il rione in cui la prima carta di un lato va giocata in questo turno («va giocata qui, se può»). */
+export function forcedZone(g: G, side: Side): number | undefined {
+  for (const m of g.s.marks) {
+    if (m.kind !== 'force' || m.mode !== 'here' || !markActive(g, m)) continue;
+    if (m.side !== null && m.side !== side) continue;
+    if (m.zone !== undefined) return m.zone;
+  }
+  return undefined;
+}
+
 /** Le giocate obbligate che valgono per un lato in questo turno. */
 export function forcedModes(g: G, side: Side): ForceMode[] {
   const out: ForceMode[] = [];
@@ -594,6 +605,24 @@ function applyForced(g: G, side: Side, plays: Play[], acts: number[]): { plays: 
       side,
     );
   }
+  // «La prima carta va giocata qui, se può»: il rione lo indica il segno.
+  const hereZ = forcedZone(g, side);
+  if (modes.includes('here') && hereZ !== undefined && out.length > 0 && out[0].zone !== hereZ) {
+    const [first, ...rest] = out;
+    const hc = sd.hand.find((h) => h.hid === first.hid)!;
+    const used = Array(CONFIG.zones).fill(0);
+    let budget = sd.charge - actsCost(g, acts);
+    for (const p of rest) {
+      if (!isEventCode(g, sd.hand.find((h) => h.hid === p.hid)!.code)) used[p.zone]++;
+      budget -= playCost(g, side, sd.hand.find((h) => h.hid === p.hid)!, p.zone);
+    }
+    if (zonesFor(g, side, hc, used, budget).includes(hereZ)) {
+      out = [{ hid: first.hid, zone: hereZ }, ...rest];
+      log(g, `La prima carta di ${who} va nel ${zoneName(hereZ)}, come era obbligata a fare.`, undefined, side);
+    } else {
+      log(g, `La prima carta di ${who} doveva andare nel ${zoneName(hereZ)}, ma lì non può: resta dov'è.`, undefined, side);
+    }
+  }
   if (modes.includes('elsewhere') && out.length > 0) {
     const [first, ...rest] = out;
     const hc = sd.hand.find((h) => h.hid === first.hid)!;
@@ -673,6 +702,9 @@ function revealCard(g: G, side: Side, pend: Pending) {
     frame(g, `${c.name} torna in mano`);
     return;
   }
+  // La N-esima carta svelata in questo turno (anche gli Eventi contano).
+  sd.revealN = (sd.revealN ?? 0) + 1;
+  const playN = sd.revealN;
   if (ev) {
     // Un Evento: niente segni «la prossima carta» (valgono per i personaggi), niente posto occupato.
     if (pend.hc.created) {
@@ -691,6 +723,8 @@ function revealCard(g: G, side: Side, pend: Pending) {
   const u = makeUnit(g, side, pend.zone, code, c.name, c.presence + pend.hc.presMod + handBonus(g, side, pend.hc));
   u.costMod = pend.hc.costMod;
   u.data.drawnTurn = pend.hc.drawnTurn;
+  if (pend.hc.lateDraw) u.data.lateDraw = 1;
+  u.data.playN = playN;
   u.data.cost = pend.cost;
   u.data.played = s.turn;
   if (pend.hc.doubled) u.data.doubled = 1;

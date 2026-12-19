@@ -1,7 +1,7 @@
 // La partita contro il bot: tabellone a tre colonne, mano in basso, svelamento animato, scelte dentro gli effetti.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BOT_LEVELS, chooseBotPlays, type BotPlan } from '../engine/bot';
-import { affinityOf, findUnit, freshRuntime } from '../engine/core';
+import { affinityOf, findUnit, freshRuntime, zoneName } from '../engine/core';
 import { activationCost, playCost, seesFirst, validatePlays } from '../engine/game';
 import { BOT, HUMAN, botPlan, replay, tryResolve, trySetup, type MatchRecord } from '../engine/match';
 import { CONFIG } from '../engine/config';
@@ -20,6 +20,7 @@ const FORCED_ME: Record<ForceMode, string> = {
   elsewhere: `Questo turno la tua prima carta va in un altro ${W.zone}, a sorte.`,
   bot: 'Questo turno le tue carte le gioca il bot al posto tuo. Premi «Fine turno».',
   first: `Questo turno la tua prima carta la gioca il caso: una carta a caso della tua mano, in un ${W.zone} a caso, anche se non ne scegli nessuna. Le altre le scegli tu.`,
+  here: `Questo turno la tua prima carta va giocata nel ${W.zone} indicato dall'avversario, se può andarci.`,
 };
 const FORCED_FOE: Record<ForceMode, string> = {
   random: 'gioca a caso',
@@ -27,6 +28,7 @@ const FORCED_FOE: Record<ForceMode, string> = {
   elsewhere: `prima carta in un altro ${W.zone}`,
   bot: 'gioca da bot',
   first: 'prima carta a caso',
+  here: `prima carta in un ${W.zone} obbligato`,
 };
 
 /** Altezza minima di un posto sul tabellone: sotto, le carte non si leggono più e il tabellone scorre. */
@@ -476,7 +478,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
         <span>· {view.foeEliminatedCount} eliminate</span>
         {view.foeForced.map((m) => (
           <span key={m} className="forced">
-            · {FORCED_FOE[m]}
+            · {m === 'here' && view.foeForcedZone !== undefined ? `prima carta nel ${zoneName(view.foeForcedZone)}` : FORCED_FOE[m]}
           </span>
         ))}
       </div>
@@ -612,7 +614,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
             {phase === 'plan' &&
               view.forced.map((m) => (
                 <div key={m} className="panel forced-note">
-                  {FORCED_ME[m]}
+                  {m === 'here' && view.forcedZone !== undefined ? `Questo turno la tua prima carta va giocata nel ${zoneName(view.forcedZone)}, se può andarci.` : FORCED_ME[m]}
                 </div>
               ))}
             {iSeeFirst && (

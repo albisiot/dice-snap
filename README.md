@@ -211,6 +211,13 @@ in corso restano salvati sul dispositivo (localStorage).
   contare i «Sempre» nei filtri sull'Influenza; mete «almeno N tue carte diverse spostate» e «almeno N tue Orde»;
   ricompense «si trasforma nella sua forma successiva (anche in mano)» e «Orda +N»; pedina «Orda» in «Mette pedine»;
   «Prende Influenza per ogni…» può consumare i Dadi avanzati; «Protegge» dalla sola eliminazione (non dall'esilio).
+- **Pesca, mazzo e ordine delle giocate**: condizione «se l'hai giocata appena pescata» (anche nel turno dopo, se pescata
+  mentre il turno si risolveva); «Costa N in meno a una condizione»; «Per ogni…» sulle carte del mazzo o del mazzo
+  iniziale, con un filtro; filtro «giocata per N-esima in questo turno»; «Quando una tua carta viene spostata»; il doppio
+  della propria Influenza a una condizione; condizione «se è arrivata nel turno prima»; l'avversario deve giocare qui la
+  sua prima carta del prossimo turno; copie nel mazzo con Influenza e Costo cambiati; carte del mazzo che prendono
+  l'Influenza di questa; totale di un rione solo dove hai un «All'arrivo»; −N Costo alle carte in mano a cui dai
+  Influenza; scambio della tua carta più debole col mazzo; «Ripete l'«All'arrivo»» di più carte diverse.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

@@ -3,7 +3,7 @@
 import { CONFIG } from './config';
 import { card, computeBoard, findUnit, fxOf, handBonus, isFrontLine, other } from './core';
 import { isHiddenFor } from './deciders';
-import { canActivateNow, canMoveNow, activationCost, forcedModes, handCostAnywhere, seesFirst, zoneClosing } from './game';
+import { canActivateNow, canMoveNow, activationCost, forcedModes, forcedZone, handCostAnywhere, seesFirst, zoneClosing } from './game';
 import type { ForceMode, G, LogLine, Move, Play, Result, Seen, Side, Threat, Unit } from './types';
 
 export interface UnitView {
@@ -106,6 +106,9 @@ export interface SideView {
   /** Giocate obbligate di questo turno, per chi guarda e per l'avversario. */
   forced: ForceMode[];
   foeForced: ForceMode[];
+  /** Il rione dove va la prima carta («va giocata qui»), tua e avversaria. */
+  forcedZone?: number;
+  foeForcedZone?: number;
   /** In questo turno chi guarda vede la giocata avversaria prima di scegliere la sua. */
   seeFirst: boolean;
   /** In questo turno l'avversario vede la giocata di chi guarda prima di scegliere la sua. */
@@ -235,6 +238,8 @@ export function buildView(g: G, viewer: Side): SideView {
     first: s.firstThisTurn,
     forced: s.phase === 'plan' ? forcedModes(g, viewer) : [],
     foeForced: s.phase === 'plan' ? forcedModes(g, foe) : [],
+    forcedZone: s.phase === 'plan' ? forcedZone(g, viewer) : undefined,
+    foeForcedZone: s.phase === 'plan' ? forcedZone(g, foe) : undefined,
     seeFirst: seesFirst(g, viewer),
     foeSeesFirst: seesFirst(g, foe),
   };

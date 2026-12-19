@@ -1189,6 +1189,7 @@ export function drawAt(g: G, side: Side, index: number, from: Side = side, start
   const t = takeFromDeck(g, from, index);
   const code = t.code;
   const hc: HandCard = { hid: newId(g), code, costMod: t.c, presMod: t.p, drawnTurn: g.s.turn };
+  if (g.rt.resolving) hc.lateDraw = true;
   if (t.ch) hc.chain = t.ch;
   if (t.mk) hc.mk = t.mk;
   // «I primi N personaggi che peschi»: questa è una di quelle (solo dal tuo mazzo).
@@ -1242,6 +1243,7 @@ export function addToHand(
     drawnTurn: g.s.turn,
   };
   if (mods.created) hc.created = true;
+  if (g.rt.resolving) hc.lateDraw = true;
   // Temporanea: va giocata nel primo turno in cui si può (questo, o il prossimo se il turno si sta già risolvendo).
   if (mods.temp) hc.tempTurn = g.rt.resolving ? g.s.turn + 1 : g.s.turn;
   sd.hand.push(hc);
