@@ -205,6 +205,12 @@ in corso restano salvati sul dispositivo (localStorage).
 - **La carta colpita nel mazzo**: negli effetti legati, «la carta colpita dall'effetto prima» vale anche nel mazzo (per
   esempio «Peschi la carta colpita»); un effetto che tocca solo questa carta non la cambia; condizione «se questa carta
   ha più Influenza della carta colpita»; «Quando giochi la carta colpita, rifà il suo «All'arrivo»».
+- **Unioni, spostamenti e mete**: «Si unisce con un'altra tua carta» può poi usare come suo l'«All'arrivo» della carta
+  unita (fino a 3 volte); «Si unisce in un'altra tua carta» (anche appena eliminata) dà Influenza e testo a un'altra;
+  «Spostabile» con una condizione; condizione «se questa carta si è spostata in questo turno»; «Rende Spostabili» può
+  contare i «Sempre» nei filtri sull'Influenza; mete «almeno N tue carte diverse spostate» e «almeno N tue Orde»;
+  ricompense «si trasforma nella sua forma successiva (anche in mano)» e «Orda +N»; pedina «Orda» in «Mette pedine»;
+  «Prende Influenza per ogni…» può consumare i Dadi avanzati; «Protegge» dalla sola eliminazione (non dall'esilio).
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

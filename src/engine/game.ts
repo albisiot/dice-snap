@@ -363,7 +363,7 @@ export function moveRights(g: G, u: Unit): MoveRight[] {
   const t = g.s.turn;
   if (u.arrivedTurn >= t || u.data.pMoveTurn === t) return out;
   const fx = fxOf(g, u);
-  if (fx?.movable && flagsOn(g, u, fx)) {
+  if (fx?.movable && flagsOn(g, u, fx) && (!fx.movableIf || fx.movableIf(g, u))) {
     if (fx.movable === 'each') out.push({ kind: 'own', each: true });
     else if ((u.data.pMoved ?? 0) < (fx.movable === 'twice' ? 2 : 1)) out.push({ kind: 'own', each: false });
   }

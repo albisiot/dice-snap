@@ -268,6 +268,8 @@ export interface SideState {
   /** Volte che una tua carta è stata spostata, da chiunque; ultimo turno in cui ne hai spostata una tu. */
   movedCount?: number;
   movedByMeTurn?: number;
+  /** Le tue carte (uid) che si sono spostate almeno una volta, da chiunque: ognuna conta una volta sola. */
+  movedUids?: number[];
   /** Rioni dove è stata eliminata una tua carta. */
   elimZones?: number[];
   /** L'ultima carta giocata dalla mano (dopo il suo «All'arrivo»: durante l'arrivo è ancora quella di prima). */
@@ -434,7 +436,7 @@ export interface Ev {
 
 // ---------- Effetti compilati ----------
 
-export type GuardAction = 'eliminate' | 'move' | 'control' | 'silence';
+export type GuardAction = 'eliminate' | 'exile' | 'move' | 'control' | 'silence';
 
 export interface ZoneEffect {
   arrive?(g: G, self: Unit): void;
@@ -480,6 +482,8 @@ export interface ZoneEffect {
   doublesArrive?: boolean;
   /** Il giocatore può spostarla durante il turno: una o due volte per partita, o una volta per turno. */
   movable?: 'once' | 'twice' | 'each';
+  /** «Spostabile» solo se vale una condizione (per esempio «se è in prima linea»). */
+  movableIf?(g: G, self: Unit): boolean;
   /** «Sempre»: rende Spostabili altre carte (una volta per turno ciascuna). */
   grantsMove?(g: G, self: Unit, unit: Unit): boolean;
   /** «Sempre»: l'«All'arrivo» di quella carta (arrivata nel suo rione) non scatta. */

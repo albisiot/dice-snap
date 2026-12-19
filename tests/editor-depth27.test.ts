@@ -9,11 +9,13 @@
 // «Quando il suo testo cambia», «Rimette il testo originale», le carte con il testo cambiato e la quantità che cresce.
 // «Protegge» dalla perdita dell'effetto e «Cambia il Costo di carte in gioco».
 // «Pesca la carta colpita», «se questa carta ha più Influenza della carta colpita» e «rifà il suo «All'arrivo»» quando giochi quella carta.
+// Dieci carte rifinite: unione che poi usa l'«All'arrivo», «Spostabile» con condizione, mete e ricompense nuove,
+// unione al contrario anche da eliminata, Dadi avanzati consumati, protezione dalla sola eliminazione, filtro con i «Sempre».
 import { describe, expect, it } from 'vitest';
-import { addToHand, changePresence, computeBoard, destroyZone, fuseInto, returnToHand, silence } from '../src/engine/core';
+import { addToHand, addToken, changePresence, computeBoard, destroyZone, eliminate, exile, fuseInto, moveUnit, returnToHand, silence } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
 import { count } from '../src/engine/effects/helpers';
-import { forcedModes, resolveTurn, startTurn } from '../src/engine/game';
+import { forcedModes, moveRights, resolveTurn, startTurn } from '../src/engine/game';
 import type { CardDef, EffectSpec, G } from '../src/engine/types';
 import { buildView } from '../src/engine/view';
 import { dbWith, game, hand, mk, place, playFromHand } from './helpers';
@@ -774,5 +776,182 @@ describe("Pesca la carta colpita e rifà l'«All'arrivo» quando la giochi", () 
     const foe = place(g, 1, 1, 'D3');
     play(g);
     expect(foe.bonus).toBe(3);
+  });
+});
+
+describe('Dieci carte rifinite', () => {
+  const R = {
+    rama: [e('copy_fx', { source: 'catalog_random', sk: 3, sf: 'arrive', mode: 'arrive' })],
+    odin: [e('fuse', { target: 'own_strongest_here', tf: 'arrive', text: 'yes', rearr: 2 })],
+    heim: [
+      e('give', { target: 'self', amount: 2, each: 'pick', kw: 'own', kz: 'any', kf: 'moved_turn' }, { on: 'endTurn' }),
+      e('give', { target: 'self', amount: 2, cond: 'self_moved_turn' }, { on: 'endTurn' }),
+    ],
+    sam: [
+      e('movable', { mode: 'each', cond: 'front_line' }),
+      e('give', { target: 'own_front', amount: 1, cond: 'back_line' }, { on: 'endTurn' }),
+      e('move_own', { target: 'prev_unit', dest: 'random' }, { on: 'endTurn', link: 'then' }),
+    ],
+    spot: [e('objective', { goal: 'moved_cards_n', n: 2, reward: 'self_next' })],
+    aran: [e('fuse_into', { target: 'own_random_here', text: 'yes' }, { on: 'self_eliminated' })],
+    wond: [e('gain_per', { count: 'leftover', amount: 2, use: 'spend' }, { on: 'activate', onCost: 0 })],
+    darw: [e('o_protect', { who: 'self', from: 'destroy', by: 'any' })],
+    byte: [e('o_movable', { scope: 'here', tf: 'boosted', pc: 'board' })],
+    slow: [e('objective', { goal: 'hordes_n', n: 2, reward: 'horde', amount: 5 })],
+  };
+  const ARR = mk('AR', 1, 1, [e('give', { target: 'self', amount: 2 })]);
+  const BUFF = mk('BU', 1, 1, [e('o_buff', { scope: 'here', amount: 2 })]);
+  function board(extra: CardDef[], seed = 1): G {
+    const g = game(dbWith([...MORE, ARR, BUFF, ...extra]), { seed });
+    g.s.sides[0].hand = [];
+    g.s.sides[1].hand = [];
+    return g;
+  }
+  const old = <T extends { arrivedTurn: number }>(g: G, u: T) => {
+    u.arrivedTurn = g.s.turn - 1;
+    return u;
+  };
+
+  it('scrive il testo giusto per tutte e dieci', () => {
+    for (const fx of Object.values(R)) expect(validateEffects(fx)).toBeNull();
+    expect(text(R.rama)).toContain("Fa scattare come suoi gli «All'arrivo» di 3 carte a caso del catalogo");
+    expect(text(R.odin)).toContain("Poi usa come suo l'«All'arrivo» di quella carta due volte.");
+    expect(text(R.heim)).toContain('Se questa carta si è spostata in questo turno, +2 Influenza a questa carta.');
+    expect(text(R.sam)).toContain('Spostabile (se è in prima linea): puoi spostarla tu');
+    expect(text(R.spot)).toContain('Avere almeno 2 tue carte diverse spostate in questa partita → questa carta si trasforma nella sua forma successiva (anche se è in mano).');
+    expect(text(R.aran)).toContain("Si unisce in un'altra tua carta a caso qui: quella carta prende l'Influenza di questa e il suo testo");
+    expect(text(R.wond)).toContain('Consuma tutti i Dadi che ti sono avanzati in questo turno: +2 Influenza per ognuno.');
+    expect(text(R.darw)).toContain('Questa carta non può essere eliminata.');
+    expect(text(R.byte)).toContain('con più Influenza di quella scritta (contando anche i «Sempre»)');
+    expect(text(R.slow)).toContain('Avere in gioco almeno 2 tue Orde (pedine «Orda») → Orda +5.');
+    expect(validateEffects([e('tokens', { n: 1, pres: 0, where: 'here', side: 'own', name: 'Orda' })])).toBeNull();
+  });
+
+  it("Odin: prima si unisce, poi usa due volte come suo l'«All'arrivo» della carta unita", () => {
+    const g = board([mk('OD', 6, 8, R.odin)]);
+    const ar = place(g, 0, 1, 'AR');
+    resolveTurn(g, [[playFromHand(g, 0, 'OD', 1)], []]);
+    const od = g.s.units.find((u) => u.code === 'OD')!;
+    expect(g.s.units.includes(ar)).toBe(false);
+    expect(computeBoard(g).pres.get(od.uid)).toBe(13); // 8 + 1 dell'alleato + 2 + 2
+    const texts = g.s.log.map((l) => l.text);
+    const fused = texts.findIndex((t) => t.includes('si unisce con'));
+    const used = texts.flatMap((t, i) => (t.includes("usa come suo l'«All'arrivo» di") ? [i] : []));
+    expect(used.length).toBe(2);
+    expect(fused).toBeGreaterThanOrEqual(0);
+    expect(fused).toBeLessThan(used[0]);
+  });
+
+  it('Heimdall: a fine turno +2 per ogni tua carta spostata, lui compreso', () => {
+    const g = board([mk('HD', 4, 2, R.heim)]);
+    const hd = old(g, place(g, 0, 0, 'HD'));
+    const d = old(g, place(g, 0, 0, 'D2'));
+    moveUnit(g, d, 1, 0);
+    moveUnit(g, hd, 2, 0);
+    expect(hd.bonus).toBe(0); // niente subito
+    resolveTurn(g, [[], []]);
+    expect(hd.bonus).toBe(4);
+    startTurn(g);
+    resolveTurn(g, [[], []]);
+    expect(hd.bonus).toBe(4); // nel turno dopo nessuno si è spostato
+  });
+
+  it('Sam Wilson: Spostabile solo mentre è in prima linea', () => {
+    const g = board([mk('SW', 3, 4, R.sam)]);
+    const sw = old(g, place(g, 0, 1, 'SW'));
+    expect(moveRights(g, sw).some((r) => r.kind === 'own')).toBe(true);
+    const g2 = board([mk('SW', 3, 4, R.sam)]);
+    old(g2, place(g2, 0, 1, 'D2'));
+    old(g2, place(g2, 0, 1, 'D3'));
+    const back = old(g2, place(g2, 0, 1, 'SW'));
+    expect(moveRights(g2, back).some((r) => r.kind === 'own')).toBe(false);
+  });
+
+  it('Spot: con 2 tue carte diverse spostate si trasforma, anche in mano e subito a fine turno', () => {
+    const spot = { ...mk('SP', 2, 2, R.spot), next: 'SB' };
+    const g = board([spot, mk('SB', 5, 6)]);
+    const a = old(g, place(g, 0, 0, 'D2'));
+    const b = old(g, place(g, 0, 0, 'D3'));
+    hand(g, 0, 'SP');
+    moveUnit(g, a, 1, 0);
+    moveUnit(g, a, 2, 0); // la stessa carta due volte conta una volta sola
+    resolveTurn(g, [[], []]);
+    expect(g.s.sides[0].hand.some((h) => h.code === 'SB')).toBe(false);
+    startTurn(g);
+    moveUnit(g, b, 1, 0);
+    resolveTurn(g, [[], []]);
+    expect(g.s.sides[0].hand.some((h) => h.code === 'SB')).toBe(true);
+    expect(g.s.sides[0].hand.some((h) => h.code === 'SP')).toBe(false);
+    expect(g.s.sides[0].discard.includes('SP')).toBe(false);
+    // In gioco si trasforma al suo posto.
+    const g2 = board([spot, mk('SB', 5, 6)]);
+    const sp = place(g2, 0, 1, 'SP');
+    moveUnit(g2, old(g2, place(g2, 0, 0, 'D2')), 2, 0);
+    moveUnit(g2, old(g2, place(g2, 0, 0, 'D3')), 2, 0);
+    resolveTurn(g2, [[], []]);
+    expect(sp.code).toBe('SB');
+  });
+
+  it("Arancini: quando viene eliminata si unisce in un'altra tua carta qui, con Influenza e testo", () => {
+    const g = board([mk('RA', 2, 3, R.aran)]);
+    const ra = place(g, 0, 1, 'RA');
+    const d = place(g, 0, 1, 'D2');
+    changePresence(g, ra, 2, 0);
+    expect(eliminate(g, ra, 1)).toBe(true);
+    expect(d.bonus).toBe(5); // 3 + 2
+    expect(d.extra).toContain('RA');
+    expect(g.s.sides[0].eliminated.includes('RA')).toBe(false);
+    expect(g.s.sides[0].exiled.includes('RA')).toBe(true);
+    expect(g.s.log.some((l) => l.text.includes('si unisce con'))).toBe(true);
+  });
+
+  it('Wonder Man: consuma i Dadi avanzati e prende +2 per ognuno', () => {
+    const g = board([mk('WM', 4, 2, R.wond), mk('LO', 1, 1, [e('give', { target: 'self', amount: 1, cond: 'leftover' }, { on: 'endTurn' })])]);
+    const wm = old(g, place(g, 0, 1, 'WM'));
+    const lo = old(g, place(g, 0, 0, 'LO'));
+    g.s.sides[0].charge = 3;
+    resolveTurn(g, [[], []], [[wm.uid], []]);
+    expect(wm.bonus).toBe(6);
+    expect(g.s.sides[0].leftover).toBe(0);
+    expect(lo.bonus).toBe(0); // per «se ti sono avanzati Dadi» non ne restano
+    expect(g.s.sides[0].spentAllTurns).toBe(1);
+    expect(g.s.log.some((l) => l.text.includes('consuma 3 Dadi avanzati'))).toBe(true);
+  });
+
+  it("Darwin: non può essere eliminata, ma l'esilio sì; «eliminazione ed esilio» para tutte e due", () => {
+    const g = board([mk('DW', 3, 3, R.darw), mk('BO', 3, 3, [e('o_protect', { who: 'self', from: 'eliminate', by: 'any' })])]);
+    const dw = place(g, 0, 1, 'DW');
+    expect(eliminate(g, dw, 1)).toBe(false);
+    expect(eliminate(g, dw, 0)).toBe(false);
+    expect(exile(g, dw, 1)).toBe(true);
+    const bo = place(g, 0, 2, 'BO');
+    expect(eliminate(g, bo, 1)).toBe(false);
+    expect(exile(g, bo, 1)).toBe(false);
+  });
+
+  it('Spider-Byte: con «con i Sempre» conta anche i bonus dei «Sempre»', () => {
+    const g = board([mk('SY', 4, 5, R.byte), mk('SZ', 4, 5, [e('o_movable', { scope: 'here', tf: 'boosted' })])]);
+    place(g, 0, 1, 'SY');
+    place(g, 0, 1, 'BU');
+    const d = old(g, place(g, 0, 1, 'D2'));
+    expect(moveRights(g, d).some((r) => r.kind === 'aura')).toBe(true);
+    const g2 = board([mk('SY', 4, 5, R.byte), mk('SZ', 4, 5, [e('o_movable', { scope: 'here', tf: 'boosted' })])]);
+    place(g2, 0, 1, 'SZ');
+    place(g2, 0, 1, 'BU');
+    const d2 = old(g2, place(g2, 0, 1, 'D2'));
+    expect(moveRights(g2, d2).some((r) => r.kind === 'aura')).toBe(false);
+  });
+
+  it('Slow Service: con 2 Orde in gioco, Orda +5 alla prima', () => {
+    const g = board([mk('SS', 4, 6, R.slow)]);
+    hand(g, 0, 'SS');
+    const h1 = addToken(g, 0, 0, 'Orda', 0)!;
+    resolveTurn(g, [[], []]);
+    expect(h1.bonus).toBe(0);
+    startTurn(g);
+    const h2 = addToken(g, 0, 2, 'Orda', 0)!;
+    resolveTurn(g, [[], []]);
+    expect(h1.bonus + h2.bonus).toBe(5);
+    expect(h1.bonus).toBe(5);
   });
 });

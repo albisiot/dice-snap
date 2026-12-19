@@ -472,6 +472,15 @@ export function Guide({ compact }: { compact?: boolean }) {
             rifà il suo «All'arrivo»»: quando giochi quella carta, questa carta (se è ancora in gioco) rifà tutto il suo «All'arrivo».
           </li>
           <li>
+            <b>Unioni, spostamenti e mete</b>: «Si unisce con un'altra tua carta» può poi usare come suo l'«All'arrivo» della carta unita, fino a
+            3 volte. «Si unisce in un'altra tua carta» fa il contrario: questa carta dà {W.pres} e testo a un'altra ed esce dalla partita, anche
+            appena eliminata. «Spostabile» può avere una condizione (per esempio «se è in prima linea»); c'è la condizione «se questa carta si è
+            spostata in questo turno»; «Rende Spostabili» può contare anche i «Sempre» nei filtri sull'{W.pres}. Nuove mete: «almeno N tue carte
+            diverse spostate» e «almeno N tue Orde in gioco» (la {W.token} «Orda» si può anche mettere con «Mette {W.tokens}»); nuove ricompense:
+            «si trasforma nella sua forma successiva, anche in mano» e «Orda +N». «Prende {W.pres} per ogni…» può consumare i {W.dice} avanzati
+            (dopo non risultano più avanzati). «Protegge» può parare solo l'eliminazione, lasciando possibile l'esilio.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

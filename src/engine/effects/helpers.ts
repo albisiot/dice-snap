@@ -856,6 +856,7 @@ export const CONDITIONS: Opt[] = [
   { v: 'last_turn', label: "nell'ultimo turno" },
   { v: 'objective', label: "se hai completato l'obiettivo di questa carta" },
   { v: 'front_line', label: 'se è in prima linea' },
+  { v: 'self_moved_turn', label: 'se questa carta si è spostata in questo turno' },
   { v: 'back_line', label: 'se è in seconda linea' },
   { v: 'is_created', label: 'se è una carta creata' },
   { v: 'self_boosted', label: `se ha più ${W.pres} di quella scritta` },
@@ -1103,6 +1104,8 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return objDone(g, mine, self.code);
     case 'front_line':
       return isFrontLine(g, self);
+    case 'self_moved_turn':
+      return s.units.includes(self) && self.data.movedTurn === s.turn;
     case 'back_line':
       return inZone && !isFrontLine(g, self) && s.units.includes(self);
     case 'is_created':

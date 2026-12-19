@@ -615,7 +615,7 @@ export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolea
 
 export function exile(g: G, u: Unit, by: Side | null): boolean {
   if (!inPlay(g, u)) return false;
-  if (isGuarded(g, 'eliminate', u, by)) {
+  if (isGuarded(g, 'exile', u, by)) {
     log(g, '{0} è protetta e non viene esiliata.', [u]);
     return false;
   }
@@ -663,6 +663,8 @@ export function moveUnit(g: G, u: Unit, to: number, by: Side | null): boolean {
   u.data.prevZone = from; // per «nel rione da cui si era spostata»
   const sdm = g.s.sides[u.side];
   sdm.movedCount = (sdm.movedCount ?? 0) + 1;
+  const mu = sdm.movedUids ?? (sdm.movedUids = []);
+  if (!mu.includes(u.uid)) mu.push(u.uid);
   if (by === u.side) sdm.movedByMeTurn = g.s.turn;
   const mt = g.s.movedTurns ?? (g.s.movedTurns = []);
   if (!mt.includes(g.s.turn)) mt.push(g.s.turn);
@@ -942,6 +944,33 @@ export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean | 2): b
   log(g, '{0} si unisce con {1}.', [part, into]);
   g.s.sides[into.side].fusedTurn = g.s.turn;
   emit(g, { type: 'left', unit: part, zone: part.zone, side: part.side, by: into.side });
+  emit(g, { type: 'fused', unit: into, other: part, zone: into.zone, side: into.side, by: into.side, code: part.code ?? undefined });
+  if (gain > 0) changePresence(g, into, gain, into.side);
+  if ((into.extra ?? []).length !== textsBefore) textChanged(g, into, into.side);
+  return true;
+}
+
+/**
+ * Una carta appena uscita dal gioco (per esempio eliminata) si unisce con un'altra in gioco: le dà l'Influenza
+ * che aveva e, se serve, il suo testo. Esce dalla partita (dalle eliminate passa alle esiliate).
+ */
+export function fuseGone(g: G, into: Unit, part: Unit, gain: number, withText: boolean): boolean {
+  if (!inPlay(g, into) || into === part || g.s.units.includes(part)) return false;
+  if (part.code) {
+    const sd = g.s.sides[part.owner];
+    const i = sd.eliminated.lastIndexOf(part.code);
+    if (i >= 0) {
+      sd.eliminated.splice(i, 1);
+      sd.exiled.push(part.code);
+    }
+  }
+  const textsBefore = (into.extra ?? []).length;
+  if (withText && part.code && part.code !== into.code) {
+    const add = [part.code, ...(part.extra ?? [])].filter((c) => c !== into.code && !(into.extra ?? []).includes(c));
+    if (add.length) into.extra = [...(into.extra ?? []), ...add];
+  }
+  log(g, '{0} si unisce con {1}.', [part, into]);
+  g.s.sides[into.side].fusedTurn = g.s.turn;
   emit(g, { type: 'fused', unit: into, other: part, zone: into.zone, side: into.side, by: into.side, code: part.code ?? undefined });
   if (gain > 0) changePresence(g, into, gain, into.side);
   if ((into.extra ?? []).length !== textsBefore) textChanged(g, into, into.side);

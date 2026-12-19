@@ -584,6 +584,12 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
   const hides = all('hides');
   if (hides.length) fx.hides = (g, self, u) => hides.some((f) => f(g, self, u));
 
+  // «Spostabile (se …)»: con una condizione solo se ce l'hanno tutte le sue parti «Spostabile» (basta una vera).
+  const movParts = parts.filter((p) => p.movable);
+  if (movParts.length && movParts.every((p) => p.movableIf)) {
+    const ifs = movParts.map((p) => p.movableIf!);
+    fx.movableIf = (g, u) => ifs.some((f) => f(g, u));
+  }
   for (const p of parts) {
     if (p.nullifies) fx.nullifies = p.nullifies === 'all' || fx.nullifies === 'all' ? 'all' : 'foes';
     if (p.capOpponents !== undefined) fx.capOpponents = Math.min(fx.capOpponents ?? Infinity, p.capOpponents);

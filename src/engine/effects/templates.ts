@@ -39,6 +39,7 @@ import {
   isEventCode,
   freeSlots,
   fuseInto,
+  fuseGone,
   fxOf,
   leadCount,
   log,
@@ -264,6 +265,8 @@ const HAND_FILTERS = [...NEXT_FILTERS, ...KIND_FILTERS];
 /** Per «Quali carte della mano»: anche i confronti con questa carta. */
 const HAND_FILTERS_REL = [...HAND_FILTERS, ...SELF_FILTERS];
 /** I due campi del filtro: quale filtro e, se serve, il numero N. */
+/** I filtri che guardano l'Influenza (per scegliere se contare anche i «Sempre»). */
+const PRES_FILTERS = ['pres_le', 'pres_ge', 'boosted', 'weakened'];
 const FILTER_PARAMS = (rel = false): ParamDef[] => [
   en('tf', 'Solo carte…', rel ? TARGET_FILTERS_REL : TARGET_FILTERS, 'none'),
   { ...int('tn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'tf')) },
@@ -1626,7 +1629,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         o(TOKEN_WHERE),
       ),
       en('side', 'Da che parte', o([['own', 'dalla tua parte'], ['foe', "dalla parte dell'avversario"], ['both', 'da tutte e due le parti']])),
-      en('name', 'Nome', o([['Gregario', 'Gregario'], ['Scheggia', 'Scheggia'], ['Esca', 'Esca'], ['Ombra', 'Ombra']])),
+      en('name', 'Nome', o([['Gregario', 'Gregario'], ['Scheggia', 'Scheggia'], ['Esca', 'Esca'], ['Ombra', 'Ombra'], ['Orda', 'Orda']])),
       COND(),
     ],
     text: (p) => {
@@ -2131,11 +2134,30 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'gain_per',
     moment: 'arrive',
     label: `Prende ${W.pres} per ogni…`,
-    params: [en('count', 'Per ogni', ACT_COUNTS), ...PICK_PARAMS('count'), int('amount', 'Quanto', 1, 3, 1), int('cap', 'Massimo (0 = nessuno)', 0, 20, 0)],
-    text: (p) => `+${num(p, 'amount')} ${W.pres} per ogni ${countLabel(pickKey(p, 'count'))}${num(p, 'cap') > 0 ? ` (massimo +${num(p, 'cap')})` : ''}.`,
+    params: [
+      en('count', 'Per ogni', ACT_COUNTS),
+      ...PICK_PARAMS('count'),
+      int('amount', 'Quanto', 1, 3, 1),
+      int('cap', 'Massimo (0 = nessuno)', 0, 20, 0),
+      {
+        ...en('use', `I ${W.dice} avanzati`, o([['keep', 'restano avanzati'], ['spend', 'li consuma (dopo non risultano più avanzati)']])),
+        showIf: (p) => str(p, 'count') === 'leftover',
+      },
+    ],
+    text: (p) => {
+      const capText = num(p, 'cap') > 0 ? ` (massimo +${num(p, 'cap')})` : '';
+      if (str(p, 'count') === 'leftover' && str(p, 'use') === 'spend')
+        return `Consuma tutti i ${W.dice} che ti sono avanzati in questo turno: +${num(p, 'amount')} ${W.pres} per ognuno${capText}.`;
+      return `+${num(p, 'amount')} ${W.pres} per ogni ${countLabel(pickKey(p, 'count'))}${capText}.`;
+    },
     act: (p) => (g, self) => {
       let v = count(g, self, pickKey(p, 'count')) * num(p, 'amount');
       if (num(p, 'cap') > 0) v = Math.min(v, num(p, 'cap'));
+      if (str(p, 'count') === 'leftover' && str(p, 'use') === 'spend') {
+        const sd = g.s.sides[self.side];
+        if (sd.leftover > 0) log(g, `{0} consuma ${dadi(sd.leftover)} avanzati.`, [self]);
+        sd.leftover = 0;
+      }
       if (v > 0) changePresence(g, self, v, self.side);
     },
   },
@@ -2808,6 +2830,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
         o([
           ['loss', `perdite di ${W.pres}`],
           ['eliminate', 'eliminazione ed esilio'],
+          ['destroy', "solo l'eliminazione (non l'esilio)"],
           ['move', 'spostamenti e cambi di lato'],
           ['all', 'tutto questo'],
           ['silence', "perdita dell'effetto (il testo non si può togliere)"],
@@ -2831,6 +2854,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
       const what = {
         loss: `perdere ${W.pres}`,
         eliminate: 'essere eliminate né esiliate',
+        destroy: 'essere eliminate',
         move: 'essere spostate né cambiare lato',
         all: `perdere ${W.pres}, essere eliminate, esiliate o spostate`,
         silence: "perdere l'effetto",
@@ -2868,7 +2892,8 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
           // La perdita dell'effetto si para solo con la sua voce (non con «tutto questo»).
           if (action === 'silence' || from === 'silence') return action === 'silence' && from === 'silence';
           if (from === 'all') return true;
-          if (from === 'eliminate') return action === 'eliminate';
+          if (from === 'eliminate') return action === 'eliminate' || action === 'exile';
+          if (from === 'destroy') return action === 'eliminate';
           return action === 'move' || action === 'control';
         };
       }
@@ -3242,6 +3267,16 @@ export const GOALS: Goal[] = [
     done: (g, side, _c, _u, n) => (g.s.sides[side].movedCount ?? 0) >= n,
   },
   {
+    v: 'moved_cards_n',
+    label: (n) => (n === 1 ? 'avere una tua carta spostata' : `avere almeno ${n} tue carte diverse spostate in questa partita`),
+    done: (g, side, _c, _u, n) => (g.s.sides[side].movedUids ?? []).length >= n,
+  },
+  {
+    v: 'hordes_n',
+    label: (n) => (n === 1 ? 'avere in gioco una tua Orda' : `avere in gioco almeno ${n} tue Orde (${W.tokens} «Orda»)`),
+    done: (g, side, _c, _u, n) => unitsOf(g, side).filter((u) => !u.code && u.name === 'Orda').length >= n,
+  },
+  {
     v: 'turns_2plays_n',
     label: (n) => `giocare almeno 2 carte ${n === 1 ? 'in un turno' : `in ${n} turni`}`,
     done: (g, side, _c, _u, n) => (g.s.sides[side].turns2 ?? 0) >= n,
@@ -3372,6 +3407,25 @@ export const REWARDS: Reward[] = [
         }
     },
   },
+  {
+    v: 'self_next',
+    label: () => 'questa carta si trasforma nella sua forma successiva (anche se è in mano)',
+    give: (g, side, code, u) => {
+      const nx = card(g, code).next;
+      if (!nx || nx === code || !g.db.cards[nx] || isEventCode(g, nx)) return;
+      if (u) {
+        if (inPlay(g, u)) transform(g, u, nx, side);
+        return;
+      }
+      for (const h of selfHandEntries(g, side, code)) {
+        h.code = nx;
+        delete h.textOf;
+        delete h.muted;
+        log(g, `${card(g, code).name} in mano si trasforma in ${card(g, nx).name}.`, undefined, side);
+      }
+    },
+  },
+  { v: 'horde', label: (n) => `Orda +${n}`, give: (g, side, _c, u, n) => hordeGive(g, side, u ? u.zone : -1, n) },
   { v: 'none', label: () => "ricompensa negli effetti «Dopo l'obiettivo»", give: () => {} },
 ];
 
@@ -3532,7 +3586,7 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       { ...en('gf', 'Quali carte', TARGET_FILTERS.filter((f) => f.v !== 'none'), 'cost_ge'), showIf: (p) => str(p, 'goal') === 'filtered_n' },
       { ...int('gn', 'N del filtro', 0, 12, 4), showIf: (p) => str(p, 'goal') === 'filtered_n' && FILTER_N.includes(str(p, 'gf')) },
       en('reward', 'Ricompensa', REWARDS.map((x) => ({ v: x.v, label: x.label(0).replace(/\b0\b/g, 'N') }))),
-      { ...int('amount', 'Quantità della ricompensa', 1, 5, 1), showIf: (p) => str(p, 'reward') !== 'none' },
+      { ...int('amount', 'Quantità della ricompensa', 1, 5, 1), showIf: (p) => !['none', 'self_next'].includes(str(p, 'reward')) },
     ],
     text: (p) => {
       const goal = GOALS.find((x) => x.v === str(p, 'goal'))!;
@@ -3976,6 +4030,22 @@ const OWN_OTHERS = [
 const MAX_EXTRA = 3; // testi copiati al massimo su una carta
 
 /** Esegue un «All'arrivo» dentro una ripetizione: niente ripetizioni dentro le ripetizioni. */
+/** «Orda +N»: N alla tua prima Orda; se non ce l'hai, prima mette una pedina «Orda» da 0 in un altro rione. */
+function hordeGive(g: G, side: Side, nearZone: number, n: number) {
+  let h = g.s.units.find((u) => u.side === side && !u.code && u.name === 'Orda');
+  if (!h) {
+    const free = [0, 1, 2].filter((z) => freeSlots(g, side, z) > 0);
+    const elsewhere = free.filter((x) => x !== nearZone);
+    const z = atRandom(g, elsewhere.length ? elsewhere : free);
+    if (z === undefined) return;
+    h = addToken(g, side, z, 'Orda', 0) ?? undefined;
+  }
+  if (h) changePresence(g, h, n, side);
+}
+
+/** Quante volte di fila si usa l'«All'arrivo» di una carta unita (una carta unita che ne unisce un'altra). */
+let rearrDepth = 0;
+
 function repeating(g: G, fn: () => void) {
   if (g.rt.repeating > 0) return;
   g.rt.repeating++;
@@ -5053,11 +5123,14 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       ),
       en('text', 'Prende anche il testo', o([['yes', 'sì'], ['no', 'no'], ['twice', 'sì, due volte (i suoi effetti contano doppio)']])),
       int('bonus', `${W.pres} in più quando si unisce`, 0, 4, 0),
+      int('rearr', "Poi usa come suo l'«All'arrivo» di quella carta (volte, 0 = no)", 0, 3, 0),
     ],
     text: (p) => {
       const t = str(p, 'text');
       const what = t === 'twice' ? ' e due copie del testo (i suoi effetti contano doppio)' : t === 'yes' ? ' e il testo' : '';
-      return `Si unisce con ${TL(p.target)}: ne prende l'${W.pres}${what}, e quella carta esce dal gioco (senza essere eliminata).${num(p, 'bonus') > 0 ? ` Quando si unisce ottiene anche +${num(p, 'bonus')} ${W.pres}.` : ''}`;
+      const r = num(p, 'rearr');
+      const again = r > 0 ? ` Poi usa come suo l'«All'arrivo» di quella carta${r === 1 ? '' : r === 2 ? ' due volte' : ` ${r} volte`}.` : '';
+      return `Si unisce con ${TL(p.target)}: ne prende l'${W.pres}${what}, e quella carta esce dal gioco (senza essere eliminata).${num(p, 'bonus') > 0 ? ` Quando si unisce ottiene anche +${num(p, 'bonus')} ${W.pres}.` : ''}${again}`;
     },
     act: (p) => (g, self, ev) => {
       const key = str(p, 'target');
@@ -5070,9 +5143,68 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
           // «Quella carta» solo se è qui; le altre fonti scelgono già dove.
           if (t.side !== s.side || (key.startsWith('event_unit') && t.zone !== s.zone)) return;
           const tx = str(p, 'text');
-          if (fuseInto(g, s, t, tx === 'twice' ? 2 : tx === 'yes') && num(p, 'bonus') > 0) changePresence(g, s, num(p, 'bonus'), s.side);
+          const r = num(p, 'rearr');
+          // L'«All'arrivo» di quella carta, preso prima che esca dal gioco.
+          const arr = r > 0 && rearrDepth < 2 ? fxOf(g, t)?.arrive : undefined;
+          if (!fuseInto(g, s, t, tx === 'twice' ? 2 : tx === 'yes')) return;
+          if (num(p, 'bonus') > 0) changePresence(g, s, num(p, 'bonus'), s.side);
+          if (!arr) return;
+          rearrDepth++;
+          try {
+            for (let i = 0; i < r && inPlay(g, s); i++) {
+              log(g, "{0} usa come suo l'«All'arrivo» di {1}.", [s, t]);
+              arr(g, s);
+            }
+          } finally {
+            rearrDepth--;
+          }
         },
         'con quale carta unirsi?',
+      );
+    },
+  },
+  {
+    id: 'fuse_into',
+    moment: 'arrive',
+    label: "Si unisce in un'altra tua carta (anche appena eliminata)",
+    params: [
+      en(
+        'target',
+        'In quale',
+        targetOpts([
+          'own_random_here',
+          'own_choose_here',
+          'own_strongest_here',
+          'own_weakest_here',
+          'own_cheapest_here',
+          'own_costliest_here',
+          'own_front',
+          'own_behind',
+          'own_random_any',
+          'own_choose_any',
+        ]),
+        'own_random_here',
+      ),
+      en('text', "Le dà anche il testo", o([['yes', 'sì'], ['no', 'no']])),
+    ],
+    text: (p) =>
+      `Si unisce in ${TL(p.target)}: quella carta prende l'${W.pres} di questa${str(p, 'text') === 'yes' ? ' e il suo testo' : ''}, e questa esce dalla partita (anche se è appena stata eliminata: conta l'${W.pres} che aveva).`,
+    act: (p) => (g, self, ev) => {
+      // L'Influenza che aveva: quella del momento dell'eliminazione, se è appena stata eliminata.
+      const gone = !g.s.units.includes(self);
+      const had = gone && ev?.unit?.uid === self.uid && ev.pres !== undefined ? ev.pres : self.base + self.bonus;
+      let done = false;
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => {
+          if (done || t === s || t.side !== s.side) return;
+          const tx = str(p, 'text') === 'yes';
+          done = gone ? fuseGone(g, t, s, Math.max(0, had), tx) : fuseInto(g, t, s, tx);
+        },
+        'in quale carta unirsi?',
       );
     },
   },
@@ -5193,16 +5325,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       lead(p, `Orda +${num(p, 'amount')}: dà ${num(p, 'amount')} ${W.pres} alla tua Orda (se non ce l'hai, prima mette una ${W.token} «Orda» da 0 in un altro rione).`),
     act: (p) => (g, self) => {
       if (!cond(g, self, str(p, 'cond'))) return;
-      const side = self.side;
-      let h = g.s.units.find((u) => u.side === side && !u.code && u.name === 'Orda');
-      if (!h) {
-        const free = [0, 1, 2].filter((z) => freeSlots(g, side, z) > 0);
-        const elsewhere = free.filter((x) => x !== self.zone);
-        const z = atRandom(g, elsewhere.length ? elsewhere : free);
-        if (z === undefined) return;
-        h = addToken(g, side, z, 'Orda', 0) ?? undefined;
-      }
-      if (h) changePresence(g, h, num(p, 'amount'), side);
+      hordeGive(g, self.side, self.zone, num(p, 'amount'));
     },
   },
   {
@@ -5324,9 +5447,17 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
     id: 'movable',
     moment: 'ongoing',
     label: 'Spostabile',
-    params: [en('mode', 'Quante volte', o([['once', 'una volta per partita'], ['twice', 'due volte per partita'], ['each', 'una volta per turno']]))],
-    text: (p) => `Spostabile: puoi spostarla tu in un altro rione ${MOVE_TIMES[str(p, 'mode')] ?? MOVE_TIMES.once}, dal turno dopo l'arrivo (si sposta prima che si svelino le tue carte).`,
-    build: (p) => ({ movable: str(p, 'mode') === 'each' ? 'each' : str(p, 'mode') === 'twice' ? 'twice' : 'once' }),
+    params: [en('mode', 'Quante volte', o([['once', 'una volta per partita'], ['twice', 'due volte per partita'], ['each', 'una volta per turno']])), COND()],
+    text: (p) => {
+      const k = str(p, 'cond');
+      const when = k && k !== 'always' ? ` (${condLabel(k)})` : '';
+      return `Spostabile${when}: puoi spostarla tu in un altro rione ${MOVE_TIMES[str(p, 'mode')] ?? MOVE_TIMES.once}, dal turno dopo l'arrivo (si sposta prima che si svelino le tue carte).`;
+    },
+    build: (p) => {
+      const k = str(p, 'cond');
+      const movable = str(p, 'mode') === 'each' ? 'each' : str(p, 'mode') === 'twice' ? 'twice' : 'once';
+      return k && k !== 'always' ? { movable, movableIf: (g, u) => cond(g, u, k) } : { movable };
+    },
   },
   {
     id: 'give_movable',
@@ -5376,13 +5507,28 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
     id: 'o_movable',
     moment: 'ongoing',
     label: 'Rende Spostabili le tue altre carte',
-    params: [en('scope', 'Dove', o([['here', 'qui'], ['all', 'ovunque']])), ...FILTER_PARAMS()],
-    text: (p) =>
-      `Le tue altre carte${groupFilter(p)}${str(p, 'scope') === 'here' ? ' qui' : ''} sono Spostabili: puoi spostarle tu in un altro rione, una volta per turno ciascuna.`,
-    build: (p) => ({
-      grantsMove: (g, self, u) =>
-        u.side === self.side && u !== self && (str(p, 'scope') === 'all' || u.zone === self.zone) && unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), (x) => baseOf(g, x)),
-    }),
+    params: [
+      en('scope', 'Dove', o([['here', 'qui'], ['all', 'ovunque']])),
+      ...FILTER_PARAMS(),
+      {
+        ...en('pc', `${W.pres} che conta per il filtro`, o([['base', 'senza i «Sempre»'], ['board', 'con i «Sempre» (quella sul tabellone)']])),
+        showIf: (p) => PRES_FILTERS.includes(str(p, 'tf')),
+      },
+    ],
+    text: (p) => {
+      const withOngoing = str(p, 'pc') === 'board' && PRES_FILTERS.includes(str(p, 'tf')) ? ' (contando anche i «Sempre»)' : '';
+      return `Le tue altre carte${groupFilter(p)}${withOngoing}${str(p, 'scope') === 'here' ? ' qui' : ''} sono Spostabili: puoi spostarle tu in un altro rione, una volta per turno ciascuna.`;
+    },
+    build: (p) => {
+      const board = str(p, 'pc') === 'board' && PRES_FILTERS.includes(str(p, 'tf'));
+      return {
+        grantsMove: (g, self, u) =>
+          u.side === self.side &&
+          u !== self &&
+          (str(p, 'scope') === 'all' || u.zone === self.zone) &&
+          unitPasses(g, u, str(p, 'tf'), num(p, 'tn'), (x) => (board ? presenceOf(g, x) : baseOf(g, x))),
+      };
+    },
   },
   {
     id: 'move_window',
