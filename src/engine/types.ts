@@ -434,7 +434,7 @@ export interface Ev {
 
 // ---------- Effetti compilati ----------
 
-export type GuardAction = 'eliminate' | 'move' | 'control';
+export type GuardAction = 'eliminate' | 'move' | 'control' | 'silence';
 
 export interface ZoneEffect {
   arrive?(g: G, self: Unit): void;

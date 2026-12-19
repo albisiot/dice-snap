@@ -950,6 +950,10 @@ export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean | 2): b
 
 export function silence(g: G, u: Unit, by: Side | null) {
   if (!inPlay(g, u) || u.silenced || !u.code) return;
+  if (isGuarded(g, 'silence', u, by)) {
+    log(g, '{0} non può perdere l\'effetto.', [u]);
+    return;
+  }
   u.silenced = true;
   log(g, '{0} perde l\'effetto.', [u]);
   emit(g, { type: 'silenced', unit: u, zone: u.zone, side: u.side, by });

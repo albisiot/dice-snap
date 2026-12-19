@@ -356,7 +356,9 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
   return [];
 }
 
-const costOfUnit = (g: G, u: Unit) => (u.code ? card(g, u.code).cost : 0);
+// Il Costo di una carta in gioco: quello scritto, più i cambi fatti mentre è in gioco («Cambia il Costo di carte in
+// gioco»). Gli sconti che aveva in mano non contano qui.
+const costOfUnit = (g: G, u: Unit) => (u.code ? Math.max(0, card(g, u.code).cost + (u.data.costShift ?? 0)) : 0);
 
 /** Come si sceglie fra i candidati: la più forte, la più debole, la più economica, a caso, l'ultima arrivata, oppure tutte. */
 function pickMode(key: string): 'strong' | 'weak' | 'cheap' | 'costly' | 'random' | 'last' | 'first' | 'played' | 'moved' | 'all' {

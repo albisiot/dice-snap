@@ -7,8 +7,9 @@
 // «Mette in gioco» al posto di ogni carta colpita dall'effetto prima; «Elimina» le carte nei rioni vicini.
 // «Ha gli «A fine turno» di altre carte»; «Copia l'effetto» di tutte le tue altre carte (per esempio i loro «All'arrivo»).
 // «Quando il suo testo cambia», «Rimette il testo originale», le carte con il testo cambiato e la quantità che cresce.
+// «Protegge» dalla perdita dell'effetto e «Cambia il Costo di carte in gioco».
 import { describe, expect, it } from 'vitest';
-import { addToHand, changePresence, computeBoard, destroyZone, fuseInto, silence } from '../src/engine/core';
+import { addToHand, changePresence, computeBoard, destroyZone, fuseInto, returnToHand, silence } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
 import { count } from '../src/engine/effects/helpers';
 import { forcedModes, resolveTurn, startTurn } from '../src/engine/game';
@@ -605,5 +606,92 @@ describe('Quando il suo testo cambia, e il testo originale', () => {
     play(g);
     expect(d.text).toBeUndefined();
     expect(g.s.log.some((l) => l.text.includes('ha di nuovo il suo testo'))).toBe(false);
+  });
+});
+
+describe("Il testo che non si toglie e il Costo in gioco", () => {
+  const bucky = [
+    e('o_protect', { who: 'self', from: 'silence', by: 'any' }),
+    e('o_per', { count: 'own_here', amount: 1, dir: 'down' }),
+    e('give', { target: 'self', amount: 3 }, { on: 'self_text' }),
+    e('cost_unit', { target: 'self', dir: 'down', amount: 2 }, { on: 'self_text' }),
+  ];
+  function buckyTable(): G {
+    const g = game(dbWith([...MORE, mk('BK', 7, 10, bucky), mk('SET', 1, 1, [e('set_text', { target: 'foe_strongest_here', into: 'card', code: 'D2' })])]), { seed: 1 });
+    g.s.sides[0].hand = [];
+    g.s.sides[1].hand = [];
+    return g;
+  }
+  const presOf = (g: G, u: { uid: number }) => computeBoard(g).pres.get(u.uid);
+
+  it('scrive il testo giusto', () => {
+    expect(validateEffects(bucky)).toBeNull();
+    const t = text(bucky);
+    expect(t).toContain("Questa carta non può perdere l'effetto.");
+    expect(t).toContain('+3 Influenza a questa carta.');
+    expect(t).toContain('Il Costo di questa carta scende di 2 (conta per gli effetti che guardano il Costo e se torna in mano).');
+  });
+
+  it("non perde l'effetto, e non conta come testo cambiato", () => {
+    const g = buckyTable();
+    const bk = place(g, 0, 1, 'BK');
+    silence(g, bk, 1);
+    expect(bk.silenced).toBe(false);
+    expect(bk.data.textHits ?? 0).toBe(0);
+    expect(bk.bonus).toBe(0);
+    expect(g.s.log.some((l) => l.text.includes("non può perdere l'effetto"))).toBe(true);
+  });
+
+  it("«tutto questo» non para la perdita dell'effetto; «solo l'avversario» lascia fare a te", () => {
+    const g = game(
+      dbWith([...MORE, mk('PA', 2, 2, [e('o_protect', { who: 'self', from: 'all', by: 'any' })]), mk('PF', 2, 2, [e('o_protect', { who: 'own_here', from: 'silence', by: 'foe' })])]),
+      { seed: 1 },
+    );
+    const all = place(g, 0, 0, 'PA');
+    silence(g, all, 1);
+    expect(all.silenced).toBe(true);
+    place(g, 0, 2, 'PF');
+    const mate = place(g, 0, 2, 'D2');
+    silence(g, mate, 1);
+    expect(mate.silenced).toBe(false);
+    silence(g, mate, 0);
+    expect(mate.silenced).toBe(true);
+  });
+
+  it('quando gli cambiano il testo prende +3 e costa 2 in meno, anche tornando in mano', () => {
+    const g = buckyTable();
+    const bk = place(g, 0, 1, 'BK');
+    place(g, 0, 1, 'D2');
+    place(g, 0, 1, 'D3');
+    expect(presOf(g, bk)).toBe(8); // 10 − 2 altre carte qui
+    resolveTurn(g, [[], [playFromHand(g, 1, 'SET', 1)]]);
+    expect(bk.text).toBe('D2');
+    expect(bk.bonus).toBe(3);
+    expect(bk.costMod).toBe(-2);
+    expect(presOf(g, bk)).toBe(13); // col testo di D2 non ha più il −1: 10 + 3
+    expect(returnToHand(g, bk, 0)).toBe(true);
+    expect(g.s.sides[0].hand.find((h) => h.code === 'BK')?.costMod).toBe(-2);
+  });
+
+  it('il Costo cambiato in gioco conta per «la più economica»; lo sconto avuto in mano no', () => {
+    const g = table([e('cost_unit', { target: 'foe_strongest_here', dir: 'down', amount: 2 }), e('give', { target: 'foe_cheapest_here', amount: 2 })]);
+    const a = place(g, 1, 1, 'D2');
+    const b = place(g, 1, 1, 'D3');
+    a.costMod = -2; // uno sconto che aveva in mano: non cambia il suo Costo in gioco
+    play(g);
+    expect(b.data.costShift).toBe(-2);
+    expect(b.bonus).toBe(2); // D3 ora costa 1, meno di D2 (2)
+    expect(a.bonus).toBe(0);
+  });
+
+  it('«Cambia il Costo di carte in gioco» può anche alzarlo', () => {
+    const fx = [e('cost_unit', { target: 'foe_strongest_here', dir: 'up', amount: 1 })];
+    expect(validateEffects(fx)).toBeNull();
+    expect(text(fx)).toContain('sale di 1');
+    const g = table(fx);
+    const foe = place(g, 1, 1, 'D3');
+    play(g);
+    expect(foe.costMod).toBe(1);
+    expect(g.s.log.some((l) => l.text.includes('costa 1 in più'))).toBe(true);
   });
 });

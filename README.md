@@ -198,7 +198,10 @@ in corso restano salvati sul dispositivo (localStorage).
   (con un filtro, per esempio una squadra); «Copia l'effetto» fa scattare gli «All'arrivo» di tutte le tue altre carte.
 - **Testo cambiato**: innesco «Quando il suo testo cambia» (sostituito, tolto o con un testo in più; scatta dal testo
   scritto sulla carta), «Rimette il testo originale», il conteggio delle carte in gioco con il testo cambiato e, in
-  «Influenza per ogni…», una quantità che cresce di 1 ogni volta che il testo di questa carta cambia.
+  «Influenza per ogni…», una quantità che cresce di 1 ogni volta che il testo di questa carta cambia. «Protegge» può
+  impedire di perdere l'effetto.
+- **Costo in gioco**: «Cambia il Costo di carte in gioco» abbassa o alza il Costo di una carta già in gioco; conta per
+  gli effetti che guardano il Costo e resta se la carta torna in mano.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

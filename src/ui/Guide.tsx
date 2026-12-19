@@ -459,7 +459,11 @@ export function Guide({ compact }: { compact?: boolean }) {
             più (copiato o preso con un'unione). L'innesco «Quando il suo testo cambia» scatta dal testo scritto sulla carta, anche se adesso
             ne ha un altro o l'ha perso. «Rimette il testo originale» toglie i testi sostituiti o presi e ridà l'effetto. «{W.pres} per ogni…»
             può contare le carte in gioco con il testo cambiato, e la sua quantità può crescere di 1 ogni volta che il testo di questa carta
-            cambia.
+            cambia. «Protegge» può impedire di perdere l'effetto (il testo resta, ma si può ancora sostituire o arricchire).
+          </li>
+          <li>
+            <b>Costo in gioco</b>: «Cambia il Costo di carte in gioco» abbassa o alza il Costo di una carta già in gioco. Conta per gli effetti
+            che guardano il Costo (per esempio «la più economica») e resta se la carta torna in mano.
           </li>
           <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,

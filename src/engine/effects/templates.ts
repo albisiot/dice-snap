@@ -1313,6 +1313,37 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     },
   },
   {
+    id: 'cost_unit',
+    moment: 'arrive',
+    label: 'Cambia il Costo di carte in gioco',
+    params: [
+      en('target', 'A chi', [...TARGETS_OWN, ...targetOpts([...T_FOE_ONE, ...T_FOE_GROUP]), ...targetOpts(['all_here', 'all_any'])], 'self'),
+      en('dir', 'Più o meno', o([['down', 'costa meno'], ['up', 'costa di più']])),
+      int('amount', 'Di quanto', 1, 4, 2),
+      COND(),
+    ],
+    text: (p) =>
+      `${condPrefix(str(p, 'cond'))}Il Costo ${di(TL(p.target))} ${str(p, 'dir') === 'up' ? 'sale' : 'scende'} di ${num(p, 'amount')} (conta per gli effetti che guardano il Costo e se torna in mano).`,
+    act: (p) => (g, self, ev) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
+      const n = num(p, 'amount');
+      const up = str(p, 'dir') === 'up';
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, _s, t) => {
+          t.costMod += up ? n : -n;
+          t.data.costShift = (t.data.costShift ?? 0) + (up ? n : -n);
+          log(g, `{0} costa ${n} ${up ? 'in più' : 'in meno'}.`, [t]);
+          if (t.code) noteTouched(g, t.side, t.code);
+        },
+        'a quale carta cambiare il Costo?',
+      );
+    },
+  },
+  {
     id: 'take',
     moment: 'arrive',
     label: `Toglie ${W.pres}`,
@@ -2779,6 +2810,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
           ['eliminate', 'eliminazione ed esilio'],
           ['move', 'spostamenti e cambi di lato'],
           ['all', 'tutto questo'],
+          ['silence', "perdita dell'effetto (il testo non si può togliere)"],
         ]),
       ),
       en('by', 'Da quali effetti', o([['foe', "solo quelli dell'avversario"], ['any', 'tutti, anche i tuoi']])),
@@ -2801,6 +2833,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
         eliminate: 'essere eliminate né esiliate',
         move: 'essere spostate né cambiare lato',
         all: `perdere ${W.pres}, essere eliminate, esiliate o spostate`,
+        silence: "perdere l'effetto",
       }[str(p, 'from')];
       const fixed = w === 'self' ? what!.replace('eliminate', 'eliminata').replace('esiliate', 'esiliata').replace('spostate', 'spostata') : what;
       const by = str(p, 'by') === 'any' ? '' : w === 'all_here' ? " per effetti dell'altro giocatore" : " per effetti dell'avversario";
@@ -2832,6 +2865,8 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
       if (from !== 'loss') {
         fx.guard = (g, self, action, t, by) => {
           if (!covered(g, self, t) || (!any && by === t.side)) return false;
+          // La perdita dell'effetto si para solo con la sua voce (non con «tutto questo»).
+          if (action === 'silence' || from === 'silence') return action === 'silence' && from === 'silence';
           if (from === 'all') return true;
           if (from === 'eliminate') return action === 'eliminate';
           return action === 'move' || action === 'control';
