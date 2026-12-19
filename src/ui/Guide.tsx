@@ -455,6 +455,13 @@ export function Guide({ compact }: { compact?: boolean }) {
             «All'arrivo» di tutte le tue altre carte, o di quelle qui. Una copia dentro un'altra copia non scatta.
           </li>
           <li>
+            <b>Testo cambiato</b>: il testo di una carta in gioco cambia quando viene sostituito, tolto (perde l'effetto) o riceve un testo in
+            più (copiato o preso con un'unione). L'innesco «Quando il suo testo cambia» scatta dal testo scritto sulla carta, anche se adesso
+            ne ha un altro o l'ha perso. «Rimette il testo originale» toglie i testi sostituiti o presi e ridà l'effetto. «{W.pres} per ogni…»
+            può contare le carte in gioco con il testo cambiato, e la sua quantità può crescere di 1 ogni volta che il testo di questa carta
+            cambia.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.

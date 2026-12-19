@@ -196,6 +196,9 @@ in corso restano salvati sul dispositivo (localStorage).
   dall'effetto prima, nel suo rione; «Elimina» può colpire le tue carte o quelle avversarie nei rioni vicini.
 - **Effetti di tutte le tue carte**: «Ha i «Sempre» o gli «A fine turno» di altre carte» prende anche gli «A fine turno»
   (con un filtro, per esempio una squadra); «Copia l'effetto» fa scattare gli «All'arrivo» di tutte le tue altre carte.
+- **Testo cambiato**: innesco «Quando il suo testo cambia» (sostituito, tolto o con un testo in più; scatta dal testo
+  scritto sulla carta), «Rimette il testo originale», il conteggio delle carte in gioco con il testo cambiato e, in
+  «Influenza per ogni…», una quantità che cresce di 1 ogni volta che il testo di questa carta cambia.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

@@ -926,6 +926,7 @@ export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean | 2): b
   const gain = Math.max(0, presenceOf(g, part));
   removeUnit(g, part);
   if (part.code) g.s.sides[part.owner].exiled.push(part.code);
+  const textsBefore = (into.extra ?? []).length;
   if (withText === 2 && part.code && part.code !== into.code) {
     // Due copie di ogni testo (mai più di due della stessa carta).
     const list = [...(into.extra ?? [])];
@@ -943,6 +944,7 @@ export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean | 2): b
   emit(g, { type: 'left', unit: part, zone: part.zone, side: part.side, by: into.side });
   emit(g, { type: 'fused', unit: into, other: part, zone: into.zone, side: into.side, by: into.side, code: part.code ?? undefined });
   if (gain > 0) changePresence(g, into, gain, into.side);
+  if ((into.extra ?? []).length !== textsBefore) textChanged(g, into, into.side);
   return true;
 }
 
@@ -951,6 +953,27 @@ export function silence(g: G, u: Unit, by: Side | null) {
   u.silenced = true;
   log(g, '{0} perde l\'effetto.', [u]);
   emit(g, { type: 'silenced', unit: u, zone: u.zone, side: u.side, by });
+  textChanged(g, u, by);
+}
+
+/**
+ * Il testo di una carta in gioco è cambiato (sostituito, tolto o con un testo in più). Lo sente il testo stampato
+ * della carta («Quando il suo testo cambia»), anche se adesso ne ha un altro o l'ha perso; conta le volte.
+ */
+export function textChanged(g: G, u: Unit, by: Side | null) {
+  if (!inPlay(g, u) || !u.code) return;
+  u.data.textHits = (u.data.textHits ?? 0) + 1;
+  const rt = g.rt;
+  const fx = g.db.fx[u.code];
+  if (!fx?.react || rt.depth >= CONFIG.reactionDepth || rt.reacting.has(u.uid)) return;
+  rt.depth++;
+  rt.reacting.add(u.uid);
+  try {
+    fx.react(g, u, { type: 'text_changed', unit: u, zone: u.zone, side: u.side, by });
+  } finally {
+    rt.reacting.delete(u.uid);
+    rt.depth--;
+  }
 }
 
 /** Le carte in mano e nel mazzo con un effetto «Dalla mano o dal mazzo» sentono l'evento. */

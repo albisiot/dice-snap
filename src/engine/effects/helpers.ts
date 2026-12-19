@@ -1230,6 +1230,7 @@ export function cond(g: G, self: Unit, key: string): boolean {
 
 export const COUNTS: Opt[] = [
   { v: 'own_here', label: 'altra tua carta qui' },
+  { v: 'text_changed', label: 'carta in gioco con il testo cambiato (sostituito, tolto o con un testo in più)' },
   { v: 'foe_here', label: 'carta avversaria qui' },
   { v: 'own_any', label: 'altra tua carta in gioco' },
   { v: 'foe_any', label: 'carta avversaria in gioco' },
@@ -1393,6 +1394,8 @@ export function count(g: G, self: Unit, key: string): number {
   switch (key) {
     case 'own_here':
       return inZone ? unitsIn(g, z, mine).filter((u) => u !== self).length : 0;
+    case 'text_changed':
+      return s.units.filter((u) => !!u.code && (!!u.text || !!u.extra?.length || u.silenced)).length;
     case 'cost_any':
       return s.units.filter((u) => u.side === mine && u !== self && u.code).reduce((a, u) => a + card(g, u.code!).cost, 0);
     case 'prev_cost':

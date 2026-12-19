@@ -55,6 +55,7 @@ import {
   returnToHand,
   seen,
   silence,
+  textChanged,
   transform,
   unitsIn,
   zoneName,
@@ -2397,8 +2398,34 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           else t.text = code;
           log(g, `{0} ha ora il testo di ${card(g, code).name}.`, [t]);
           noteTouched(g, t.side, t.code);
+          textChanged(g, t, s.side);
         },
         'a quale carta cambiare il testo?',
+      );
+    },
+  },
+  {
+    id: 'restore_text',
+    moment: 'arrive',
+    label: 'Rimette il testo originale di carte in gioco',
+    params: [en('target', 'A chi', [...TARGETS_OWN, ...targetOpts([...T_FOE_ONE, ...T_FOE_GROUP]), ...targetOpts(['all_here', 'all_any'])], 'self')],
+    text: (p) =>
+      `Rimette il testo originale ${di(TL(p.target))}: via i testi sostituiti o presi da altre carte, e torna l'effetto se era stato tolto (senza rifarne l'«All'arrivo»).`,
+    act: (p) => (g, self, ev) => {
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, _s, t) => {
+          if (!t.code || (!t.text && !t.extra?.length && !t.silenced)) return;
+          delete t.text;
+          delete t.extra;
+          t.silenced = false;
+          log(g, '{0} ha di nuovo il suo testo.', [t]);
+          noteTouched(g, t.side, t.code);
+        },
+        'a quale carta rimettere il testo?',
       );
     },
   },
@@ -2581,14 +2608,17 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
       int('amount', 'Quanto', 1, 3, 1),
       en('dir', 'In più o in meno', o([['up', 'in più (+N)'], ['down', 'in meno (−N)']])),
       int('cap', 'Massimo (0 = nessuno)', 0, 20, 0),
+      en('grow', 'La quantità cresce', o([['no', 'no'], ['text', 'di 1 ogni volta che il testo di questa carta cambia']])),
     ],
     text: (p) => {
       const sg = str(p, 'dir') === 'down' ? '−' : '+';
-      return `${sg}${num(p, 'amount')} ${W.pres} per ogni ${countLabel(pickKey(p, 'count'))}${num(p, 'cap') > 0 ? ` (massimo ${sg}${num(p, 'cap')})` : ''}.`;
+      const grow = str(p, 'grow') === 'text' ? ` Ogni volta che il testo di questa carta cambia, la quantità per ogni carta cresce di 1.` : '';
+      return `${sg}${num(p, 'amount')} ${W.pres} per ogni ${countLabel(pickKey(p, 'count'))}${num(p, 'cap') > 0 ? ` (massimo ${sg}${num(p, 'cap')})` : ''}.${grow}`;
     },
     build: (p) => ({
       ongoing: (g, self, add) => {
-        let v = count(g, self, pickKey(p, 'count')) * num(p, 'amount');
+        const each = num(p, 'amount') + (str(p, 'grow') === 'text' ? (self.data.textHits ?? 0) : 0);
+        let v = count(g, self, pickKey(p, 'count')) * each;
         if (num(p, 'cap') > 0) v = Math.min(v, num(p, 'cap'));
         if (v) add(self, str(p, 'dir') === 'down' ? -v : v);
       },
@@ -4382,6 +4412,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         if (add.length === 0) return;
         s.extra = [...(s.extra ?? []), ...add].slice(0, MAX_EXTRA);
         log(g, `{0} ottiene anche il testo di ${name}.`, refs);
+        textChanged(g, s, s.side);
       };
       const src = str(p, 'source');
       const sg = str(p, 'sg');
@@ -6940,6 +6971,11 @@ export const TRIGGERS: Trigger[] = [
   { v: 'own_discard', label: 'Quando scarti una carta', test: (_g, s, e) => e.type === 'discarded' && e.side === s.side , filterable: true },
   { v: 'self_gained', label: `Quando guadagna ${W.pres}`, test: (_g, s, e) => e.type === 'gained' && e.unit?.uid === s.uid },
   { v: 'self_lost', label: `Quando perde ${W.pres}`, test: (_g, s, e) => e.type === 'lost' && e.unit?.uid === s.uid },
+  {
+    v: 'self_text',
+    label: 'Quando il suo testo cambia (sostituito, tolto o con un testo in più)',
+    test: (_g, s, e) => e.type === 'text_changed' && e.unit?.uid === s.uid,
+  },
   { v: 'any_returned', label: 'Quando una carta torna in mano', test: (_g, _s, e) => e.type === 'returned' , filterable: true },
   { v: 'any_silenced', label: "Quando una carta perde l'effetto", test: (_g, s, e) => e.type === 'silenced' && e.unit?.uid !== s.uid , filterable: true },
   { v: 'self_fused', label: "Quando si unisce con un'altra carta", test: (_g, s, e) => e.type === 'fused' && (e.unit?.uid === s.uid || e.other?.uid === s.uid) },

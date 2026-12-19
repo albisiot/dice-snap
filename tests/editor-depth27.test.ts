@@ -6,9 +6,11 @@
 // «Obbliga le giocate finché è in gioco»: per esempio la prima carta di ogni turno la gioca il caso.
 // «Mette in gioco» al posto di ogni carta colpita dall'effetto prima; «Elimina» le carte nei rioni vicini.
 // «Ha gli «A fine turno» di altre carte»; «Copia l'effetto» di tutte le tue altre carte (per esempio i loro «All'arrivo»).
+// «Quando il suo testo cambia», «Rimette il testo originale», le carte con il testo cambiato e la quantità che cresce.
 import { describe, expect, it } from 'vitest';
-import { addToHand, changePresence, computeBoard, destroyZone, fuseInto } from '../src/engine/core';
+import { addToHand, changePresence, computeBoard, destroyZone, fuseInto, silence } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
+import { count } from '../src/engine/effects/helpers';
 import { forcedModes, resolveTurn, startTurn } from '../src/engine/game';
 import type { CardDef, EffectSpec, G } from '../src/engine/types';
 import { buildView } from '../src/engine/view';
@@ -529,5 +531,79 @@ describe('Gli «A fine turno» di altre carte, e la copia da tutte le tue altre 
     expect(leg.bonus).toBe(6); // +4 dagli «All'arrivo», +2 dagli «A fine turno»
     const d = place(g, 0, 1, 'D2');
     expect(presOf(g, d)).toBe(5); // 3 + 1 + 1 dai «Sempre» di MA e MB
+  });
+});
+
+describe('Quando il suo testo cambia, e il testo originale', () => {
+  const dream = [
+    e('o_per', { count: 'text_changed', amount: 1, dir: 'up', grow: 'text' }),
+    e('restore_text', { target: 'self' }, { on: 'self_text' }),
+  ];
+  const setter = [e('set_text', { target: 'foe_strongest_here', into: 'card', code: 'D2' })];
+  function dreamTable(): G {
+    const g = game(dbWith([...MORE, mk('DQ', 6, 8, dream), mk('SET', 1, 1, setter), mk('BK', 7, 10, [e('give', { target: 'self', amount: 3 }, { on: 'self_text' })])]), { seed: 1 });
+    g.s.sides[0].hand = [];
+    g.s.sides[1].hand = [];
+    return g;
+  }
+  const presOf = (g: G, u: { uid: number }) => computeBoard(g).pres.get(u.uid);
+
+  it('scrive il testo giusto', () => {
+    expect(validateEffects(dream)).toBeNull();
+    const t = text(dream);
+    expect(t).toContain('Sempre: +1 Influenza per ogni carta in gioco con il testo cambiato (sostituito, tolto o con un testo in più). Ogni volta che il testo di questa carta cambia, la quantità per ogni carta cresce di 1.');
+    expect(t).toContain("Quando il suo testo cambia (sostituito, tolto o con un testo in più): Rimette il testo originale di questa carta");
+  });
+
+  it('conta le carte in gioco con il testo sostituito, tolto o con un testo in più', () => {
+    const g = dreamTable();
+    const a = place(g, 0, 0, 'D2');
+    const b = place(g, 1, 1, 'D3');
+    const c = place(g, 0, 2, 'D5');
+    expect(count(g, a, 'text_changed')).toBe(0);
+    a.text = 'D3';
+    silence(g, b, 0);
+    c.extra = ['D2'];
+    expect(count(g, a, 'text_changed')).toBe(3);
+  });
+
+  it('quando gli cambiano il testo lo rimette, e il bonus per carta cresce di 1', () => {
+    const g = dreamTable();
+    const dq = place(g, 0, 1, 'DQ');
+    const mute = place(g, 1, 0, 'D3');
+    silence(g, mute, 0);
+    expect(presOf(g, dq)).toBe(9); // 8 + 1 × 1 carta cambiata
+    // L'avversario gli sostituisce il testo: lo rimette subito.
+    resolveTurn(g, [[], [playFromHand(g, 1, 'SET', 1)]]);
+    expect(dq.text).toBeUndefined();
+    expect(dq.data.textHits).toBe(1);
+    expect(g.s.log.some((l) => l.text.includes('ha di nuovo il suo testo'))).toBe(true);
+    expect(presOf(g, dq)).toBe(10); // 8 + 2 × 1
+    // Gli tolgono l'effetto: lo riprende, e la quantità sale ancora.
+    silence(g, dq, 1);
+    expect(dq.silenced).toBe(false);
+    expect(presOf(g, dq)).toBe(11); // 8 + 3 × 1
+  });
+
+  it("scatta dal testo stampato anche se l'effetto è stato tolto", () => {
+    const g = dreamTable();
+    const bk = place(g, 0, 1, 'BK');
+    silence(g, bk, 1);
+    expect(bk.silenced).toBe(true);
+    expect(bk.bonus).toBe(3);
+    const u = place(g, 0, 0, 'D2');
+    const into = place(g, 0, 2, 'BK');
+    // Un testo in più con l'unione conta come cambio di testo.
+    expect(fuseInto(g, into, u, true)).toBe(true);
+    expect(into.bonus).toBe(6); // +3 dall'unione (l'Influenza di D2) e +3 perché il testo è cambiato
+    expect(into.data.textHits).toBe(1);
+  });
+
+  it('«Rimette il testo originale» non fa niente a una carta con il suo testo', () => {
+    const g = table([e('restore_text', { target: 'own_all_here' })]);
+    const d = place(g, 0, 1, 'D2');
+    play(g);
+    expect(d.text).toBeUndefined();
+    expect(g.s.log.some((l) => l.text.includes('ha di nuovo il suo testo'))).toBe(false);
   });
 });

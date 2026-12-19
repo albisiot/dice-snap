@@ -405,7 +405,9 @@ export type EvType =
   /** Un Evento giocato (o messo in gioco da un effetto), dopo il suo effetto. */
   | 'event_played'
   /** Due carte si uniscono: unit è quella che resta, other quella che si unisce a lei. */
-  | 'fused';
+  | 'fused'
+  /** Il testo di una carta in gioco è cambiato (sostituito, tolto o con un testo in più): lo sente solo il suo testo stampato. */
+  | 'text_changed';
 
 export interface Ev {
   type: EvType;
