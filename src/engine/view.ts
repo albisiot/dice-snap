@@ -301,10 +301,35 @@ export function peekPlan(g: G, viewer: Side, plan: { plays: Play[]; acts: number
   };
 }
 
+/** Il motore chiama i due lati «A» e «B»: per chi guarda diventano «tu» e «l'avversario». */
+const WHO_VERBS: Record<string, string> = { sposta: 'Sposti', attiva: 'Attivi', completa: 'Completi', doveva: 'Dovevi', scarta: 'Scarti', rimescola: 'Rimescoli' };
+const WHO_RULES: [RegExp, (me: boolean, w: string) => string][] = [
+  [/^Si svela per primo (?<s>[AB])/, (me) => (me ? 'Ti sveli per primo' : "Si svela per primo l'avversario")],
+  [/^Vince (?<s>[AB])!/, (me) => (me ? 'Vinci tu!' : "Vince l'avversario!")],
+  [/^(?<s>[AB]) scambia una carta della sua mano con una della mano avversaria/, (me) => (me ? 'Scambi una carta della tua mano con una della mano avversaria' : "L'avversario scambia una carta della sua mano con una della tua")],
+  [/^(?<s>[AB]) (?<w>sposta|attiva|completa|doveva|scarta|rimescola) /, (me, w) => (me ? `${WHO_VERBS[w]} ` : `L'avversario ${w} `)],
+  [/^(?<s>[AB]): /, (me) => (me ? 'Tu: ' : 'Avversario: ')],
+  [/\b(?<w>il|Il) totale di (?<s>[AB])\b/, (me, w) => (me ? `${w} tuo totale` : `${w} totale dell'avversario`)],
+  [/\bnella mano di (?<s>[AB])\b/, (me) => (me ? 'nella tua mano' : "nella mano dell'avversario")],
+  [/^Una carta condannata di (?<s>[AB])\b/, (me) => (me ? 'Una tua carta condannata' : "Una carta condannata dell'avversario")],
+  [/^Le carte di (?<s>[AB])\b/, (me) => (me ? 'Le tue carte' : "Le carte dell'avversario")],
+  [/^La prima carta di (?<s>[AB])\b/, (me) => (me ? 'La tua prima carta' : "La prima carta dell'avversario")],
+  [/ a (?<s>[AB])\.$/, (me) => (me ? ' a te.' : " all'avversario.")],
+];
+export function forViewer(text: string, viewer: Side): string {
+  for (const [re, to] of WHO_RULES) {
+    const m = re.exec(text);
+    if (!m?.groups) continue;
+    const me = m.groups.s === (viewer === 0 ? 'A' : 'B');
+    text = text.slice(0, m.index) + to(me, m.groups.w ?? '') + text.slice(m.index + m[0].length);
+  }
+  return text;
+}
+
 /** Le righe del registro con i nomi; «carta coperta» per le carte che chi guarda non vede. */
 export function renderLog(g: G, viewer: Side, lines: LogLine[] = g.s.log): string[] {
   return lines.map((l) => {
-    let t = l.text;
+    let t = forViewer(l.text, viewer);
     (l.refs ?? []).forEach((r, i) => {
       const u = findUnit(g, r.uid);
       const name = u && isHiddenFor(g, u, viewer) ? 'una carta coperta' : r.name;

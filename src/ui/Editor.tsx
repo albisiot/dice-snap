@@ -8,7 +8,7 @@ import { CUSTOM_LIMITS, MAX_CUSTOM, blankCard, checkCustomCard, cleanIncoming, c
 import { CONFIG } from '../engine/config';
 import { EVENT_ARRIVE, EVENT_MOMENTS, LIMIT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
-import { DRAW_ACTIONS, GS_ACTIONS, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type TemplateDef } from '../engine/effects/templates';
+import { DRAW_ACTIONS, GS_ACTIONS, GS_PLACE, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
 import { familyOf } from '../engine/core';
 import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
@@ -56,6 +56,11 @@ function templatesFor(m: MomentKey): TemplateDef[] {
   if (m === 'draw') return TEMPLATE_LIST.filter((t) => t.moment === m || DRAW_ACTIONS.includes(t.id));
   if (ACTION_MOMENTS.includes(m)) return TEMPLATE_LIST.filter((t) => t.act || t.moment === m);
   return TEMPLATE_LIST.filter((t) => t.moment === m);
+}
+
+/** A inizio partita e alla pesca la carta non è in un rione: «Mette in gioco» parte da un rione a caso invece che da «qui». */
+function placeFor(m: MomentKey, tid: string, params: P): P {
+  return (m === 'gameStart' || m === 'draw') && tid === 'summon' && !GS_PLACE.includes(String(params.where)) ? { ...params, where: 'random' } : params;
 }
 
 function fromSpec(spec: EffectSpec): EditEffect {
@@ -544,12 +549,14 @@ function CardForm({
   const setMoment = (i: number, m: MomentKey) => {
     const avail = templatesFor(m);
     const cur = effects[i];
+    if (!cur || avail.length === 0) return;
     const keep = avail.some((t) => t.id === cur.template);
     const tid = keep ? cur.template : avail[0].id;
-    update(i, { moment: m, template: tid, params: keep ? cur.params : withDefaults(TEMPLATES[tid], {}) });
+    update(i, { moment: m, template: tid, params: placeFor(m, tid, keep ? cur.params : withDefaults(TEMPLATES[tid], {})) });
   };
   const setTemplate = (i: number, tid: string) => {
-    if (TEMPLATES[tid]) update(i, { template: tid, params: withDefaults(TEMPLATES[tid], {}) });
+    const m = isLinked(effects, i) ? effects[i - 1].moment : effects[i]?.moment;
+    if (TEMPLATES[tid] && m) update(i, { template: tid, params: placeFor(m, tid, withDefaults(TEMPLATES[tid], {})) });
   };
   const setLink = (i: number, link: string) => {
     const cur = effects[i];

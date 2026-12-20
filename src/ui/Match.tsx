@@ -8,7 +8,7 @@ import { CONFIG } from '../engine/config';
 import { threatTexts } from '../engine/effects/threats';
 import { ABILITY_NAMES, ABILITY_SHORT, W } from '../engine/theme';
 import type { CardDef, Choice, ForceMode, Frame, G, Move, Play } from '../engine/types';
-import { buildView, peekPlan, renderLog, type Closing, type SideView, type UnitView } from '../engine/view';
+import { buildView, forViewer, peekPlan, renderLog, type Closing, type SideView, type UnitView } from '../engine/view';
 import { BigCard, Die, EffectLines, HandCard, Modal, UnitCard, handMarkLines } from './common';
 import { Guide } from './Guide';
 import { saveMatch } from './store';
@@ -387,9 +387,17 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
   useEffect(() => {
     const board = boardRef.current;
     if (!board || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => fitBoard.current());
+    // Al fotogramma dopo: cambiare i posti dentro la richiamata farebbe scattare l'avviso «ResizeObserver loop».
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => fitBoard.current());
+    });
     ro.observe(board);
-    return () => ro.disconnect();
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, []);
 
   const renderSlots = (z: number, side: 0 | 1) => {
@@ -561,7 +569,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
 
       <div className="caption">
         {phase === 'thinking' && 'Il bot sceglie le sue carte…'}
-        {phase === 'reveal' && (frame?.text ?? '')}
+        {phase === 'reveal' && forViewer(frame?.text ?? '', HUMAN)}
         {phase === 'plan' && error && <span className="error">{error}</span>}
         {phase === 'plan' && !error && sel !== null && 'Tocca un rione evidenziato per giocare la carta.'}
         {phase === 'plan' && !error && movingUnit && (
