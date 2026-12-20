@@ -102,8 +102,9 @@ export function tryResolve(g: G, plays: Play[], acts: number[], answers: number[
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   const frames = g2.rt.frames;
-  g2.rt.frames = null;
+  // Anche l'inizio del turno dopo si vede: pescate, Dadi, l'Imprevisto scoperto e gli effetti «A inizio turno».
   if (g2.s.phase !== 'over') startTurn(g2);
+  g2.rt.frames = null;
   g2.decide = [botDecider, botDecider];
   return { ok: true, g: g2, frames, logFrom };
 }

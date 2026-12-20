@@ -541,9 +541,42 @@ export interface Choice {
 
 export type Decider = (g: G, side: Side, choice: Choice, apply: (g: G, index: number) => void) => number;
 
+/** Un effetto che scatta durante lo svelamento: chi lo fa, quando, che cosa dice e se ha fatto qualcosa. */
+export interface FrameFx {
+  uid: number;
+  side: Side;
+  code: string | null;
+  name: string;
+  /** Il momento («All'arrivo», «A fine turno», «Attiva»…), la sua chiave e il testo dell'effetto. */
+  label: string;
+  moment?: string;
+  body: string;
+  /** false se l'effetto non ha cambiato niente. */
+  did: boolean;
+}
+
+/** Un evento successo fra un fotogramma e l'altro (per le animazioni del tabellone). */
+export interface FrameEv {
+  type: EvType;
+  uid?: number;
+  side?: Side;
+  zone?: number;
+  from?: number;
+  to?: number;
+  amount?: number;
+  played?: boolean;
+  hid?: number;
+  /** La carta che si unisce a un'altra. */
+  other?: number;
+}
+
 export interface Frame {
   text: string;
   state: State;
+  /** L'effetto che ha prodotto questo fotogramma, se è un passo di un effetto. */
+  fx?: FrameFx;
+  /** Gli eventi dal fotogramma prima. */
+  evs?: FrameEv[];
 }
 
 export interface Runtime {
@@ -573,6 +606,12 @@ export interface Runtime {
   exclude?: Set<number>;
   /** Vero mentre si risolve il turno (dallo svelamento alla fine del turno): una carta che arriva in mano ora si gioca dal turno dopo. */
   resolving?: boolean;
+  /** Mentre si registra lo svelamento: gli eventi dall'ultimo fotogramma, gli effetti in corso e lo stato dell'ultimo fotogramma. */
+  fxEvs?: FrameEv[];
+  fxStack?: Omit<FrameFx, 'did'>[];
+  lastSig?: string;
+  /** Che cosa sta succedendo (la scritta per un fotogramma che non è il passo di un effetto). */
+  ctx?: string;
 }
 
 export interface PrevHit {

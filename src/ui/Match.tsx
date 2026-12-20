@@ -1,5 +1,5 @@
 // La partita contro il bot: tabellone a tre colonne, mano in basso, svelamento animato, scelte dentro gli effetti.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { BOT_LEVELS, chooseBotPlays, type BotPlan } from '../engine/bot';
 import { affinityOf, findUnit, freshRuntime, zoneName } from '../engine/core';
 import { activationCost, nextCostAnywhere, planCosts, seesFirst, validatePlays } from '../engine/game';
@@ -9,6 +9,8 @@ import { threatTexts } from '../engine/effects/threats';
 import { ABILITY_NAMES, ABILITY_SHORT, W } from '../engine/theme';
 import type { CardDef, Choice, ForceMode, Frame, G, Move, Play } from '../engine/types';
 import { buildView, forViewer, peekPlan, renderLog, type Closing, type SideView, type UnitView } from '../engine/view';
+import { MOMENTS } from '../engine/effects/templates';
+import { frameMs, revealFx } from './revealFx';
 import { BigCard, Die, EffectLines, HandCard, Modal, UnitCard, handMarkLines } from './common';
 import { Guide } from './Guide';
 import { saveMatch } from './store';
@@ -131,24 +133,48 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     if (frame) return buildView({ s: frame.state, db: g.db, decide: g.decide, rt: freshRuntime(true) }, HUMAN);
     return buildView(g, HUMAN);
   }, [g, frame]);
-  const prevUids = useMemo(() => {
-    if (phase !== 'reveal' || frameIdx === 0) return null;
-    return new Set(frames[frameIdx - 1].state.units.map((u) => u.uid));
-  }, [phase, frameIdx, frames]);
+  // Che cosa è cambiato rispetto al passo prima: ogni tipo di effetto ha la sua animazione (vedi revealFx.ts).
+  // Il primo passo («Si svela per primo») non ha niente da animare: i Dadi spesi per le carte si vedono già.
+  const fx = useMemo(() => {
+    if (!frame || frameIdx === 0) return null;
+    const pv = buildView({ s: frames[frameIdx - 1].state, db: g.db, decide: g.decide, rt: freshRuntime(true) }, HUMAN);
+    return revealFx(pv, view, frame);
+  }, [frame, frameIdx, frames, g, view]);
+  const fxColor = frame?.fx ? (frame.fx.did ? (MOMENTS[frame.fx.moment as keyof typeof MOMENTS]?.color ?? 'var(--gold2)') : '#9aa3b2') : undefined;
+  const tFx = (z: number, side: 0 | 1) => {
+    const d = fx?.totals.get(`${z}:${side}`);
+    return d ? (d > 0 ? 'fx-cnt up' : 'fx-cnt down') : '';
+  };
 
-  // Animazione dello svelamento.
+  // Animazione dello svelamento: un passo resta di più se un effetto ha fatto qualcosa da guardare.
   useEffect(() => {
-    if (phase !== 'reveal') return;
-    // Un Evento appena giocato resta sul tabellone il doppio: subito dopo sparisce.
-    const slow = frames[frameIdx]?.state.showEvent ? 2 : 1;
-    if (frameIdx >= frames.length - 1) {
-      const t = setTimeout(() => finishReveal(), (650 * slow) / speed);
-      return () => clearTimeout(t);
-    }
-    const t = setTimeout(() => setFrameIdx((i) => i + 1), (750 * slow) / speed);
+    if (phase !== 'reveal' || !frame) return;
+    const ms = frameMs(frame, fx) / speed;
+    const t = setTimeout(() => (frameIdx >= frames.length - 1 ? finishReveal() : setFrameIdx((i) => i + 1)), ms);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, frameIdx, frames.length, speed]);
+
+  /** La scritta del passo: chi fa l'effetto, il momento e che cosa fa (o che non ha fatto niente). */
+  function fxCaption(): ReactNode {
+    const f = frame?.fx;
+    if (!f) return forViewer(frame?.text ?? '', HUMAN);
+    const shown = view.zones.flatMap((z) => [...z.units[0], ...z.units[1]]).find((u) => u.uid === f.uid);
+    if (shown?.hidden) return "Una carta coperta dell'avversario fa il suo effetto";
+    return (
+      <>
+        <span className="cap-who">
+          {f.name} <span className="muted">({f.side === HUMAN ? 'tua' : "dell'avversario"})</span>
+        </span>{' '}
+        <span className="cap-moment" style={{ color: fxColor }}>
+          {f.label}
+        </span>
+        {': '}
+        {f.body}
+        {!f.did && <span className="cap-none"> Non ha fatto niente.</span>}
+      </>
+    );
+  }
 
   function finishReveal() {
     const ng = nextG.current;
@@ -322,7 +348,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     const items: ReactNode[] = [];
     if (zv.event && zv.event.side === side)
       items.push(
-        <span key="shown" className="zevent shown">
+        <span key="shown" className={`zevent shown ${fx?.srcEvent ? 'fx-src' : ''} ${fx?.srcEvent && frame?.fx && !frame.fx.did ? 'fx-none' : ''}`} style={fxColor ? ({ '--fxc': fxColor } as CSSProperties) : undefined}>
           ↯ Evento: {card(zv.event.code).name}
         </span>,
       );
@@ -417,7 +443,9 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
             card={c}
             act={act}
             move={move}
-            flash={!!prevUids && !prevUids.has(u.uid)}
+            flash={fx?.units.get(u.uid)?.main === 'played'}
+            fx={fx?.units.get(u.uid)}
+            fxColor={fxColor}
             onClick={() => sel === null && moveSel === null && setDetail({ kind: 'unit', uid: u.uid })}
           />
         </div>,
@@ -445,6 +473,14 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
             )}
           </div>,
         );
+    // Le carte appena uscite restano un attimo al loro posto, per far vedere che cosa è successo.
+    for (const gh of fx?.ghosts ?? [])
+      if (gh.u.zone === z && gh.u.side === side && cells.length < 4)
+        cells.push(
+          <div className="slot ghost" key={`g${gh.u.uid}`} style={{ border: 0, background: 'transparent' }} aria-hidden>
+            <UnitCard u={gh.u} card={gh.u.code ? card(gh.u.code) : undefined} fx={gh.fx} fxColor={fxColor} />
+          </div>,
+        );
     while (cells.length < 4) cells.push(<div className="slot" key={`e${cells.length}`} />);
     // L'avversario riempie dall'alto verso il centro, tu dal centro verso il basso.
     const ordered = side === HUMAN ? cells : [cells[2], cells[3], cells[0], cells[1]];
@@ -460,7 +496,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
   const liveUnit = detail?.kind === 'unit' ? findUnit(g, detail.uid) : undefined;
 
   return (
-    <div className="match">
+    <div className="match" style={{ '--fxs': String(1 / speed) } as CSSProperties}>
       <div className="mhead">
         <button className="icon-btn" onClick={() => setPanel('menu')} aria-label="Menu">
           ☰
@@ -481,7 +517,10 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
       </div>
 
       <div className="foe-info">
-        <span>Bot {BOT_LEVELS.find((l) => l.v === rec.level)?.label.toLowerCase()}: {view.foeHandCount} in mano</span>
+        <span key={`fh${frameIdx}`} className={fx && fx.foeHand !== 0 ? (fx.foeHand > 0 ? 'fx-cnt up' : 'fx-cnt down') : ''}>
+          Bot {BOT_LEVELS.find((l) => l.v === rec.level)?.label.toLowerCase()}: {view.foeHandCount} in mano
+          {fx && fx.foeHand !== 0 && <b className="fx-delta">{fx.foeHand > 0 ? `+${fx.foeHand}` : `−${-fx.foeHand}`}</b>}
+        </span>
         <span>· {view.foeDeckCount} nel mazzo</span>
         <span>· {view.foeEliminatedCount} eliminate</span>
         {view.foeForced.map((m) => (
@@ -504,7 +543,11 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               {renderSlots(zv.idx, 1)}
               {renderEvents(zv.idx, 1)}
               <div className="zcenter">
-                <div className={`total foe ${lead === 1 ? 'lead' : ''}`} title={zv.frozen[1] ? 'Totale fermo: non cambia più' : undefined}>
+                <div
+                  key={`t1-${frameIdx}`}
+                  className={`total foe ${lead === 1 ? 'lead' : ''} ${tFx(zv.idx, 1)}`}
+                  title={zv.frozen[1] ? 'Totale fermo: non cambia più' : undefined}
+                >
                   {zv.totals[1]}
                   {zv.hiddenFoe ? '+?' : ''}
                   {zv.frozen[1] && <span className="frozen" aria-label="totale fermo">❄</span>}
@@ -555,7 +598,11 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     </div>
                   )}
                 </div>
-                <div className={`total me ${lead === 0 ? 'lead' : ''}`} title={zv.frozen[0] ? 'Totale fermo: non cambia più' : undefined}>
+                <div
+                  key={`t0-${frameIdx}`}
+                  className={`total me ${lead === 0 ? 'lead' : ''} ${tFx(zv.idx, 0)}`}
+                  title={zv.frozen[0] ? 'Totale fermo: non cambia più' : undefined}
+                >
                   {zv.totals[0]}
                   {zv.frozen[0] && <span className="frozen" aria-label="totale fermo">❄</span>}
                 </div>
@@ -567,9 +614,9 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
         })}
       </div>
 
-      <div className="caption">
+      <div className={`caption ${frame?.fx ? 'fx' : ''}`} key={phase === 'reveal' ? `c${frameIdx}` : 'c'}>
         {phase === 'thinking' && 'Il bot sceglie le sue carte…'}
-        {phase === 'reveal' && forViewer(frame?.text ?? '', HUMAN)}
+        {phase === 'reveal' && fxCaption()}
         {phase === 'plan' && error && <span className="error">{error}</span>}
         {phase === 'plan' && !error && sel !== null && 'Tocca un rione evidenziato per giocare la carta.'}
         {phase === 'plan' && !error && movingUnit && (
@@ -654,11 +701,14 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               <div className="panel see-note">👁 Questo turno l'avversario vede la tua giocata prima di scegliere la sua.</div>
             )}
             <div className="dock-row">
-              <div className="charge" title={`${W.dice} rimasti in questo turno`}>
-                <Die n={Math.max(0, phase === 'plan' ? left : sd.charge)} size={30} tone={left < 0 ? 'up' : 'gold'} />
-                <span className="num">
-                  {phase === 'plan' ? left : sd.charge}/{sd.charge}
-                </span>
+              <div
+                key={`ch${frameIdx}`}
+                className={`charge ${fx && fx.dice !== 0 ? (fx.dice > 0 ? 'fx-cnt up' : 'fx-cnt down') : ''}`}
+                title={`${W.dice} rimasti in questo turno`}
+              >
+                <Die n={Math.max(0, phase === 'plan' ? left : phase === 'reveal' ? view.charge : sd.charge)} size={30} tone={left < 0 ? 'up' : 'gold'} />
+                <span className="num">{phase === 'plan' ? `${left}/${sd.charge}` : phase === 'reveal' ? view.charge : `${sd.charge}/${sd.charge}`}</span>
+                {fx && fx.dice !== 0 && <b className="fx-delta">{fx.dice > 0 ? `+${fx.dice}` : `−${-fx.dice}`}</b>}
                 <span className="muted small">{W.dice}</span>
               </div>
               <span className="muted small grow" style={{ textAlign: 'right' }}>
@@ -701,6 +751,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                       lockedTurn={h.lockedTurn}
                       muted={h.muted}
                       textOf={h.textOf}
+                      fx={fx?.hand.get(h.hid)}
                       selected={sel === h.hid}
                       dim={phase === 'plan' && (cost > left || autoplay)}
                       onClick={() => clickHand(h.hid)}

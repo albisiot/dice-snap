@@ -1,7 +1,7 @@
 // Dalle specifiche salvate ({ template, params, on?, after? }) agli effetti del motore,
 // più il testo per i giocatori e il controllo dei limiti (lo stesso usato dall'EDITOR).
 import { CONFIG } from '../config';
-import { baseOf, findUnit, fxOf, log, makeUnit, objDone, presenceOf, rand } from '../core';
+import { baseOf, findUnit, fxOf, fxStep, log, makeUnit, objDone, presenceOf, rand } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, type P } from './helpers';
@@ -309,12 +309,29 @@ function validateEvent(effects: EffectSpec[]): string | null {
 
 // ---------- Compilazione ----------
 
-function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
+/** Il testo di un effetto (o di un gruppo legato) per i passi dello svelamento: si calcola solo quando serve. */
+type StepText = { label: string; moment: string; body: string };
+function stepText(group: EffectSpec[]): () => StepText {
+  let t: StepText | null = null;
+  return () => {
+    if (!t) {
+      const x = cardTexts({ effects: group } as CardDef)[0];
+      t = { label: x?.label ?? '', moment: x?.moment ?? 'none', body: x?.body ?? '' };
+    }
+    return t;
+  };
+}
+
+function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepText): ZoneEffect {
   const t = TEMPLATES[spec.template];
   const p = withDefaults(t, spec.params);
   if (t.act) {
-    const act = groupAct ?? limitWrap(spec, t.act(p), key);
+    // Mentre si registra lo svelamento ogni effetto diventa un passo: chi lo fa, che cosa dice e se ha fatto qualcosa.
+    const shown = (always: boolean, f: ActFn): ActFn =>
+      txt ? (g, u, ev) => (g.rt.frames ? fxStep(g, u, { ...txt(), always }, () => f(g, u, ev)) : f(g, u, ev)) : f;
+    const plain = groupAct ?? limitWrap(spec, t.act(p), key);
     const on = spec.on ?? 'arrive';
+    const act = shown(on === 'arrive' || on === 'activate', plain);
     switch (on) {
       case 'arrive':
         return { arrive: (g, u) => act(g, u) };
@@ -395,7 +412,7 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = ''): ZoneEffect {
               const fired = u.data[gk] ?? 0;
               u.data[gk] = fired + 1;
               const bonus = Math.floor(fired / grow);
-              if (bonus > 0) return t.act!({ ...p, [ak]: Number(p[ak] ?? 0) + bonus })(g, u, ev);
+              if (bonus > 0) return shown(false, t.act!({ ...p, [ak]: Number(p[ak] ?? 0) + bonus }))(g, u, ev);
             }
             act(g, u, ev);
           },
@@ -742,7 +759,8 @@ function compileParts(effects: EffectSpec[], prefix = ''): ZoneEffect[] {
     const linkable = (k: number) => !!list[k].link && isActionTemplate(list[k].template) && isActionTemplate(list[k - 1].template) && sameMoment(list[k - 1], list[k]);
     while (j < list.length && isActionTemplate(list[i].template) && linkable(j)) j++;
     const group = list.slice(i, j);
-    const part = group.length > 1 ? partOf(group[0], groupAct(group, `${prefix}${i}`), `${prefix}${i}`) : partOf(group[0], undefined, `${prefix}${i}`);
+    const txt = stepText(group);
+    const part = group.length > 1 ? partOf(group[0], groupAct(group, `${prefix}${i}`), `${prefix}${i}`, txt) : partOf(group[0], undefined, `${prefix}${i}`, txt);
     // «Più forte di questa»: con l'Influenza che aveva all'inizio del suo momento.
     if (group.some((e) => Object.values(e.params ?? {}).some((v) => v === 'foe_played_stronger' || v === 'foe_new_stronger'))) part.snap = true;
     parts.push(group[0].after === 'objective' ? gate(part) : part);

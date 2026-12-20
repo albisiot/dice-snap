@@ -37,91 +37,106 @@ export function Home({
   const install = useInstallState();
 
   return (
-    <div className="app">
+    <div className="app home-app">
       <div className="home">
-        <div className="logo">
-          <div className="dice-row">
-            <Die n={3} size={34} />
-            <Die n={5} size={34} />
-            <Die n={6} size={34} />
+        <div className="home-col logo-col">
+          <div className="logo">
+            <div className="dice-row">
+              <Die n={3} size={34} />
+              <Die n={5} size={34} />
+              <Die n={6} size={34} />
+            </div>
+            <h1>{GAME_TITLE}</h1>
+            <p>{GAME_SUBTITLE}</p>
           </div>
-          <h1>{GAME_TITLE}</h1>
-          <p>{GAME_SUBTITLE}</p>
         </div>
 
-        {saved && (
-          <button className="btn primary" style={{ padding: 14, fontSize: 16 }} onClick={onResume}>
-            Riprendi la partita (turno {savedTurn})
-          </button>
-        )}
+        <div className="home-col play-col">
+          {saved && (
+            <button className="btn primary big" onClick={onResume}>
+              Riprendi la partita (turno {savedTurn})
+            </button>
+          )}
 
-        <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <label className="field">
-            <span>Mazzo</span>
-            <select value={deck?.id} onChange={(e) => onSettings({ ...settings, deckId: e.target.value })}>
-              {decks.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name} ({d.cards.length}/{CONFIG.deckSize})
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="field">
-            <span>Avversario</span>
+          <div className="panel play">
+            <label className="field">
+              <span>Mazzo</span>
+              <select value={deck?.id} onChange={(e) => onSettings({ ...settings, deckId: e.target.value })}>
+                {decks.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.cards.length}/{CONFIG.deckSize})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="field">
+              <span>Avversario</span>
+              <div className="seg">
+                {BOT_LEVELS.map((l) => (
+                  <button
+                    key={l.v}
+                    className={settings.level === l.v ? 'on' : ''}
+                    onClick={() => onSettings({ ...settings, level: l.v as BotLevel })}
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
+              <span className="small muted">{BOT_LEVELS.find((l) => l.v === settings.level)?.help}</span>
+            </div>
+            {deckError && <div className="error">{deckError}</div>}
+            <button
+              className={saved ? 'btn' : 'btn primary big'}
+              disabled={!!deckError}
+              onClick={onPlay}
+              title={saved ? 'Una nuova partita sostituisce quella in corso' : undefined}
+            >
+              {saved ? 'Nuova partita' : 'Gioca'}
+            </button>
+            {saved && <span className="small muted replace-note">Una nuova partita sostituisce quella in corso.</span>}
+          </div>
+        </div>
+
+        <div className="home-col menu-col">
+          <div className="menu">
+            <button className="btn" onClick={() => onGo('decks')}>
+              Mazzi <span className="muted small">crea e modifica</span>
+            </button>
+            <button className="btn" onClick={() => onGo('cards')}>
+              Carte <span className="muted small">tutto il catalogo</span>
+            </button>
+            <button className="btn" onClick={() => onGo('guide')}>
+              Come si gioca <span className="muted small">regole e momenti</span>
+            </button>
+            <button className="btn" onClick={() => onGo('editor')}>
+              EDITOR <span className="muted small">carte e Imprevisti</span>
+            </button>
+          </div>
+
+          <div className="field speed">
+            <span>Velocità dello svelamento</span>
             <div className="seg">
-              {BOT_LEVELS.map((l) => (
-                <button key={l.v} className={settings.level === l.v ? 'on' : ''} onClick={() => onSettings({ ...settings, level: l.v as BotLevel })}>
-                  {l.label}
+              {SPEEDS.map((s) => (
+                <button key={s.v} className={settings.speed === s.v ? 'on' : ''} onClick={() => onSettings({ ...settings, speed: s.v })}>
+                  {s.label}
                 </button>
               ))}
             </div>
-            <span className="small muted">{BOT_LEVELS.find((l) => l.v === settings.level)?.help}</span>
           </div>
-          {deckError && <div className="error">{deckError}</div>}
-          <button className="btn primary" style={{ padding: 14, fontSize: 17 }} disabled={!!deckError} onClick={onPlay}>
-            {saved ? 'Nuova partita' : 'Gioca'}
-          </button>
-          {saved && <span className="small muted">Una nuova partita sostituisce quella in corso.</span>}
-        </div>
-
-        <div className="menu">
-          <button className="btn" onClick={() => onGo('decks')}>
-            Mazzi <span className="muted small">crea e modifica</span>
-          </button>
-          <button className="btn" onClick={() => onGo('cards')}>
-            Carte <span className="muted small">tutto il catalogo</span>
-          </button>
-          <button className="btn" onClick={() => onGo('guide')}>
-            Come si gioca <span className="muted small">regole e momenti</span>
-          </button>
-          <button className="btn" onClick={() => onGo('editor')}>
-            EDITOR <span className="muted small">carte e Imprevisti</span>
-          </button>
-        </div>
-
-        <div className="field">
-          <span>Velocità dello svelamento</span>
-          <div className="seg">
-            {SPEEDS.map((s) => (
-              <button key={s.v} className={settings.speed === s.v ? 'on' : ''} onClick={() => onSettings({ ...settings, speed: s.v })}>
-                {s.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {install === 'prompt' && (
-          <button className="btn" onClick={() => void promptInstall()}>
-            Installa l'app <span className="muted small">si gioca anche senza rete</span>
-          </button>
-        )}
-        {install === 'ios' && (
-          <p className="small muted install-hint">
-            Per averla come app: tocca <b>Condividi</b> e poi <b>Aggiungi alla schermata Home</b>. Funziona anche senza rete.
+          {install === 'prompt' && (
+            <button className="btn install" onClick={() => void promptInstall()}>
+              Installa l'app <span className="muted small">si gioca anche senza rete</span>
+            </button>
+          )}
+          {install === 'ios' && (
+            <p className="small muted install-hint">
+              Per averla come app: tocca <b>Condividi</b> e poi <b>Aggiungi alla schermata Home</b>. Funziona anche senza rete.
+            </p>
+          )}
+          <p className="small muted home-note">
+            Si gioca contro il computer, tutto nel browser. Mazzi, modifiche e partita in corso restano salvati su questo dispositivo.
           </p>
-        )}
-        <p className="small muted" style={{ textAlign: 'center' }}>
-          Si gioca contro il computer, tutto nel browser. Mazzi, modifiche e partita in corso restano salvati su questo dispositivo.
-        </p>
+        </div>
       </div>
     </div>
   );

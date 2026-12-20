@@ -12,6 +12,7 @@ import {
   type DeckMod,
   type Ev,
   type Family,
+  type FrameFx,
   type G,
   type GuardAction,
   type HandCard,
@@ -112,10 +113,76 @@ export function log(g: G, text: string, refs?: Unit[], side?: Side) {
   });
 }
 
-export function frame(g: G, text: string) {
-  if (!g.rt.frames) return;
+/** Gli eventi che non si vedono sul tabellone (non servono alle animazioni dello svelamento). */
+const UNSEEN_EVS = new Set<Ev['type']>(['arrived', 'event_played', 'arrive_effect', 'turn_start', 'turn_end', 'game_end', 'touched', 'activated']);
+
+/** Tutto lo stato che un effetto può cambiare (per dire se ha fatto qualcosa, anche un segno che non si vede). */
+function fullSig(g: G): string {
+  const s = g.s;
+  return JSON.stringify([s.units, s.sides, s.zones, s.threats, s.revealed, s.marks, s.lastTurn]);
+}
+
+/** Solo quello che si vede sul tabellone e nelle mani (per non ripetere fotogrammi uguali). */
+function boardSig(g: G): string {
+  const s = g.s;
+  return JSON.stringify([
+    s.units.map(({ data, ...u }) => [u, data.covered, data.doubled]),
+    s.sides.map((sd) => [sd.hand, sd.deck.length, sd.discard.length, sd.eliminated.length, sd.exiled.length, sd.charge, sd.chargeNext, sd.chargePerm]),
+    s.zones,
+    s.threats,
+    s.revealed,
+    s.lastTurn,
+  ]);
+}
+
+/** Un fotogramma dello svelamento (solo mentre la partita lo registra: mai nelle simulazioni). */
+export function frame(g: G, text: string, fx?: FrameFx) {
+  const rt = g.rt;
+  if (!rt.frames) return;
+  if (!fx) rt.ctx = text;
   const snap = structuredClone({ ...g.s, log: [] });
-  g.rt.frames.push({ text, state: snap });
+  rt.frames.push({ text, state: snap, ...(fx ? { fx } : {}), evs: rt.fxEvs ?? [] });
+  rt.fxEvs = [];
+  rt.lastSig = boardSig(g);
+}
+
+/** Un fotogramma solo se dal precedente è cambiato qualcosa sul tabellone. */
+export function frameIfChanged(g: G, text: string, fx?: FrameFx) {
+  const rt = g.rt;
+  if (!rt.frames) return;
+  if (!(rt.fxEvs?.length) && boardSig(g) === rt.lastSig) return;
+  frame(g, text, fx);
+}
+
+/**
+ * Un effetto di una carta in gioco, passo per passo: prima quello che aveva già fatto l'effetto in corso
+ * (se questo scatta dentro un altro), poi questo, con il suo testo e se ha fatto qualcosa.
+ * Gli effetti che non fanno niente si mostrano solo se li hai voluti tu («All'arrivo», «Attiva»).
+ */
+export function fxStep(g: G, u: Unit, info: { label: string; moment?: string; body: string; always: boolean }, run: () => void) {
+  const rt = g.rt;
+  if (!rt.frames || u.zone < 0 || rt.quiet) {
+    run();
+    return;
+  }
+  const stack = (rt.fxStack ??= []);
+  const outer = stack[stack.length - 1];
+  // Prima quello che era già successo: la parte dell'effetto in corso, oppure il momento (una pescata, una carta svelata…).
+  if (outer) frameIfChanged(g, outer.name, { ...outer, did: true });
+  else frameIfChanged(g, rt.ctx ?? '');
+  const me: Omit<FrameFx, 'did'> = { uid: u.uid, side: u.side, code: u.code, name: u.name, label: info.label, moment: info.moment, body: info.body };
+  const before = fullSig(g);
+  const evs0 = rt.fxEvs?.length ?? 0;
+  stack.push(me);
+  try {
+    run();
+  } finally {
+    stack.pop();
+  }
+  const did = fullSig(g) !== before || (rt.fxEvs?.length ?? 0) > evs0;
+  // Un effetto che ha fatto qualcosa si mostra sempre, anche se non si vede (un segno, una carta vista…).
+  if (did) frame(g, u.name, { ...me, did: true });
+  else if (info.always) frame(g, u.name, { ...me, did: false });
 }
 
 // ---------- Unità ----------
@@ -527,6 +594,19 @@ function deliver(g: G, u: Unit, ev: Ev) {
 
 export function emit(g: G, ev: Ev) {
   const rt = g.rt;
+  if (rt.frames && !rt.quiet && !UNSEEN_EVS.has(ev.type))
+    (rt.fxEvs ??= []).push({
+      type: ev.type,
+      uid: ev.unit?.uid,
+      side: ev.side ?? ev.unit?.side,
+      zone: ev.zone ?? ev.unit?.zone,
+      from: ev.from,
+      to: ev.to,
+      amount: ev.amount,
+      played: ev.played,
+      hid: ev.hid,
+      other: ev.other?.uid,
+    });
   if (rt.trace && rt.depth === rt.traceDepth) rt.trace.push(ev);
   if (rt.depth >= CONFIG.reactionDepth) return;
   const isGain = ev.type === 'gained' || ev.type === 'lost';
@@ -826,6 +906,7 @@ export function triggerArrive(g: G, u: Unit) {
   const stop = arriveStopper(g, u);
   if (stop) {
     log(g, `L'«All'arrivo» di {0} non scatta: lo impedisce ${stop.name}.`, [u]);
+    frame(g, u.name, { uid: u.uid, side: u.side, code: u.code, name: u.name, label: "All'arrivo", moment: 'arrive', body: `Non scatta: lo impedisce ${stop.name}.`, did: false });
     return;
   }
   fx.arrive(g, u);
@@ -871,13 +952,22 @@ export function resolveEvent(
   if (opts.text) u.text = opts.text;
   sd.eventsPlayed = (sd.eventsPlayed ?? 0) + 1;
   log(g, `${sideName(side)}: Evento {0} nel ${zoneName(zone)}.`, [u], side);
+  const shownEv = `${sideName(side)}: Evento ${c.name} nel ${zoneName(zone)}`;
+  const prevShow = s.showEvent;
+  s.showEvent = { side, zone, code };
+  frame(g, shownEv);
   g.rt.eventDepth = (g.rt.eventDepth ?? 0) + 1;
   try {
     const fx = fxOf(g, u);
     const stop = fx?.arrive ? arriveStopper(g, u) : null;
-    if (opts.muted) log(g, "L'Evento {0} non ha effetto: l'ha perso in mano.", [u]);
-    else if (stop) log(g, `L'Evento {0} non ha effetto: lo impedisce ${stop.name}.`, [u]);
-    else if (fx?.arrive) {
+    const no = (why: string) => frame(g, c.name, { uid: u.uid, side, code, name: c.name, label: 'Quando la giochi', moment: 'arrive', body: why, did: false });
+    if (opts.muted) {
+      log(g, "L'Evento {0} non ha effetto: l'ha perso in mano.", [u]);
+      no("Non ha effetto: l'ha perso in mano.");
+    } else if (stop) {
+      log(g, `L'Evento {0} non ha effetto: lo impedisce ${stop.name}.`, [u]);
+      no(`Non ha effetto: lo impedisce ${stop.name}.`);
+    } else if (fx?.arrive) {
       fx.arrive(g, u);
       if (arriveTwice(g, u)) {
         log(g, "L'Evento {0} scatta una seconda volta.", [u]);
@@ -888,9 +978,9 @@ export function resolveEvent(
     g.rt.eventDepth = (g.rt.eventDepth ?? 1) - 1;
   }
   sd.discard.push(code);
-  s.showEvent = { side, zone, code };
-  frame(g, `${sideName(side)}: Evento ${c.name} nel ${zoneName(zone)}`);
-  delete s.showEvent;
+  frameIfChanged(g, shownEv);
+  if (prevShow) s.showEvent = prevShow;
+  else delete s.showEvent;
   emit(g, { type: 'event_played', unit: u, zone, side });
   return u;
 }

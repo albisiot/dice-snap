@@ -1,26 +1,38 @@
 // Guida per i giocatori: regole, momenti degli effetti con i loro colori, parole chiave.
 // Va aggiornata a ogni regola nuova.
+import type { ReactNode } from 'react';
 import { CONFIG } from '../engine/config';
 import { MOMENTS, type MomentKey } from '../engine/effects/templates';
 import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, GAME_TITLE, RARITY_NAMES, W } from '../engine/theme';
 import { FAMILIES, FAMILY_ABILITIES, type Rarity } from '../engine/types';
 import { Die, RARITY_COLOR } from './common';
+import { FX_SIGNS } from './revealFx';
 
 const ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'nextEnd', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'discard', 'hand', 'draw', 'gameEnd'];
+
+/** Una sezione della Guida: si apre e si chiude con un tocco, così non si scorre tutto per trovare una regola. */
+function Sec({ title, open, children }: { title: ReactNode; open?: boolean; children: ReactNode }) {
+  return (
+    <details className="gsec" open={open}>
+      <summary>
+        <h3>{title}</h3>
+      </summary>
+      {children}
+    </details>
+  );
+}
 
 export function Guide({ compact }: { compact?: boolean }) {
   return (
     <div className="page guide" style={compact ? { paddingTop: 0 } : undefined}>
-      <section>
-        <h3>Il gioco in breve</h3>
+      <Sec title="Il gioco in breve" open>
         <p>
           Ad {GAME_TITLE}, la città che si gioca ai dadi, due bande si contendono <b>tre {W.zones}</b> in <b>{CONFIG.turns} turni</b>. In ogni
           turno entrambi giocate carte <b>in segreto e insieme</b>, spendendo <b>{W.dice}</b>: ne hai tanti quanti il numero del turno. Alla
           fine vince chi ha più <b>{W.pres}</b> in <b>2 {W.zones} su 3</b>.
         </p>
-      </section>
-      <section>
-        <h3>Il turno</h3>
+      </Sec>
+      <Sec title="Il turno">
         <ul>
           <li>All'inizio peschi una carta (se la mano non è piena: massimo {CONFIG.handLimit}) e ricevi i tuoi {W.dice}.</li>
           <li>
@@ -33,9 +45,8 @@ export function Guide({ compact }: { compact?: boolean }) {
           <li>Premi «Fine turno»: le carte si svelano. Si svela per primo chi conduce più {W.zones}; a parità, si tira a sorte.</li>
           <li>Le carte di ciascuno si svelano una alla volta, nell'ordine in cui le ha giocate, e fanno subito il loro «All'arrivo».</li>
         </ul>
-      </section>
-      <section>
-        <h3>{W.threats} e affinità</h3>
+      </Sec>
+      <Sec title={<>{W.threats} e affinità</>}>
         <p>
           Ogni {W.zone} ha un <b>{W.threat}</b> che si scopre al turno con il suo numero (1, 2, 3). Chiede alcune abilità: una carta prende{' '}
           <b>+{CONFIG.affinity.perAbility} {W.pres} per ogni abilità richiesta in cui ha {CONFIG.affinity.min} o più</b>, al massimo +{CONFIG.affinity.max}. È il personaggio giusto nel posto
@@ -56,17 +67,15 @@ export function Guide({ compact }: { compact?: boolean }) {
           spostate». La regola vale da quando l'{W.threat} si scopre; se il {W.zone} viene distrutto o perde gli effetti, non vale più. In
           partita tocca <b>⚑ regola</b> sotto l'{W.threat} per leggerla.
         </p>
-      </section>
-      <section>
-        <h3>Fine della partita</h3>
+      </Sec>
+      <Sec title="Fine della partita">
         <ul>
           <li>Un {W.zone} è di chi ha più {W.pres} lì; a parità non è di nessuno. Un {W.zone} distrutto non è di nessuno.</li>
           <li>Vince chi conduce almeno 2 {W.zones}. Altrimenti vince chi ha più {W.pres} sommando tutti i {W.zones}; se anche quella è pari, è parità.</li>
           <li>Alcuni effetti allungano la partita, fino a {CONFIG.maxTurns} turni.</li>
         </ul>
-      </section>
-      <section>
-        <h3>I momenti degli effetti</h3>
+      </Sec>
+      <Sec title="I momenti degli effetti">
         <p className="small muted">La barretta colorata in fondo a ogni carta dice quando agiscono i suoi effetti (grigia se la carta è silenziata).</p>
         <div className="kv small">
           {ORDER.map((m) => (
@@ -78,9 +87,29 @@ export function Guide({ compact }: { compact?: boolean }) {
             </div>
           ))}
         </div>
-      </section>
-      <section>
-        <h3>Parole chiave</h3>
+      </Sec>
+      <Sec title="Lo svelamento, passo per passo">
+        <p className="small">
+          Ogni effetto è un passo a sé. La carta che lo fa si accende con un anello del colore del suo momento, e sotto il tabellone leggi chi è, quando
+          agisce e che cosa fa. Se l'effetto scatta ma non cambia niente, l'anello è grigio e tratteggiato e compare «✕ Niente».
+        </p>
+        <p className="small muted">Poi ogni carta toccata dall'effetto mostra il suo segno:</p>
+        <div className="kv small fxlegend">
+          {FX_SIGNS.map((s) => (
+            <div key={s.k} style={{ display: 'contents' }}>
+              <span className={`fxb fxb-${s.k}`}>{s.icon}</span>
+              <span>
+                <b>{s.name}</b>: {s.help}.
+              </span>
+            </div>
+          ))}
+        </div>
+        <p className="small muted">
+          Anche i totali dei {W.zones}, i tuoi {W.dice} e le carte in mano dell'avversario lampeggiano quando cambiano. «Salta» porta subito alla fine
+          dello svelamento; la velocità si sceglie nel menu principale.
+        </p>
+      </Sec>
+      <Sec title="Parole chiave">
         <div className="kv small">
           <b>Eliminare</b>
           <span>La carta lascia il tabellone e va tra le eliminate. Le protezioni possono impedirlo.</span>
@@ -229,9 +258,8 @@ export function Guide({ compact }: { compact?: boolean }) {
             gioca al massimo una carta per turno, nessun effetto ti chiude un {W.zone}, qui si entra e si esce solo spostandosi.
           </span>
         </div>
-      </section>
-      <section>
-        <h3>Avversario, app e condivisione</h3>
+      </Sec>
+      <Sec title="Avversario, app e condivisione">
         <ul className="small">
           <li>
             <b>Facile</b> gioca a caso fra le giocate valide; <b>Normale</b> sceglie la giocata che migliora di più il tabellone adesso;{' '}
@@ -514,9 +542,8 @@ export function Guide({ compact }: { compact?: boolean }) {
           </li>
           <li>Mazzi, carte modificate e create, {W.threats} modificati e partita in corso restano salvati su questo dispositivo.</li>
         </ul>
-      </section>
-      <section>
-        <h3>Rarità e fazioni</h3>
+      </Sec>
+      <Sec title="Rarità e fazioni">
         <p className="small">
           {([1, 2, 3, 4, 5] as Rarity[]).map((r) => (
             <span key={r} className="chip" style={{ borderColor: RARITY_COLOR[r], marginRight: 4 }}>
@@ -528,7 +555,7 @@ export function Guide({ compact }: { compact?: boolean }) {
           Più rara è una carta, più è forte, ma di poco. Le fazioni ({FACTION_NAMES.hero}, {FACTION_NAMES.villain}, {FACTION_NAMES.neutral}) contano
           per alcuni effetti e obiettivi.
         </p>
-      </section>
+      </Sec>
     </div>
   );
 }

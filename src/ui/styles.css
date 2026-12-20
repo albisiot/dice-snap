@@ -33,6 +33,9 @@ html,
 body {
   margin: 0;
   padding: 0;
+  /* Niente zoom col doppio tocco e niente «rimbalzo» della pagina sui telefoni. */
+  touch-action: manipulation;
+  overscroll-behavior: none;
   background: radial-gradient(1200px 800px at 50% -10%, #1c2640 0%, var(--bg) 60%) fixed;
   color: var(--text);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -72,6 +75,8 @@ select {
 
 #root {
   min-height: 100vh;
+  /* L'altezza vera dello schermo, senza le barre del browser: niente pagine più alte del telefono. */
+  min-height: 100dvh;
   display: flex;
   justify-content: center;
   /* App installata su iPhone: niente contenuti sotto la barra di stato. */
@@ -83,6 +88,7 @@ select {
   min-width: 0;
   max-width: 520px;
   min-height: 100vh;
+  min-height: calc(100dvh - env(safe-area-inset-top));
   display: flex;
   flex-direction: column;
   position: relative;
@@ -243,21 +249,59 @@ select {
 
 /* ---------- home ---------- */
 
+/* Il menu principale sta tutto in una schermata: spazi e logo si stringono sugli schermi bassi. */
+.app.home-app {
+  height: 100vh;
+  height: calc(100dvh - env(safe-area-inset-top));
+  min-height: 0;
+}
+
 .home {
-  padding: 28px 18px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: clamp(8px, 2.4vh, 28px) 18px calc(clamp(8px, 2vh, 18px) + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  justify-content: center;
+  gap: clamp(6px, 1.5vh, 14px);
   align-items: stretch;
+  overflow-y: auto;
+}
+
+/* In verticale le colonne non contano: logo, partita, menu, uno sotto l'altro. */
+.home-col {
+  display: contents;
+}
+
+.home .panel.play {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(6px, 1.2vh, 10px);
+  padding: clamp(8px, 1.5vh, 12px);
+}
+
+.btn.big {
+  padding: clamp(9px, 1.7vh, 14px);
+  font-size: 17px;
+}
+
+.home-note {
+  margin: 0;
+  text-align: center;
 }
 
 .logo {
   text-align: center;
-  margin: 18px 0 6px;
+  margin: clamp(0px, 1.2vh, 18px) 0 clamp(0px, 0.5vh, 6px);
+}
+
+.home .dice-row .die {
+  width: clamp(22px, 4.4vh, 34px);
+  height: clamp(22px, 4.4vh, 34px);
 }
 
 .logo h1 {
-  font-size: 54px;
+  font-size: clamp(30px, 7.2vh, 54px);
   letter-spacing: 0.32em;
   margin: 6px 0 0 0.32em;
   background: linear-gradient(180deg, #fff3cf, var(--gold));
@@ -280,16 +324,97 @@ select {
 
 .menu {
   display: grid;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
 }
 
 .menu .btn {
-  padding: 14px;
+  padding: clamp(8px, 1.6vh, 14px) 12px;
   font-size: 16px;
   text-align: left;
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+/* Schermi bassi: via le note (la prima si ritrova nella Guida, la seconda sul pulsante); più bassi ancora, via i dadi del logo. */
+@media (max-height: 760px) {
+  .home-note,
+  .replace-note {
+    display: none;
+  }
+}
+
+@media (max-height: 640px) {
+  .home .dice-row {
+    display: none;
+  }
+}
+
+@media (max-height: 600px) and (orientation: portrait) {
+  .logo p {
+    display: none;
+  }
+
+  .logo h1 {
+    margin-top: 0;
+  }
+
+  .home {
+    gap: 6px;
+  }
+}
+
+/* Telefono in orizzontale: due colonne, così tutto resta nella schermata. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .app.home-app {
+    max-width: 900px;
+  }
+
+  /* A sinistra la partita, a destra logo, menu e velocità. */
+  .home {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-content: center;
+    gap: clamp(6px, 1.8vh, 12px) 18px;
+  }
+
+  .home-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: clamp(6px, 1.8vh, 12px);
+  }
+
+  .home-col.play-col {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+
+  .home-col.logo-col {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .home-col.menu-col {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .logo {
+    margin: 0;
+  }
+
+  .logo h1 {
+    font-size: clamp(26px, 9vh, 44px);
+    margin-top: 0;
+  }
+
+  .logo p {
+    margin: 0;
+  }
 }
 
 .seg {
@@ -1058,9 +1183,21 @@ select {
 .caption {
   text-align: center;
   font-size: 13px;
-  min-height: 22px;
+  line-height: 1.25;
+  /* Due righe sempre: le scritte dello svelamento non spostano il tabellone a ogni passo. */
+  min-height: calc(2.5em + 4px);
   color: var(--gold2);
   padding: 2px 8px;
+}
+
+.caption.fx {
+  font-size: 12px;
+  height: calc(2.5em + 4px);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 
 .dock {
@@ -1261,6 +1398,14 @@ select {
   gap: 4px;
   max-height: 70vh;
   overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Telefono (una colonna): elenco più basso, così il modulo della carta comincia subito sotto. */
+@media (max-width: 899px) {
+  .ed-list {
+    max-height: 40vh;
+  }
 }
 
 .ed-item {
@@ -1488,4 +1633,571 @@ select {
 
 .toast.bad {
   border-color: #ff9b9b;
+}
+
+/* ---------- Effetti dello svelamento: ogni tipo di effetto ha il suo segno (vedi revealFx.ts e la Guida) ---------- */
+.match {
+  --fxs: 1;
+}
+
+.ucard[class*='fx-'],
+.hcard[class*='fx-'] {
+  overflow: visible;
+  z-index: 2;
+}
+
+/* Le scritte non finiscono sotto le carte vicine. */
+.ucard:has(> .fxbs),
+.hcard:has(> .fxbs) {
+  z-index: 6;
+}
+
+/* La carta che fa l'effetto: anello del colore del suo momento. */
+.ucard.fx-src {
+  outline: 2px solid var(--fxc, var(--gold2));
+  outline-offset: 1px;
+  box-shadow: 0 0 14px 2px var(--fxc, var(--gold2));
+  animation: fxsrc calc(0.9s * var(--fxs)) ease-in-out;
+}
+
+.zevent.fx-src {
+  outline: 2px solid var(--fxc, var(--gold2));
+  box-shadow: 0 0 12px var(--fxc, var(--gold2));
+  animation: fxsrc calc(0.9s * var(--fxs)) ease-in-out;
+}
+
+@keyframes fxsrc {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.12);
+  }
+}
+
+/* Ha fatto scattare l'effetto, ma non è cambiato niente. */
+.ucard.fx-src.fx-none,
+.zevent.fx-src.fx-none {
+  outline-style: dashed;
+  box-shadow: none;
+  filter: grayscale(0.7) brightness(0.85);
+  animation: fxnone calc(0.6s * var(--fxs)) ease-in-out;
+}
+
+@keyframes fxnone {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25%,
+  65% {
+    transform: translateX(-2px);
+  }
+  45%,
+  85% {
+    transform: translateX(2px);
+  }
+}
+
+/* + Influenza: alone verde, il numero sale. */
+.ucard.fx-up {
+  animation: fxup calc(0.9s * var(--fxs)) ease-out;
+}
+
+.ucard.fx-up .pres {
+  color: var(--ok);
+  animation: fxnum calc(0.7s * var(--fxs)) ease-out;
+}
+
+@keyframes fxup {
+  0% {
+    box-shadow: 0 0 0 0 rgba(91, 212, 107, 0);
+    transform: translateY(0);
+  }
+  40% {
+    box-shadow: 0 0 16px 4px rgba(91, 212, 107, 0.9);
+    transform: translateY(-3px);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(91, 212, 107, 0);
+    transform: translateY(0);
+  }
+}
+
+@keyframes fxnum {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.6);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* − Influenza: lampo rosso, la carta trema. */
+.ucard.fx-down {
+  animation: fxdown calc(0.7s * var(--fxs)) ease-out;
+}
+
+.ucard.fx-down .pres {
+  color: var(--foe);
+  animation: fxnum calc(0.7s * var(--fxs)) ease-out;
+}
+
+@keyframes fxdown {
+  0%,
+  100% {
+    transform: translateX(0);
+    box-shadow: 0 0 0 0 rgba(255, 70, 70, 0);
+  }
+  20% {
+    transform: translateX(-4px);
+    box-shadow: 0 0 16px 4px rgba(255, 70, 70, 0.9);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+/* Eliminata: si incrina di rosso e sparisce. */
+.slot.ghost {
+  pointer-events: none;
+}
+
+.ucard.fx-elim {
+  animation: fxelim calc(1s * var(--fxs)) ease-in forwards;
+}
+
+.ucard.fx-elim::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(115deg, transparent 44%, rgba(255, 60, 60, 0.95) 46%, transparent 49%),
+    linear-gradient(62deg, transparent 52%, rgba(255, 60, 60, 0.9) 54%, transparent 57%),
+    rgba(160, 0, 0, 0.35);
+}
+
+@keyframes fxelim {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  45% {
+    transform: scale(1.04) rotate(-3deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.35) rotate(-12deg);
+    opacity: 0;
+  }
+}
+
+/* Esiliata: diventa viola, si sfoca e vola via. */
+.ucard.fx-exile {
+  animation: fxexile calc(1s * var(--fxs)) ease-in forwards;
+}
+
+@keyframes fxexile {
+  0% {
+    transform: translateY(0);
+    filter: none;
+    opacity: 1;
+  }
+  40% {
+    filter: hue-rotate(220deg) saturate(2) drop-shadow(0 0 8px #a07bff);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-70%) scale(0.8);
+    filter: hue-rotate(220deg) blur(3px);
+    opacity: 0;
+  }
+}
+
+/* Torna in mano: scivola giù. */
+.ucard.fx-back {
+  animation: fxback calc(0.9s * var(--fxs)) ease-in forwards;
+}
+
+@keyframes fxback {
+  0%,
+  30% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(70%) scale(0.75);
+    opacity: 0;
+  }
+}
+
+.ucard.fx-gone {
+  animation: fade calc(0.8s * var(--fxs)) ease-in reverse forwards;
+}
+
+/* Spostata: arriva scivolando dal rione da cui viene. */
+.ucard.fx-move {
+  animation: fxmove calc(0.75s * var(--fxs)) cubic-bezier(0.2, 0.8, 0.3, 1);
+  box-shadow: 0 0 12px rgba(72, 214, 230, 0.75);
+}
+
+@keyframes fxmove {
+  0% {
+    transform: translateX(calc(var(--dx, 1) * -230%));
+    opacity: 0.4;
+  }
+  100% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* Messa in gioco da un effetto: scoppio dorato. */
+.ucard.fx-new {
+  animation: fxnew calc(0.8s * var(--fxs)) ease-out;
+}
+
+@keyframes fxnew {
+  0% {
+    transform: scale(0.2) rotate(-20deg);
+    opacity: 0;
+    box-shadow: 0 0 0 0 rgba(255, 210, 122, 0);
+  }
+  55% {
+    transform: scale(1.18) rotate(3deg);
+    opacity: 1;
+    box-shadow: 0 0 22px 6px rgba(255, 210, 122, 0.95);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(255, 210, 122, 0);
+  }
+}
+
+/* Senza effetto: perde i colori. */
+.ucard.fx-mute {
+  animation: fxmute calc(0.9s * var(--fxs)) ease-out;
+}
+
+@keyframes fxmute {
+  0% {
+    filter: none;
+  }
+  30% {
+    filter: brightness(1.6);
+  }
+  100% {
+    filter: grayscale(1) brightness(0.8);
+  }
+}
+
+/* Cambia lato: giravolta. */
+.ucard.fx-swap {
+  animation: fxswap calc(0.9s * var(--fxs)) ease-in-out;
+}
+
+@keyframes fxswap {
+  0% {
+    transform: perspective(300px) rotateX(0);
+  }
+  100% {
+    transform: perspective(300px) rotateX(360deg);
+  }
+}
+
+/* Trasformata o unita: cambia colore e ondeggia. */
+.ucard.fx-morph {
+  animation: fxmorph calc(0.9s * var(--fxs)) ease-in-out;
+}
+
+@keyframes fxmorph {
+  0% {
+    filter: hue-rotate(0);
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.1, 0.92);
+  }
+  60% {
+    filter: hue-rotate(300deg) saturate(1.8);
+    transform: scale(0.94, 1.08);
+  }
+  100% {
+    filter: hue-rotate(360deg);
+    transform: scale(1);
+  }
+}
+
+.slot.ghost .ucard.fx-morph {
+  animation: fxmorph calc(0.9s * var(--fxs)) ease-in-out, fade calc(0.9s * var(--fxs)) ease-in reverse forwards;
+}
+
+/* La mano: carta nuova, Costo e Influenza cambiati. */
+.hcard.fx-draw {
+  animation: fxdraw calc(0.8s * var(--fxs)) ease-out;
+  box-shadow: 0 0 14px rgba(255, 210, 122, 0.8);
+}
+
+@keyframes fxdraw {
+  0% {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.hcard.fx-cost .die {
+  animation: fxnum calc(0.7s * var(--fxs)) ease-out;
+}
+
+.hcard.fx-cost {
+  box-shadow: 0 0 14px rgba(108, 140, 255, 0.85);
+}
+
+.hcard.fx-hup {
+  animation: fxup calc(0.9s * var(--fxs)) ease-out;
+}
+
+.hcard.fx-hdown {
+  animation: fxdown calc(0.7s * var(--fxs)) ease-out;
+}
+
+/* Le scritte che salgono sulle carte. */
+.fxbs {
+  position: absolute;
+  left: 50%;
+  top: 18%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.board.compact .fxb {
+  font-size: 9px;
+  padding: 2px 4px;
+}
+
+.fxb {
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  white-space: nowrap;
+  color: #fff;
+  background: #333a46;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  animation: fxbadge calc(1.15s * var(--fxs)) ease-out both;
+}
+
+@keyframes fxbadge {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.7);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1.12);
+  }
+  25% {
+    transform: scale(1);
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+.fxb-up,
+.fxb-hup {
+  background: #1f8a3a;
+  font-size: 12px;
+}
+
+.fxb-down,
+.fxb-hdown {
+  background: #b3262e;
+  font-size: 12px;
+}
+
+.fxb-elim {
+  background: #8a121c;
+}
+
+.fxb-exile {
+  background: #6b3fc9;
+}
+
+.fxb-back {
+  background: #2d6fb3;
+}
+
+.fxb-move {
+  background: #127f8c;
+}
+
+.fxb-new,
+.fxb-draw {
+  background: #a87808;
+}
+
+.fxb-mute {
+  background: #4a4f5a;
+}
+
+.fxb-swap {
+  background: #a8508f;
+}
+
+.fxb-morph {
+  background: linear-gradient(90deg, #7b5cff, #e0559f);
+}
+
+.fxb-cost {
+  background: #3d58b8;
+}
+
+.fxb-nothing {
+  background: #3a3f4a;
+  color: #d5dae3;
+}
+
+/* Totali dei rioni, mano avversaria e Dadi che cambiano. */
+.fx-cnt {
+  position: relative;
+  animation: fxcnt calc(0.6s * var(--fxs)) ease-out;
+}
+
+@keyframes fxcnt {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.18);
+  }
+}
+
+.total.fx-cnt.up,
+.charge.fx-cnt.up .num {
+  text-shadow: 0 0 10px rgba(91, 212, 107, 0.95);
+}
+
+.total.fx-cnt.down,
+.charge.fx-cnt.down .num {
+  text-shadow: 0 0 10px rgba(255, 70, 70, 0.95);
+}
+
+.fxlegend .fxb {
+  animation: none;
+  justify-self: start;
+  font-size: 11px;
+}
+
+.fx-delta {
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 900;
+  animation: fxbadge calc(1.15s * var(--fxs)) ease-out both;
+}
+
+.fx-cnt.up .fx-delta {
+  color: var(--ok);
+}
+
+.fx-cnt.down .fx-delta {
+  color: var(--foe);
+}
+
+/* La scritta del passo: chi, quando, che cosa. */
+.caption.fx {
+  color: var(--text);
+  animation: fade calc(0.3s * var(--fxs)) ease-out;
+}
+
+.caption .cap-who {
+  font-weight: 800;
+}
+
+.caption .cap-moment {
+  font-weight: 800;
+}
+
+.caption .cap-none {
+  color: #a9b1bf;
+  font-style: italic;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ucard[class*='fx-'],
+  .hcard[class*='fx-'],
+  .ucard[class*='fx-'] .pres,
+  .zevent.fx-src,
+  .fx-cnt {
+    animation: none !important;
+  }
+
+  .fxb,
+  .fx-delta {
+    animation: none;
+  }
+
+  .slot.ghost .ucard {
+    opacity: 0.4;
+  }
+}
+
+/* Guida a sezioni: si apre solo quella che serve. */
+.gsec {
+  border-bottom: 1px solid var(--line);
+}
+
+.gsec > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.gsec > summary::-webkit-details-marker {
+  display: none;
+}
+
+.gsec > summary::after {
+  content: '▾';
+  color: var(--muted);
+  font-size: 16px;
+  transition: transform 0.15s;
+}
+
+.gsec[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+.gsec[open] {
+  padding-bottom: 10px;
 }

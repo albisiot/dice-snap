@@ -1,11 +1,12 @@
 // Componenti grafici comuni: dado, emblema, carte (mano, tabellone, scheda grande), finestra modale.
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { familyOf } from '../engine/core';
 import { cardTexts } from '../engine/effects/compile';
 import { cardName } from '../engine/effects/templates';
 import { ABILITY_NAMES, FACTION_ONE, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
 import { FAMILY_ABILITIES, FAMILIES, type CardDef, type Faction, type Rarity, type Threat } from '../engine/types';
 import type { UnitView } from '../engine/view';
+import type { CardFx } from './revealFx';
 
 export const RARITY_COLOR: Record<Rarity, string> = {
   1: 'var(--r-legno)',
@@ -113,6 +114,7 @@ export function HandCard({
   muted,
   textOf,
   mine,
+  fx,
   onClick,
 }: {
   card: CardDef;
@@ -135,6 +137,8 @@ export function HandCard({
   textOf?: string | null;
   /** Una carta creata da te con l'EDITOR (nel catalogo e nei mazzi). */
   mine?: boolean;
+  /** Durante lo svelamento: che cosa le è appena successo (pescata, Costo o Influenza cambiati). */
+  fx?: CardFx;
   onClick?: () => void;
 }) {
   const c = cost ?? card.cost;
@@ -145,12 +149,13 @@ export function HandCard({
   const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || temp || branded || !!doubled || !!created || locked || !!muted || !!textOf || !!mine;
   return (
     <div
-      className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''}`}
+      className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''} ${fx?.main ? `fx-${fx.main}` : ''}`}
       style={{ borderColor: RARITY_COLOR[card.rarity] }}
       onClick={onClick}
       role="button"
       title={card.name}
     >
+      <FxBadges fx={fx} />
       <div className="top">
         <Die n={c} size={20} tone={c < card.cost ? 'down' : c > card.cost ? 'up' : 'gold'} />
         {card.kind === 'event' ? (
@@ -255,6 +260,8 @@ export function UnitCard({
   act,
   move,
   flash,
+  fx,
+  fxColor,
   onClick,
 }: {
   u?: UnitView;
@@ -266,18 +273,26 @@ export function UnitCard({
   /** «can»: si può spostare; un numero: rione dove la sposterai. */
   move?: 'can' | number | null;
   flash?: boolean;
+  /** Durante lo svelamento: l'animazione di quello che le è appena successo, e se è lei a fare l'effetto. */
+  fx?: CardFx;
+  /** Il colore del momento dell'effetto in corso (grigio se non ha fatto niente). */
+  fxColor?: string;
   onClick?: () => void;
 }) {
+  const fxCls = fxClass(fx);
+  const fxStyle = fxVars(fx, fxColor);
   if (u?.hidden) {
     return (
-      <div className={`card ucard hidden ${flash ? 'flash' : ''}`} onClick={onClick} title="Carta coperta">
+      <div className={`card ucard hidden ${flash ? 'flash' : ''} ${fxCls}`} style={fxStyle} onClick={onClick} title="Carta coperta">
+        <FxBadges fx={fx} />
         <span className="q">?</span>
       </div>
     );
   }
   if (u?.token) {
     return (
-      <div className={`card ucard token ${flash ? 'flash' : ''}`} onClick={onClick} title={`${W.token}: ${u.name}`}>
+      <div className={`card ucard token ${flash ? 'flash' : ''} ${fxCls}`} style={fxStyle} onClick={onClick} title={`${W.token}: ${u.name}`}>
+        <FxBadges fx={fx} />
         <div className="name">{u.name}</div>
         <span className="pres">{u.pres}</span>
         <div className="name muted">{W.token}</div>
@@ -288,11 +303,12 @@ export function UnitCard({
   const pres = u ? (u.pres ?? 0) : card.presence;
   return (
     <div
-      className={`card ucard ${pending || peek ? 'pending' : ''} ${peek ? 'peek' : ''} ${flash ? 'flash' : ''}`}
-      style={{ borderColor: pending || peek ? undefined : RARITY_COLOR[card.rarity] }}
+      className={`card ucard ${pending || peek ? 'pending' : ''} ${peek ? 'peek' : ''} ${flash ? 'flash' : ''} ${fxCls}`}
+      style={{ borderColor: pending || peek ? undefined : RARITY_COLOR[card.rarity], ...fxStyle }}
       onClick={onClick}
       title={peek ? `${card.name}: l'avversario la giocherà qui` : card.name}
     >
+      <FxBadges fx={fx} />
       {act && <span className={`act ${act === 'on' ? 'on' : ''}`}>{act === 'on' ? 'ON' : 'A'}</span>}
       {u?.textOf && (
         <span className="xtra txt" title={`Ha il testo di ${u.textOf} al posto del suo`}>
@@ -319,6 +335,34 @@ export function UnitCard({
       <div className="name">{pending ? 'da svelare' : card.name}</div>
       <MomentBar card={card} silenced={u?.silenced} />
     </div>
+  );
+}
+
+function fxClass(fx?: CardFx): string {
+  if (!fx) return '';
+  const nothing = fx.badges.some((b) => b.k === 'nothing');
+  return `${fx.main ? `fx-${fx.main}` : ''} ${fx.src ? 'fx-src' : ''} ${fx.src && nothing ? 'fx-none' : ''}`;
+}
+
+function fxVars(fx?: CardFx, color?: string): CSSProperties | undefined {
+  if (!fx) return undefined;
+  const v: Record<string, string> = {};
+  if (fx.src && color) v['--fxc'] = color;
+  if (fx.dx) v['--dx'] = String(fx.dx);
+  return v as CSSProperties;
+}
+
+/** Le scritte che salgono sulla carta durante lo svelamento: «+2», «⇄ Spostata», «✖ Eliminata»… */
+function FxBadges({ fx }: { fx?: CardFx }) {
+  if (!fx?.badges.length) return null;
+  return (
+    <span className="fxbs" aria-hidden>
+      {fx.badges.slice(0, 3).map((b, i) => (
+        <span key={i} className={`fxb fxb-${b.k}`}>
+          {b.t}
+        </span>
+      ))}
+    </span>
   );
 }
 

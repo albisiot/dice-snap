@@ -17,6 +17,7 @@ import {
   freeSlots,
   freshRuntime,
   frame,
+  frameIfChanged,
   inPlay,
   isEventCode,
   resolveEvent,
@@ -40,6 +41,7 @@ import {
   triggerArrive,
 } from './core';
 import { botDecider } from './deciders';
+import { cardTexts } from './effects/compile';
 import { codePasses } from './effects/helpers';
 import { W } from './theme';
 import type { Db, Decider, ForceMode, G, HandCard, Move, Play, PlanStep, Result, Side, SideState, State, Threat, Unit } from './types';
@@ -179,6 +181,7 @@ export function startTurn(g: G) {
   for (const side of [0, 1] as Side[]) {
     if (leadCount(lead, side) > leadCount(lead, side === 0 ? 1 : 0)) s.sides[side].ledStarts = (s.sides[side].ledStarts ?? 0) + 1;
   }
+  if (g.rt.frames) g.rt.ctx = `Turno ${s.turn}: si pesca e arrivano i ${W.dice}`;
   for (const side of [0, 1] as Side[]) {
     const sd = s.sides[side];
     drawCard(g, side, true);
@@ -197,13 +200,18 @@ export function startTurn(g: G) {
     sd.playedCodes = [];
     sd.revealN = 0;
   }
+  frameIfChanged(g, `Turno ${s.turn}: si pesca e arrivano i ${W.dice}`);
   // L'Imprevisto appena scoperto: il suo «Quando si scopre» (dopo pescate e Dadi del turno).
-  if (s.turn <= CONFIG.zones) threatFx(g, s.turn - 1)?.revealed?.(g, s.turn - 1);
+  if (s.turn <= CONFIG.zones) {
+    threatFx(g, s.turn - 1)?.revealed?.(g, s.turn - 1);
+    frameIfChanged(g, `${W.threat} nel ${zoneName(s.turn - 1)}: ${s.threats[s.turn - 1].name}`);
+  }
   for (const u of s.units.slice()) {
     if (u.arrivedTurn < s.turn && inPlay(g, u)) fxOf(g, u)?.startTurn?.(g, u);
   }
   // Le carte in mano e nel mazzo con un effetto «A inizio turno».
   deliverHidden(g, { type: 'turn_start' });
+  frameIfChanged(g, `Turno ${s.turn}`);
 }
 
 // ---------- Costi e posti ----------
@@ -723,7 +731,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
     if (sd.hand.length < CONFIG.handLimit) sd.hand.push(pend.hc);
     else sd.discard.push(code);
     log(g, `${sideName(side)}: ${c.name} non può entrare nel ${zoneName(pend.zone)} e torna in mano.`, undefined, side);
-    frame(g, `${c.name} torna in mano`);
+    frame(g, `${sideName(side)}: ${c.name} non può entrare e torna in mano`);
     return;
   }
   // La N-esima carta svelata in questo turno (anche gli Eventi contano).
@@ -816,7 +824,10 @@ function revealCard(g: G, side: Side, pend: Pending) {
   // «Il tuo araldo è il prossimo personaggio che giochi».
   for (const k of Object.keys(sd.heraldFor ?? {})) if (sd.heraldFor![k] === -1 && k !== code) sd.heraldFor![k] = u.uid;
   log(g, `${sideName(side)}: {0} nel ${zoneName(pend.zone)}.`, [u], side);
+  const here = `${sideName(side)}: ${c.name} nel ${zoneName(pend.zone)}`;
+  frame(g, here);
   emit(g, { type: 'arrived', unit: u, zone: u.zone, side, played: true });
+  frameIfChanged(g, here);
   if (pend.hc.brandBy?.length) brandTriggered(g, u, pend.hc.brandBy);
   if (!silenceArrive && inPlay(g, u)) triggerArrive(g, u);
   emit(g, { type: 'arrive_effect', unit: u, zone: u.zone, side });
@@ -846,7 +857,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   sd.lastPlayed = code;
   // «I primi N personaggi che peschi»: quando li hai giocati tutti si uniscono.
   if (pend.hc.tag) tagPlayed(g, side, pend.hc.tag, u);
-  frame(g, `${sideName(side)}: ${c.name} nel ${zoneName(pend.zone)}`);
+  frameIfChanged(g, here);
 }
 
 /** Marchio: chi aveva marchiato la carta appena giocata raddoppia la sua Influenza (se è ancora in gioco e ha l'effetto). */
@@ -868,9 +879,10 @@ function activateUnit(g: G, side: Side, uid: number) {
   if (fx.activateEachTurn) u.data.actTurn = g.s.turn;
   else u.data.actUsed = 1;
   log(g, `${sideName(side)} attiva {0}.`, [u], side);
+  frame(g, `${sideName(side)} attiva ${u.name}`);
   fx.activate!(g, u);
   emit(g, { type: 'activated', unit: u, zone: u.zone, side });
-  frame(g, `${sideName(side)} attiva ${u.name}`);
+  frameIfChanged(g, `${sideName(side)} attiva ${u.name}`);
 }
 
 function checkObjectives(g: G) {
@@ -888,10 +900,22 @@ function checkObjectives(g: G) {
       if (unit && !inPlay(g, unit)) continue;
       if (!fx.objective.done(g, side, code, unit)) continue;
       sd.objDone.push(code);
-      log(g, `${sideName(side)} completa l'obiettivo di ${card(g, code).name}!`, undefined, side);
+      const name = card(g, code).name;
+      log(g, `${sideName(side)} completa l'obiettivo di ${name}!`, undefined, side);
+      // Lo svelamento mostra prima quello che era già successo, poi l'obiettivo completato e la sua ricompensa.
+      if (g.rt.frames) frameIfChanged(g, g.rt.ctx ?? '');
       fx.objective.reward(g, side, code, unit);
       for (const u of s.units.slice()) {
         if (u.code === code && u.side === side && inPlay(g, u)) fxOf(g, u)?.onObjective?.(g, u);
+      }
+      if (g.rt.frames) {
+        const t = cardTexts(card(g, code)).find((x) => x.moment === 'objective');
+        const here = unit && inPlay(g, unit) && unit.zone >= 0 ? unit : null;
+        frame(
+          g,
+          `${sideName(side)} completa l'obiettivo di ${name}`,
+          here ? { uid: here.uid, side, code, name, label: 'Obiettivo completato', moment: 'objective', body: t?.body ?? '', did: true } : undefined,
+        );
       }
     }
   }
@@ -984,12 +1008,16 @@ export function resolveTurn(
   }
 
   // A fine turno, dalla più vecchia; poi le carte in mano e nel mazzo.
+  if (g.rt.frames) g.rt.ctx = 'Fine del turno';
   for (const u of s.units.slice()) {
     if (inPlay(g, u)) fxOf(g, u)?.endTurn?.(g, u);
     // «In questo turno i tuoi effetti A fine turno scattano due volte».
     if (inPlay(g, u) && s.sides[u.side].endTwice === s.turn) fxOf(g, u)?.endTurn?.(g, u);
   }
-  for (let z = 0; z < CONFIG.zones; z++) threatFx(g, z)?.endTurn?.(g, z);
+  for (let z = 0; z < CONFIG.zones; z++) {
+    threatFx(g, z)?.endTurn?.(g, z);
+    frameIfChanged(g, `${W.threat} nel ${zoneName(z)}: ${s.threats[z].name}`);
+  }
   deliverHidden(g, { type: 'turn_end' });
 
   handMarks(g);
@@ -1010,6 +1038,7 @@ export function resolveTurn(
       if (inPlay(g, u)) fxOf(g, u)?.gameEnd?.(g, u);
     }
     deliverHidden(g, { type: 'game_end' });
+    frameIfChanged(g, 'Fine della partita');
     s.result = zoneResult(g);
     s.phase = 'over';
     const r = s.result;
