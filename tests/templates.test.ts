@@ -45,7 +45,9 @@ describe('ogni modello funziona in una partita vera', () => {
     if (t.act) {
       it(`${t.id} — in tutti i momenti alternativi`, () => {
         for (const m of ON_MOMENTS) {
-          const spec = e(t.id, {}, { on: m.v, onCost: m.v === 'activate' ? 1 : undefined });
+          // «Mette in gioco» a inizio partita e alla pesca vuole un rione che non dipenda da questa carta.
+          const loose = t.id === 'summon' && (m.v === 'gameStart' || m.v === 'draw');
+          const spec = e(t.id, loose ? { where: 'random' } : {}, { on: m.v, onCost: m.v === 'activate' ? 1 : undefined });
           // A inizio partita solo le azioni su mano, mazzi, Dadi e Imprevisti.
           if (m.v === 'gameStart' && !GS_ACTIONS.includes(t.id)) {
             expect(validateSpec(spec)).toMatch(/inizio partita/);

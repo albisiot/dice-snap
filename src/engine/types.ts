@@ -171,6 +171,12 @@ export interface HandCard {
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
+/** Una carta giocata prima nello stesso turno: il suo codice e il rione. */
+export interface PlanStep {
+  code: string;
+  zone: number;
+}
+
 export type ForceMode = 'random' | 'must' | 'elsewhere' | 'bot' | 'first' | 'here';
 
 export type MarkKind = 'cost' | 'no_play' | 'next_card' | 'reveal_first' | 'force' | 'see_first' | 'move_into';
@@ -470,7 +476,8 @@ export interface ZoneEffect {
   handCost?(g: G, side: Side, hc: HandCard): number;
   guardLoss?(g: G, self: Unit, target: Unit, delta: number, by: Side | null): number;
   guard?(g: G, self: Unit, action: GuardAction, target: Unit, by: Side | null): boolean;
-  playRule?(g: G, self: Unit, side: Side, zone: number, code: string): { blocked?: boolean; costDelta?: number; costFloor?: boolean; costCeil?: boolean } | null;
+  /** `before`: le carte giocate prima di questa nello stesso turno (per «solo la prima carta così di ogni turno»). */
+  playRule?(g: G, self: Unit, side: Side, zone: number, code: string, before?: PlanStep[]): { blocked?: boolean; costDelta?: number; costFloor?: boolean; costCeil?: boolean } | null;
   /** Le carte di quel lato non possono entrare in gioco in quel rione se non giocate dalla mano (niente pedine né evocazioni). */
   blocksEnter?(g: G, self: Unit, side: Side, zone: number): boolean;
   /** Quella carta non può essere spostata, da nessuno. */

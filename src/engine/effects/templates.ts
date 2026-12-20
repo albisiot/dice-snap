@@ -2966,21 +2966,31 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
       en('cf', 'Solo carte…', NEXT_FILTERS.filter((f) => f.v !== 'created'), 'none'),
       { ...int('cn', 'N del filtro', 0, 12, 1), showIf: (p) => FILTER_N.includes(str(p, 'cf')) },
       { ...int('min', 'Mai sotto il Costo (0 = nessun limite)', 0, 3, 0), showIf: (p) => num(p, 'delta') < 0 },
+      en('first', 'Quali carte', o([['all', 'tutte quelle così'], ['first', 'solo la prima così che si gioca in ogni turno']]), 'all'),
     ],
     text: (p) => {
       const d = num(p, 'delta');
       const cf = str(p, 'cf');
-      const f = cf && cf !== 'none' ? ` ${filterPhrase(cf, num(p, 'cn'), true)}` : '';
-      const who = str(p, 'side') === 'foe' ? `Le carte${f} che l'avversario gioca` : `Le carte${f} che giochi`;
+      const first = str(p, 'first') === 'first';
+      const f = cf && cf !== 'none' ? ` ${filterPhrase(cf, num(p, 'cn'), !first)}` : '';
       const min = d < 0 && num(p, 'min') > 0 ? ` (mai meno di ${num(p, 'min')})` : '';
-      return `${who}${str(p, 'scope') === 'here' ? ' qui' : ''} costano ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${min}.`;
+      const here = str(p, 'scope') === 'here' ? ' qui' : '';
+      if (first) {
+        const who = str(p, 'side') === 'foe' ? `La prima carta${f} che l'avversario gioca${here} in ogni turno` : `La prima carta${f} che giochi${here} in ogni turno`;
+        return `${who} costa ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${min}.`;
+      }
+      const who = str(p, 'side') === 'foe' ? `Le carte${f} che l'avversario gioca` : `Le carte${f} che giochi`;
+      return `${who}${here} costano ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${min}.`;
     },
     build: (p) => ({
-      playRule: (g, self, side, zone, code) => {
+      playRule: (g, self, side, zone, code, before) => {
         const target = str(p, 'side') === 'foe' ? other(self.side) : self.side;
         if (side !== target || (str(p, 'scope') === 'here' && zone !== self.zone)) return null;
         const cf = str(p, 'cf');
-        if (cf && cf !== 'none' && !codePasses(g, code, cf, num(p, 'cn'))) return null;
+        const passes = (c: string) => !cf || cf === 'none' || codePasses(g, c, cf, num(p, 'cn'));
+        if (!passes(code)) return null;
+        // Solo la prima carta così del turno: nessuna carta così giocata prima (qui, se lo sconto vale solo qui).
+        if (str(p, 'first') === 'first' && (before ?? []).some((b) => passes(b.code) && (str(p, 'scope') !== 'here' || b.zone === self.zone))) return null;
         let d = num(p, 'delta');
         const min = num(p, 'min');
         if (d < 0 && min > 0 && g.db.cards[code]) d = Math.max(d, Math.min(0, min - g.db.cards[code].cost));
@@ -7284,7 +7294,9 @@ export function triggerLabel(on: string, ef?: string, en?: number): string {
 }
 
 /** Le azioni che hanno senso a inizio partita, quando nessuna carta è in gioco: mano, mazzi, Dadi, Imprevisti. */
-export const GS_ACTIONS = ['create', 'draw', 'deck_add', 'deck_buff', 'deck_draw', 'deck_remove', 'deck_copy', 'deck_order', 'deck_xform', 'deck_values', 'charge_perm', 'reveal', 'mark_zone', 'herald', 'tag_draws', 'mark_deck'];
+/** I rioni in cui «Mette in gioco» può mettere una carta a inizio partita o alla pesca (la carta non ha ancora un rione). */
+export const GS_PLACE = ['random', 'center', 'zone0', 'zone2', 'weakest', 'all'];
+export const GS_ACTIONS = ['summon', 'create', 'draw', 'deck_add', 'deck_buff', 'deck_draw', 'deck_remove', 'deck_copy', 'deck_order', 'deck_xform', 'deck_values', 'charge_perm', 'reveal', 'mark_zone', 'herald', 'tag_draws', 'mark_deck'];
 /** Le azioni che possono scattare quando la carta viene pescata: quelle di inizio partita, più mani e Dadi. */
 export const DRAW_ACTIONS = [...GS_ACTIONS, 'hand_cost', 'hand_boost', 'hand_to_deck', 'discard_foe', 'charge_next', 'deck_swap', 'hand_text'];
 

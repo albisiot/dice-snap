@@ -32,8 +32,10 @@ describe('Inizio partita: azioni', () => {
   it('solo le azioni su mano, mazzi, Dadi e Imprevisti', () => {
     for (const id of GS_ACTIONS) {
       expect(TEMPLATES[id]?.act, id).toBeTruthy();
-      expect(validateSpec(gs(id))).toBeNull();
+      // «Mette in gioco» vuole un rione che non dipenda da questa carta (a inizio partita non è in un rione).
+      expect(validateSpec(gs(id, id === 'summon' ? { where: 'random' } : {}))).toBeNull();
     }
+    expect(validateSpec(gs('summon', { where: 'here' }))).toMatch(/inizio partita questa carta non è in un rione/);
     expect(validateSpec(gs('give'))).toMatch(/inizio partita/);
     expect(validateSpec(gs('eliminate'))).toMatch(/inizio partita/);
   });

@@ -490,6 +490,10 @@ export function Guide({ compact }: { compact?: boolean }) {
             può cambiare {W.pres} e Costo delle copie; «Cambia carte in un mazzo» può dare l'{W.pres} di questa carta. «Cambia il totale di un
             rione» può valere solo dove hai una carta con un «All'arrivo»; «{W.pres} alle carte in mano» può anche togliere Costo alle stesse
             carte. «Scambia carte» può rimettere nel mazzo la tua carta più debole in gioco; «Ripete l'«All'arrivo»» può scegliere più carte diverse.
+            «Mette in gioco una carta» si può usare anche a inizio partita o alla pesca, in un rione che non dipende da questa carta (a caso, uno
+            preciso, quello dove hai meno {W.pres} o tutti). C'è il bersaglio «una tua carta a caso in un rione diverso da quello di quella carta».
+            «Sconto (o rincaro) sulle carte da giocare» può valere solo per la prima carta così che si gioca in ogni turno: le altre pagano il
+            Costo pieno.
           </li>
           <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,

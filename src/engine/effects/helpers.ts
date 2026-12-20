@@ -94,6 +94,7 @@ export const TARGET_LABELS: Record<string, string> = {
   half_each: 'metà delle altre carte in gioco di ogni giocatore, a caso, arrotondando per difetto',
   own_strongest_else: 'la tua carta più forte negli altri rioni',
   own_random_else: 'una tua carta a caso negli altri rioni',
+  own_random_evelse: 'una tua carta a caso in un rione diverso da quello di quella carta',
   own_choose_else: 'una tua carta negli altri rioni a tua scelta',
   own_first_here: 'la tua prima altra carta arrivata qui',
   own_last_here: "l'ultima altra tua carta arrivata qui",
@@ -125,6 +126,7 @@ export const T_OWN_ONE = [
   'own_weakest_else',
   'own_strongest_else',
   'own_random_else',
+  'own_random_evelse',
   'own_choose_else',
   'own_first_here',
   'own_last_here',
@@ -212,6 +214,7 @@ const COUNTED: Record<string, (k: number) => string> = {
   own_random_here: (k) => `${k} altre tue carte a caso qui`,
   own_random_any: (k) => `${k} altre tue carte a caso`,
   own_random_else: (k) => `${k} tue carte a caso negli altri rioni`,
+  own_random_evelse: (k) => `${k} tue carte a caso in rioni diversi da quello di quella carta`,
   own_weakest_here: (k) => `le tue ${k} altre carte più deboli qui`,
   own_strongest_here: (k) => `le tue ${k} altre carte più forti qui`,
   own_cheapest_here: (k) => `le tue ${k} altre carte più economiche qui`,
@@ -300,6 +303,11 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
     case 'own_choose_else':
     case 'own_all_others':
       return s.units.filter((u) => u.side === mine && u.zone !== z);
+    case 'own_random_evelse': {
+      // Il rione di «quella carta» (anche appena eliminata o spostata via): le tue carte negli altri.
+      const ez = ev?.zone ?? ev?.unit?.zone;
+      return ez === undefined ? [] : s.units.filter((u) => u.side === mine && u.zone !== ez);
+    }
     case 'own_first_here':
     case 'own_last_here':
       return unitsIn(g, z, mine).filter((u) => u !== self);

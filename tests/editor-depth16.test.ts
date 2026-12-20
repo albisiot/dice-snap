@@ -63,8 +63,9 @@ describe('Alla pesca', () => {
   it('solo azioni su mano, mazzi, Dadi e Imprevisti', () => {
     for (const id of DRAW_ACTIONS) {
       expect(TEMPLATES[id]?.act, id).toBeTruthy();
-      expect(validateSpec(dr(id)), id).toBeNull();
+      expect(validateSpec(dr(id, id === 'summon' ? { where: 'random' } : {})), id).toBeNull();
     }
+    expect(validateSpec(dr('summon', { where: 'others' }))).toMatch(/alla pesca questa carta non è in un rione/);
     expect(validateSpec(dr('give'))).toMatch(/alla pesca/);
     expect(validateSpec(dr('swap_cards'))).toMatch(/alla pesca/);
   });

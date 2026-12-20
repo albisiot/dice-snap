@@ -217,7 +217,10 @@ in corso restano salvati sul dispositivo (localStorage).
   della propria Influenza a una condizione; condizione «se è arrivata nel turno prima»; l'avversario deve giocare qui la
   sua prima carta del prossimo turno; copie nel mazzo con Influenza e Costo cambiati; carte del mazzo che prendono
   l'Influenza di questa; totale di un rione solo dove hai un «All'arrivo»; −N Costo alle carte in mano a cui dai
-  Influenza; scambio della tua carta più debole col mazzo; «Ripete l'«All'arrivo»» di più carte diverse.
+  Influenza; scambio della tua carta più debole col mazzo; «Ripete l'«All'arrivo»» di più carte diverse;
+  «Mette in gioco una carta» anche a inizio partita o alla pesca (in un rione a caso, preciso, il più debole o tutti);
+  bersaglio «una tua carta a caso in un rione diverso da quello di quella carta»; sconto (o rincaro) solo sulla prima
+  carta così che si gioca in ogni turno.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

@@ -6,7 +6,7 @@ import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, type P } from './helpers';
 import { compileThreat } from './threats';
-import { amountKey, condKey, isCardCode, rememberCardNames, GS_ACTIONS, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { amountKey, condKey, isCardCode, rememberCardNames, GS_ACTIONS, GS_PLACE, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
@@ -200,6 +200,8 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     if (!ON_MOMENTS.some((m) => m.v === spec.on)) return `Momento sconosciuto: ${spec.on}.`;
     if (spec.on === 'gameStart' && !GS_ACTIONS.includes(spec.template))
       return `${t.label}: a inizio partita si possono usare solo le azioni su mano, mazzi, ${W.dice} e ${W.threats}.`;
+    if ((spec.on === 'gameStart' || spec.on === 'draw') && spec.template === 'summon' && !GS_PLACE.includes(String(withDefaults(t, spec.params).where)))
+      return `${t.label}: ${spec.on === 'draw' ? 'alla pesca' : 'a inizio partita'} questa carta non è in un rione: scegli un rione a caso, il primo, il centrale o il terzo, quello dove hai meno ${W.pres} o tutti.`;
     if (spec.on === 'draw' && !DRAW_ACTIONS.includes(spec.template))
       return `${t.label}: alla pesca si possono usare solo le azioni su mano, mazzi, ${W.dice} e ${W.threats}.`;
   }
@@ -531,7 +533,7 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
   if (guard.length) fx.guard = (g, self, a, t, by) => guard.some((f) => f(g, self, a, t, by));
   const playRule = all('playRule');
   if (playRule.length)
-    fx.playRule = (g, self, side, zone, code) => {
+    fx.playRule = (g, self, side, zone, code, before) => {
       let blocked = false;
       let blocksMoves = false;
       let costDelta = 0;
@@ -539,7 +541,7 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
       let costCeil = false;
       let any = false;
       for (const f of playRule) {
-        const r = f(g, self, side, zone, code);
+        const r = f(g, self, side, zone, code, before);
         if (!r) continue;
         any = true;
         if (r.blocked) blocked = true;

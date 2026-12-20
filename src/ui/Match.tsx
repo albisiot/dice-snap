@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BOT_LEVELS, chooseBotPlays, type BotPlan } from '../engine/bot';
 import { affinityOf, findUnit, freshRuntime, zoneName } from '../engine/core';
-import { activationCost, playCost, seesFirst, validatePlays } from '../engine/game';
+import { activationCost, nextCostAnywhere, planCosts, seesFirst, validatePlays } from '../engine/game';
 import { BOT, HUMAN, botPlan, replay, tryResolve, trySetup, type MatchRecord } from '../engine/match';
 import { CONFIG } from '../engine/config';
 import { threatTexts } from '../engine/effects/threats';
@@ -182,7 +182,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
   const sd = g.s.sides[HUMAN];
   const handById = new Map(sd.hand.map((h) => [h.hid, h]));
   const spentPlan =
-    pending.reduce((a, p) => a + playCost(g, HUMAN, handById.get(p.hid)!, p.zone), 0) +
+    planCosts(g, HUMAN, pending).reduce((a, c) => a + c, 0) +
     acts.reduce((a, uid) => a + activationCost(g, findUnit(g, uid)!), 0);
   const left = sd.charge - spentPlan;
 
@@ -675,11 +675,14 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                 .filter((h) => !pending.some((p) => p.hid === h.hid) || phase === 'reveal')
                 .map((h) => {
                   const c = card(h.code);
+                  // Dopo le carte già scelte il Costo può cambiare (sconti solo sulla prima carta del turno).
+                  const own = phase === 'plan' && pending.length > 0 ? handById.get(h.hid) : undefined;
+                  const cost = own ? nextCostAnywhere(g, HUMAN, own, pending) : h.cost;
                   return (
                     <HandCard
                       key={h.hid}
                       card={c}
-                      cost={h.cost}
+                      cost={cost}
                       presence={c.presence + h.presMod}
                       poison={h.poison}
                       doomTurn={h.doomTurn}
@@ -691,7 +694,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                       muted={h.muted}
                       textOf={h.textOf}
                       selected={sel === h.hid}
-                      dim={phase === 'plan' && (h.cost > left || autoplay)}
+                      dim={phase === 'plan' && (cost > left || autoplay)}
                       onClick={() => clickHand(h.hid)}
                     />
                   );

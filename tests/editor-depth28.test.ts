@@ -4,13 +4,15 @@
 // «la N-esima carta giocata in questo turno», l'obbligo di giocare qui la prima carta, le copie nel mazzo con +N,
 // le carte del mazzo che prendono l'Influenza di questa, il totale dei rioni con un «All'arrivo», −N Costo in mano,
 // lo scambio della carta più debole col mazzo e l'«All'arrivo» ripetuto di N carte diverse.
+// Tre carte rese uguali: «Mette in gioco» a inizio partita, una tua carta in un rione diverso da quello di quella carta,
+// lo sconto solo sulla prima carta così di ogni turno.
 import { describe, expect, it } from 'vitest';
-import { addToHand, boostHand, changePresence, computeBoard, deckModAt, moveUnit } from '../src/engine/core';
+import { addToHand, boostHand, changePresence, computeBoard, deckModAt, eliminate, moveUnit } from '../src/engine/core';
 import { cardPlainText, validateEffects } from '../src/engine/effects/compile';
-import { forcedModes, handCostAnywhere, resolveTurn, startTurn } from '../src/engine/game';
+import { forcedModes, handCostAnywhere, planCosts, resolveTurn, startTurn, validatePlays } from '../src/engine/game';
 import type { CardDef, EffectSpec, G } from '../src/engine/types';
 import { buildView } from '../src/engine/view';
-import { dbWith, game, mk, place, playFromHand } from './helpers';
+import { DECK_A, DECK_B, dbWith, game, mk, place, playFromHand } from './helpers';
 
 const e = (template: string, params: Record<string, number | string> = {}, extra: Partial<EffectSpec> = {}): EffectSpec => ({ template, params, ...extra });
 const text = (fx: EffectSpec[]) => cardPlainText(mk('X', 1, 1, fx));
@@ -259,5 +261,62 @@ describe('Ogni volta che guadagna Influenza, +1 in più (anche in mano)', () => 
     const hc = addToHand(g, 0, 'FX')!;
     boostHand(g, 0, hc, 2);
     expect(hc.presMod).toBe(3);
+  });
+});
+
+describe('Tre carte rese uguali', () => {
+  it('a inizio partita mette in gioco una carta in un rione a caso (mai «qui»)', () => {
+    const fx = [e('summon', { from: 'card', code: 'D2', where: 'random', side: 'own', arrive: 'no' }, { on: 'gameStart' })];
+    const db = dbWith([...MORE, mk('GS', 1, 1, fx)]);
+    expect(validateEffects(fx, undefined, new Set(Object.keys(db.cards)))).toBeNull();
+    expect(text(fx)).toContain('Inizio partita: Mette in gioco in un rione a caso');
+    expect(validateEffects([e('summon', { from: 'card', code: 'D2', where: 'here' }, { on: 'gameStart' })], undefined, new Set(Object.keys(db.cards)))).toContain('a inizio partita questa carta non è in un rione');
+    const g = game(db, { decks: [[...DECK_A.slice(1), 'GS'], DECK_B] });
+    const d = g.s.units.filter((u) => u.code === 'D2');
+    expect(d.length).toBe(1);
+    expect(d[0].side).toBe(0);
+    expect(g.s.turn).toBe(1);
+    // Stessa partita, stesso risultato.
+    const g2 = game(db, { decks: [[...DECK_A.slice(1), 'GS'], DECK_B] });
+    expect(g2.s.units.find((u) => u.code === 'D2')!.zone).toBe(d[0].zone);
+  });
+
+  it('quando una tua carta viene eliminata, +2 a una tua carta in un rione diverso dal suo', () => {
+    const fx = [e('give', { target: 'own_random_evelse', amount: 2 }, { on: 'own_eliminated' })];
+    expect(validateEffects(fx)).toBeNull();
+    expect(text(fx)).toContain('+2 Influenza a una tua carta a caso in un rione diverso da quello di quella carta.');
+    const g = table(fx);
+    const me = old(g, place(g, 0, 0, 'FX'));
+    const near = old(g, place(g, 0, 0, 'D2'));
+    const far = old(g, place(g, 0, 2, 'D3'));
+    const other = old(g, place(g, 0, 0, 'D5'));
+    eliminate(g, near, 1);
+    expect([me.bonus, other.bonus, far.bonus]).toEqual([0, 0, 2]);
+  });
+
+  it('la prima carta con Costo pari che giochi in ogni turno costa 1 in meno, le altre no', () => {
+    const fx = [e('o_cost', { side: 'own', delta: -1, scope: 'all', cf: 'cost_even', first: 'first' })];
+    expect(validateEffects(fx)).toBeNull();
+    expect(text(fx)).toContain('La prima carta con Costo pari che giochi in ogni turno costa 1 in meno.');
+    expect(text([e('o_cost', { side: 'own', delta: -1, scope: 'all', cf: 'cost_even' })])).toContain('Le carte con Costo pari che giochi costano 1 in meno.');
+    const g = table(fx);
+    old(g, place(g, 0, 1, 'FX'));
+    const a = addToHand(g, 0, 'D2')!;
+    const b = addToHand(g, 0, 'D2')!;
+    const c = addToHand(g, 0, 'D3')!;
+    const two = [{ hid: a.hid, zone: 0 }, { hid: b.hid, zone: 2 }];
+    expect(planCosts(g, 0, two)).toEqual([1, 2]);
+    expect(planCosts(g, 0, [{ hid: c.hid, zone: 0 }, { hid: a.hid, zone: 2 }])).toEqual([3, 1]);
+    // I Dadi contano lo sconto una volta sola.
+    g.s.sides[0].charge = 2;
+    expect(validatePlays(g, 0, two)).not.toBeNull();
+    g.s.sides[0].charge = 3;
+    expect(validatePlays(g, 0, two)).toBeNull();
+    resolveTurn(g, [two, []]);
+    expect(g.s.sides[0].spent).toBe(3);
+    // Nel turno dopo lo sconto torna.
+    startTurn(g);
+    const d = addToHand(g, 0, 'D2')!;
+    expect(planCosts(g, 0, [{ hid: d.hid, zone: 0 }])).toEqual([1]);
   });
 });

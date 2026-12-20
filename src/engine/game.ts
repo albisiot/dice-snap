@@ -42,7 +42,7 @@ import {
 import { botDecider } from './deciders';
 import { codePasses } from './effects/helpers';
 import { W } from './theme';
-import type { Db, Decider, ForceMode, G, HandCard, Move, Play, Result, Side, SideState, State, Threat, Unit } from './types';
+import type { Db, Decider, ForceMode, G, HandCard, Move, Play, PlanStep, Result, Side, SideState, State, Threat, Unit } from './types';
 
 export interface Setup {
   decks: [string[], string[]];
@@ -245,13 +245,13 @@ export function zoneClosing(g: G, side: Side, zone: number): 'now' | 'next' | 'l
 }
 
 /** Costo effettivo di una carta della mano giocata in un rione. Mai sotto 0. */
-export function playCost(g: G, side: Side, hc: HandCard, zone: number): number {
+export function playCost(g: G, side: Side, hc: HandCard, zone: number, before?: PlanStep[]): number {
   const c = card(g, hc.code);
   let cost = c.cost + hc.costMod;
   let floor = false;
   let ceil = false;
   for (const p of g.s.units) {
-    const r = fxOf(g, p)?.playRule?.(g, p, side, zone, hc.code);
+    const r = fxOf(g, p)?.playRule?.(g, p, side, zone, hc.code, before);
     if (r?.costDelta) cost += r.costDelta;
     if (r?.costFloor) floor = true;
     if (r?.costCeil) ceil = true;
@@ -275,6 +275,26 @@ export function playCost(g: G, side: Side, hc: HandCard, zone: number): number {
   if (floor) cost = Math.max(cost, c.cost);
   if (ceil) cost = Math.min(cost, c.cost);
   return Math.max(0, cost);
+}
+
+/** I Costi delle giocate di un turno, nell'ordine: ogni carta sa quali sono state giocate prima di lei. */
+export function planCosts(g: G, side: Side, plays: Play[]): number[] {
+  const sd = g.s.sides[side];
+  const before: PlanStep[] = [];
+  return plays.map((p) => {
+    const hc = sd.hand.find((h) => h.hid === p.hid);
+    if (!hc) return 0;
+    const c = playCost(g, side, hc, p.zone, before);
+    before.push({ code: hc.code, zone: p.zone });
+    return c;
+  });
+}
+
+/** Quanto costerebbe la carta giocata dopo quelle già scelte, nel rione più conveniente (per la carta in mano). */
+export function nextCostAnywhere(g: G, side: Side, hc: HandCard, plays: Play[]): number {
+  let best = Infinity;
+  for (let z = 0; z < CONFIG.zones; z++) best = Math.min(best, planCosts(g, side, [...plays, { hid: hc.hid, zone: z }]).at(-1)!);
+  return best;
 }
 
 /** Il costo più basso fra i rioni (per mostrarlo sulla carta in mano). */
@@ -414,6 +434,7 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
     if (perZone[m.zone] > freeSlots(g, side, m.zone)) return 'Non ci sono più posti in quel rione.';
   }
   const afterMoves = perZone.slice();
+  const before: PlanStep[] = [];
   for (const p of plays) {
     if (seenHids.has(p.hid)) return 'Una carta è stata giocata due volte.';
     seenHids.add(p.hid);
@@ -427,7 +448,8 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
       perZone[p.zone]++;
       if (perZone[p.zone] > freeSlots(g, side, p.zone)) return 'Non ci sono più posti in quel rione.';
     }
-    total += playCost(g, side, hc, p.zone);
+    total += playCost(g, side, hc, p.zone, before);
+    before.push({ code: hc.code, zone: p.zone });
   }
   // Regole «Sempre»: quante carte al massimo, e in quale rione va la prima carta del turno (se può).
   const lim = playLimitFor(g, side);
@@ -490,13 +512,13 @@ export function forcedModes(g: G, side: Side): ForceMode[] {
 }
 
 /** I rioni in cui una carta può andare, dati i posti già presi dalle altre giocate e i Dadi rimasti. */
-function zonesFor(g: G, side: Side, hc: HandCard, used: number[], budget: number): number[] {
+function zonesFor(g: G, side: Side, hc: HandCard, used: number[], budget: number, before?: PlanStep[]): number[] {
   const out: number[] = [];
   if (hc.lockedTurn === g.s.turn) return out;
   for (let z = 0; z < CONFIG.zones; z++) {
     if (zoneBlock(g, side, z, hc.code)) continue;
     if (!isEventCode(g, hc.code) && used[z] >= freeSlots(g, side, z)) continue;
-    if (playCost(g, side, hc, z) > budget) continue;
+    if (playCost(g, side, hc, z, before) > budget) continue;
     out.push(z);
   }
   return out;
@@ -516,13 +538,15 @@ function randomPlays(g: G, side: Side, budget: number): Play[] {
   const used = Array(CONFIG.zones).fill(0);
   const plays: Play[] = [];
   const lim = playLimitFor(g, side);
+  const before: PlanStep[] = [];
   for (const hc of shuffleInPlace(g, g.s.sides[side].hand.slice())) {
     if (lim && plays.length >= lim.n) break;
-    const zs = zonesFor(g, side, hc, used, budget);
+    const zs = zonesFor(g, side, hc, used, budget, before);
     if (zs.length === 0) continue;
     const z = zs[randInt(g, zs.length)];
     if (!isEventCode(g, hc.code)) used[z]++;
-    budget -= playCost(g, side, hc, z);
+    budget -= playCost(g, side, hc, z, before);
+    before.push({ code: hc.code, zone: z });
     plays.push({ hid: hc.hid, zone: z });
   }
   return plays;
@@ -918,10 +942,12 @@ export function resolveTurn(
   for (const side of [0, 1] as Side[]) {
     const sd = s.sides[side];
     let spent = 0;
+    const before: PlanStep[] = [];
     for (const p of plays[side]) {
       const i = sd.hand.findIndex((h) => h.hid === p.hid);
       const hc = sd.hand[i];
-      const cost = playCost(g, side, hc, p.zone);
+      const cost = playCost(g, side, hc, p.zone, before);
+      before.push({ code: hc.code, zone: p.zone });
       spent += cost;
       pending[side].push({ hc, zone: p.zone, cost });
     }
