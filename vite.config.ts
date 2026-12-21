@@ -10,6 +10,9 @@ export default defineConfig({
   base: './',
   // serviceWorker: genera sw.js alla build, per giocare anche senza rete.
   plugins: [react(), serviceWorker()],
+  // Un numero nuovo a ogni build. La pagina lo manda al bot nel worker: se una pagina rimasta aperta durante
+  // una pubblicazione avvia il worker nuovo, i numeri non coincidono e il bot pensa sulla pagina (botJob.ts).
+  define: { __ALEA_BUILD__: JSON.stringify(Date.now().toString(36)) },
   // File JS: React a parte, il motore con il catalogo, le schermate principali, e EDITOR e Guida caricati
   // quando servono (src/ui/later.tsx). Il service worker li salva tutti per giocare offline.
   // Il bot pensa in un Web Worker (src/ui/botClient.ts): il suo file, assets/bot-worker.js, è un secondo

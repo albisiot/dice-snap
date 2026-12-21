@@ -2,7 +2,7 @@
 // Il lavoro vero è in src/engine/botJob.ts; chi lo chiama dalla pagina è botClient.ts.
 import { botRunner, type BotReply, type BotRequest } from '../engine/botJob';
 
-const run = botRunner();
+const run = botRunner(__ALEA_BUILD__);
 const scope = self as unknown as {
   onmessage: ((e: MessageEvent<BotRequest>) => void) | null;
   postMessage: (reply: BotReply) => void;

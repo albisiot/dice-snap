@@ -9,19 +9,31 @@ import type { CardDef, Db, G, Side, State, Threat } from './types';
 /**
  * Messaggi verso il worker. Gli effetti compilati sono funzioni e non si possono spedire: prima arriva il
  * catalogo della partita ('db', il worker lo compila da sé), poi le richieste con lo stato della partita.
+ * build: la build della pagina, che il worker confronta con la sua (vedi botRunner).
  */
 export type BotRequest =
-  | { type: 'db'; cards: CardDef[]; threats: Threat[] }
+  | { type: 'db'; build: string; cards: CardDef[]; threats: Threat[] }
   | { type: 'plan'; id: number; s: State; side: Side; level: BotLevel; known?: BotPlan };
 
-export type BotReply = { id: number; plan: BotPlan } | { id: number; error: string };
+/** stale: il worker è di un'altra build della pagina, che da lì in poi fa pensare il bot da sé. */
+export type BotReply = { id: number; plan: BotPlan } | { id: number; error: string } | { stale: true };
 
-/** Chi risponde alle richieste: tiene il catalogo compilato della partita in corso. */
-export function botRunner(): (req: BotRequest) => BotReply | null {
+/**
+ * Chi risponde alle richieste: tiene il catalogo compilato della partita in corso. build è la build del worker.
+ * Se il sito viene pubblicato mentre l'app è aperta, la pagina vecchia può avviare il worker nuovo: le regole dei
+ * due possono essere diverse, e una giocata scelta con quelle nuove non valere per la pagina. Allora il worker
+ * risponde 'stale' e non sceglie più giocate.
+ */
+export function botRunner(build: string): (req: BotRequest) => BotReply | null {
   let db: Db | null = null;
   let dbError = '';
   return (req) => {
     if (req.type === 'db') {
+      if (req.build !== build) {
+        db = null;
+        dbError = 'Il bot è di una versione diversa della pagina.';
+        return { stale: true };
+      }
       try {
         db = buildDb(req.cards, req.threats);
         dbError = '';

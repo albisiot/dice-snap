@@ -1,6 +1,7 @@
 // Il bot pensa in un Web Worker (botWorker.ts): il «Difficile» può metterci qualche secondo sui telefoni e,
 // sulla pagina, nel frattempo bloccherebbe lo schermo. Se il worker non parte (browser vecchio, file non
-// arrivato senza rete), il bot pensa sulla pagina come prima: si gioca lo stesso, solo con lo schermo fermo.
+// arrivato senza rete) o è di un'altra versione del sito (pubblicata mentre l'app era aperta), il bot pensa
+// sulla pagina come prima: si gioca lo stesso, solo con lo schermo fermo.
 import { chooseBotPlays, type BotLevel, type BotPlan } from '../engine/bot';
 import type { BotReply, BotRequest } from '../engine/botJob';
 import type { MatchRecord } from '../engine/match';
@@ -53,6 +54,11 @@ function getWorker(): Worker | null {
     return null;
   }
   worker.onmessage = (e: MessageEvent<BotReply>) => {
+    // Il worker è di un'altra build: le sue regole possono essere diverse da quelle della pagina.
+    if ('stale' in e.data) {
+      giveUp();
+      return;
+    }
     const job = waiting.get(e.data.id);
     if (!job) return;
     waiting.delete(e.data.id);
@@ -70,7 +76,7 @@ function getWorker(): Worker | null {
 
 function sendCatalog(w: Worker, rec: MatchRecord) {
   if (sentCards === rec.cards) return;
-  const req: BotRequest = { type: 'db', cards: rec.cards, threats: rec.threats };
+  const req: BotRequest = { type: 'db', build: __ALEA_BUILD__, cards: rec.cards, threats: rec.threats };
   w.postMessage(req);
   sentCards = rec.cards;
 }

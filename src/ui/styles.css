@@ -1833,6 +1833,14 @@ h4 {
   justify-items: center;
 }
 
+/* Il browser prepara una carta della griglia solo quando arriva vicino allo schermo: aprire Carte o un mazzo
+   non disegna più tutte le 300 carte insieme. La carta ha misure fisse (84×118) e taglia già quello che
+   sporge, quindi nulla si sposta né sparisce. La regola sta sulla carta e non sul riquadro intorno, che
+   taglierebbe il pulsante «i» sporgente dall'angolo. */
+.grid-cards .hcard {
+  content-visibility: auto;
+}
+
 .in-deck {
   border-color: var(--ok);
   box-shadow: 0 0 0 2px var(--ok);
@@ -1956,6 +1964,12 @@ h4 {
   background: var(--bg2);
   text-align: left;
   width: 100%;
+  /* Come le carte della griglia: una riga si prepara solo quando arriva vicino allo schermo. Finché non è mai
+     stata vista conta alta come una riga di una sola linea; poi il browser ricorda la sua altezza vera.
+     flex-shrink 0: senza, l'elenco (che ha un'altezza massima) schiaccerebbe le righe non ancora preparate. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 49px;
+  flex-shrink: 0;
 }
 
 .ed-item.on {

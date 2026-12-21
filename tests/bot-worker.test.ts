@@ -36,8 +36,8 @@ describe('bot nel Web Worker', () => {
   it('sceglie le stesse giocate del bot sulla pagina, a ogni livello', () => {
     const { rec, states } = plannedStates(11);
     expect(states.length).toBeGreaterThanOrEqual(5);
-    const run = botRunner();
-    expect(run({ type: 'db', cards: rec.cards, threats: rec.threats })).toBeNull();
+    const run = botRunner('b1');
+    expect(run({ type: 'db', build: 'b1', cards: rec.cards, threats: rec.threats })).toBeNull();
     let id = 0;
     for (const g of states) {
       for (const level of ['easy', 'normal', 'hard'] as BotLevel[]) {
@@ -52,8 +52,8 @@ describe('bot nel Web Worker', () => {
 
   it('con la giocata avversaria già vista sceglie come sulla pagina', () => {
     const { rec, states } = plannedStates(23);
-    const run = botRunner();
-    run({ type: 'db', cards: rec.cards, threats: rec.threats });
+    const run = botRunner('b1');
+    run({ type: 'db', build: 'b1', cards: rec.cards, threats: rec.threats });
     for (const g of states.slice(0, 3)) {
       const known: BotPlan = chooseBotPlays(g, 0, 'normal');
       for (const level of ['normal', 'hard'] as BotLevel[]) {
@@ -65,9 +65,17 @@ describe('bot nel Web Worker', () => {
 
   it('senza catalogo risponde con un errore, senza fermarsi', () => {
     const { states } = plannedStates(5);
-    const run = botRunner();
+    const run = botRunner('b1');
     const reply = run({ type: 'plan', id: 7, s: structuredClone(states[0].s), side: 1, level: 'normal' });
     expect(reply).toMatchObject({ id: 7, error: expect.any(String) });
+  });
+
+  it("con la pagina di un'altra build risponde 'stale' e non sceglie più giocate", () => {
+    const { rec, states } = plannedStates(5);
+    const run = botRunner('nuova');
+    expect(run({ type: 'db', build: 'vecchia', cards: rec.cards, threats: rec.threats })).toEqual({ stale: true });
+    const reply = run({ type: 'plan', id: 3, s: structuredClone(states[0].s), side: 1, level: 'normal' });
+    expect(reply).toMatchObject({ id: 3, error: expect.any(String) });
   });
 
   it('senza Web Worker il bot pensa sulla pagina, con le stesse giocate', async () => {
