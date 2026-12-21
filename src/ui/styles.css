@@ -1934,7 +1934,9 @@ h4 {
   gap: 4px;
   max-height: 70vh;
   overflow: auto;
-  overscroll-behavior: contain;
+  /* Niente «contain»: arrivato in fondo (o in cima) all'elenco, lo stesso gesto fa scorrere la pagina. Su telefono
+     l'elenco sta dentro una pagina che scorre, e prima con il dito sull'elenco la pagina restava ferma. */
+  overscroll-behavior: auto;
 }
 
 /* Telefono (una colonna): elenco più basso, così il modulo della carta comincia subito sotto. */

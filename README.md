@@ -240,7 +240,7 @@ in corso restano salvati sul dispositivo (localStorage).
   compaiono «🔒 chiuso», «🔒 chiuso al prossimo turno» e «⏳ ultimo turno qui».
 - **App installabile e gioco senza rete**: manifest, icone e un service worker generato dalla build; dopo la prima
   visita si gioca offline, e su telefono si installa come app («Installa l'app», o Condividi → Aggiungi alla schermata
-  Home su iPhone).
+  Home su iPhone). L'app installata si apre in verticale (su Android; nel browser e su iPhone si può girare).
 - **Condividere mazzi e carte**: un link (`…#alea=codice`) o il solo codice, al posto del file JSON. Un mazzo da solo
   diventa un codice corto e leggibile; carte modificate e mazzi con modifiche allegate vanno compressi. Chi riceve vede
   cosa arriva e sceglie; le modifiche non valide vengono scartate.
