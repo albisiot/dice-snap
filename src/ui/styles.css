@@ -1,27 +1,42 @@
+/* Stile «Progetto»: tavola tecnica blu, righe chiare, gialli per te e per quello che puoi fare, corallo per l'avversario. */
 :root {
-  --bg: #0e1117;
-  --bg2: #131823;
-  --panel: #182030;
-  --panel2: #1f2a3d;
-  --line: #2a364b;
-  --text: #e9edf4;
-  --muted: #8b97ab;
-  --gold: #e9b44c;
-  --gold2: #ffd27a;
-  --me: #4fb3ff;
-  --foe: #ff6b6b;
-  --ok: #5bd46b;
-  --warn: #ffb547;
-  --r-legno: #a0764a;
-  --r-rame: #d0803f;
-  --r-argento: #c8d2de;
-  --r-oro: #f0c24b;
-  --r-ossidiana: #a07bff;
-  --f-hero: #4fb3ff;
-  --f-villain: #ff6b6b;
-  --f-neutral: #6ad19b;
-  --radius: 12px;
-  --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  --bg: #1a4c8a;
+  --bg2: #15407a;
+  --panel: #16447f;
+  --panel2: #123c70;
+  --line: rgba(234, 243, 255, 0.45);
+  --line2: rgba(234, 243, 255, 0.85);
+  --text: #eaf3ff;
+  --muted: #b9d9f5;
+  --label: #8fd8ff;
+  --ink: #0f2f57;
+  --gold: #ffd35c;
+  --gold2: #ffd35c;
+  --me: #ffd35c;
+  --foe: #ff9b8a;
+  --foe-ink: #2a0f0f;
+  --ok: #9be7b0;
+  --warn: #ffc46b;
+  --bad: #ffb3a6;
+  --r-legno: #c79a6b;
+  --r-rame: #e08a4a;
+  --r-argento: #c9d3de;
+  --r-oro: #ffd35c;
+  --r-ossidiana: #b48cff;
+  /* Custodi azzurro, Bari lilla, Vagabondi menta. */
+  --f-hero: #8fd8ff;
+  --f-villain: #c9b6ff;
+  --f-neutral: #9be7b0;
+  --radius: 2px;
+  --shadow: 5px 5px 0 rgba(8, 30, 60, 0.45);
+  --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --cond: 'IBM Plex Sans Condensed', 'Arial Narrow', var(--sans);
+  --mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --grid:
+    linear-gradient(rgba(234, 243, 255, 0.1) 1px, transparent 1px) 0 0 / 50px 50px,
+    linear-gradient(90deg, rgba(234, 243, 255, 0.1) 1px, transparent 1px) 0 0 / 50px 50px,
+    linear-gradient(rgba(234, 243, 255, 0.035) 1px, transparent 1px) 0 0 / 10px 10px,
+    linear-gradient(90deg, rgba(234, 243, 255, 0.035) 1px, transparent 1px) 0 0 / 10px 10px;
   color-scheme: dark;
 }
 
@@ -36,9 +51,9 @@ body {
   /* Niente zoom col doppio tocco e niente «rimbalzo» della pagina sui telefoni. */
   touch-action: manipulation;
   overscroll-behavior: none;
-  background: radial-gradient(1200px 800px at 50% -10%, #1c2640 0%, var(--bg) 60%) fixed;
+  background: var(--grid), var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family: var(--sans);
   font-size: 15px;
   -webkit-tap-highlight-color: transparent;
 }
@@ -49,15 +64,46 @@ button {
   cursor: pointer;
 }
 
+a {
+  color: var(--label);
+}
+
 input,
 select,
 textarea {
   font: inherit;
   color: var(--text);
   background: var(--bg2);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1.5px solid rgba(234, 243, 255, 0.7);
+  border-radius: var(--radius);
   padding: 7px 9px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+input[type='checkbox'],
+input[type='radio'],
+input[type='range'] {
+  accent-color: var(--gold);
+}
+
+/* Freccia gialla al posto di quella del sistema. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23ffd35c' stroke-width='2.6' stroke-linecap='square'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 11px center / 15px, var(--bg2);
+}
+
+select option {
+  background: var(--panel2);
+  color: var(--text);
 }
 
 select {
@@ -108,50 +154,70 @@ select {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: rgba(14, 17, 23, 0.92);
+  background: rgba(14, 44, 84, 0.92);
   backdrop-filter: blur(6px);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1.5px solid rgba(234, 243, 255, 0.7);
 }
 
 .topbar h2 {
   margin: 0;
-  font-size: 17px;
+  font: 700 20px/1.1 var(--cond);
   flex: 1;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .btn {
-  border: 1px solid var(--line);
+  border: 1.5px solid var(--line2);
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: var(--radius);
   padding: 9px 14px;
+  font-family: var(--cond);
+  font-weight: 600;
+  font-size: 15.5px;
+  letter-spacing: 0.02em;
   transition: transform 0.08s, background 0.15s, border-color 0.15s;
 }
 
 .btn:hover {
-  border-color: #3b4a63;
+  border-color: #fff;
+  background: #1b4f8f;
 }
 
 .btn:active {
-  transform: scale(0.97);
+  transform: translate(1px, 1px);
 }
 
 .btn.primary {
-  background: linear-gradient(180deg, var(--gold2), var(--gold));
-  color: #21170a;
-  border-color: #b98a2e;
+  background: var(--gold);
+  color: var(--ink);
+  border-color: var(--gold);
   font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px var(--gold), 4px 4px 0 3px rgba(8, 30, 60, 0.45);
+}
+
+.btn.primary:hover {
+  background: #ffdc7a;
+}
+
+.btn.primary:active {
+  box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px var(--gold), 2px 2px 0 3px rgba(8, 30, 60, 0.45);
 }
 
 .btn.danger {
-  border-color: #6b2b2b;
-  color: #ffb0b0;
+  border-color: var(--foe);
+  color: var(--bad);
 }
 
 .btn.small {
   padding: 5px 9px;
-  font-size: 13px;
-  border-radius: 8px;
+  font-size: 14px;
+}
+
+.btn.primary.small {
+  letter-spacing: 0.06em;
 }
 
 .btn:disabled {
@@ -160,14 +226,20 @@ select {
 }
 
 .icon-btn {
-  border: 1px solid var(--line);
+  border: 1.5px solid var(--line2);
   background: var(--panel);
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: var(--radius);
   display: inline-grid;
   place-items: center;
-  font-weight: 700;
+  font: 600 17px var(--mono);
+  padding: 0;
+}
+
+.icon-btn:hover {
+  border-color: #fff;
 }
 
 .muted {
@@ -175,7 +247,7 @@ select {
 }
 
 .small {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .row {
@@ -193,10 +265,34 @@ select {
 }
 
 .panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
+  position: relative;
+  background: rgba(14, 44, 84, 0.55);
+  border: 1.5px solid var(--line2);
   border-radius: var(--radius);
   padding: 12px;
+}
+
+/* Crocette gialle agli angoli, come sulle tavole tecniche. */
+.panel.marks::before,
+.panel.marks::after {
+  content: '';
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--gold), var(--gold)) 50% 0 / 1.5px 100% no-repeat,
+    linear-gradient(var(--gold), var(--gold)) 0 50% / 100% 1.5px no-repeat;
+}
+
+.panel.marks::before {
+  left: -6.5px;
+  top: -6.5px;
+}
+
+.panel.marks::after {
+  right: -6.5px;
+  bottom: -6.5px;
 }
 
 .page {
@@ -211,11 +307,11 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid var(--line);
+  border: 1px solid rgba(234, 243, 255, 0.6);
   background: var(--bg2);
-  border-radius: 999px;
+  border-radius: var(--radius);
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
 
@@ -227,24 +323,32 @@ select {
 }
 
 .chip.on {
-  border-color: var(--gold);
-  color: var(--gold2);
+  border-color: var(--text);
+  background: var(--text);
+  color: #123f75;
+  font-weight: 600;
 }
 
 .tag {
   display: inline-block;
-  border-radius: 6px;
+  border-radius: var(--radius);
   padding: 1px 6px;
-  font-size: 11px;
-  font-weight: 700;
+  font: 600 11px/1.5 var(--mono);
   color: #111;
   margin-right: 6px;
   vertical-align: 1px;
 }
 
 .error {
-  color: #ff9b9b;
+  color: var(--bad);
   font-size: 13px;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--cond);
 }
 
 /* ---------- home ---------- */
@@ -256,14 +360,25 @@ select {
   min-height: 0;
 }
 
+/* La cornice della tavola. */
+.app.home-app::before {
+  content: '';
+  position: absolute;
+  inset: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  border: 1.5px solid rgba(234, 243, 255, 0.55);
+  pointer-events: none;
+}
+
 .home {
   flex: 1 1 auto;
   min-height: 0;
-  padding: clamp(8px, 2.4vh, 28px) 18px calc(clamp(8px, 2vh, 18px) + env(safe-area-inset-bottom));
+  padding: clamp(14px, 2.6vh, 28px) 22px calc(clamp(12px, 2vh, 20px) + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: clamp(6px, 1.5vh, 14px);
+  /* Se non ci sta tutto, si scorre dall'inizio invece di perdere il logo in alto. */
+  justify-content: safe center;
+  gap: clamp(8px, 1.6vh, 14px);
   align-items: stretch;
   overflow-y: auto;
 }
@@ -273,16 +388,78 @@ select {
   display: contents;
 }
 
+.home .field > span:first-child {
+  font: 500 12px var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+
+.home .field select {
+  height: clamp(40px, 5.4vh, 46px);
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 15.5px;
+}
+
 .home .panel.play {
   display: flex;
   flex-direction: column;
-  gap: clamp(6px, 1.2vh, 10px);
-  padding: clamp(8px, 1.5vh, 12px);
+  gap: clamp(7px, 1.3vh, 11px);
+  padding: clamp(14px, 2vh, 18px) 14px clamp(10px, 1.7vh, 14px);
+  margin-top: 6px;
+}
+
+.home .panel.play .small {
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+/* «NUOVA PARTITA» scritto sulla linea del riquadro. */
+.ptab {
+  position: absolute;
+  left: 12px;
+  top: -9px;
+  padding: 0 6px;
+  background: var(--bg);
+  font: 600 11px/16px var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+/* Appunto a mano: solo un'indicazione, non si legge con lo screen reader. */
+.hand-note {
+  align-self: flex-end;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  margin: -4px 4px -8px 0;
+  font: 400 16px/1 'Architects Daughter', cursive;
+  color: var(--gold);
+  transform: rotate(-3deg);
 }
 
 .btn.big {
   padding: clamp(9px, 1.7vh, 14px);
+  font-size: 18px;
+}
+
+/* «Riprendi la partita (turno 3)» sta su una riga. */
+.btn.primary.big:not(.play-btn) {
   font-size: 17px;
+  letter-spacing: 0.05em;
+}
+
+.btn.play-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: clamp(48px, 7vh, 60px);
+  margin-top: 4px;
+  font-size: clamp(22px, 3.2vh, 27px);
+  letter-spacing: 0.16em;
 }
 
 .home-note {
@@ -291,74 +468,169 @@ select {
 }
 
 .logo {
-  text-align: center;
-  margin: clamp(0px, 1.2vh, 18px) 0 clamp(0px, 0.5vh, 6px);
+  margin: clamp(0px, 1vh, 10px) 0 0;
 }
 
-.home .dice-row .die {
-  width: clamp(22px, 4.4vh, 34px);
-  height: clamp(22px, 4.4vh, 34px);
+.logo-meta {
+  display: flex;
+  justify-content: space-between;
+  font: 500 11px var(--mono);
+  letter-spacing: 0.12em;
+  color: var(--label);
+}
+
+.logo-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .logo h1 {
-  font-size: clamp(30px, 7.2vh, 54px);
-  letter-spacing: 0.32em;
-  margin: 6px 0 0 0.32em;
-  background: linear-gradient(180deg, #fff3cf, var(--gold));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  text-shadow: 0 6px 30px rgba(233, 180, 76, 0.18);
+  margin: clamp(2px, 0.7vh, 6px) 0 0;
+  font: 700 clamp(40px, 9vh, 86px) / 1 var(--cond);
+  letter-spacing: 0.1em;
+  color: var(--text);
+  text-shadow: 4px 4px 0 rgba(143, 216, 255, 0.28);
 }
 
-.logo p {
-  margin: 4px 0 0;
-  color: var(--muted);
+.iso-die {
+  flex: none;
+  width: clamp(54px, 9.5vh, 84px);
+  height: auto;
+  overflow: visible;
+  margin-right: 4px;
 }
 
-.dice-row {
+/* Il motto su una linea di quota, con le frecce. */
+.logo-tag {
   display: flex;
-  justify-content: center;
-  gap: 10px;
+  align-items: center;
+  margin: clamp(4px, 1vh, 10px) 0 0;
+}
+
+.logo-tag svg {
+  flex: none;
+}
+
+.logo-tag span {
+  flex: 1;
+  text-align: center;
+  white-space: nowrap;
+  background: linear-gradient(var(--label), var(--label)) 0 50% / 100% 1.2px no-repeat;
+}
+
+.logo-tag b {
+  padding: 0 8px;
+  background: var(--bg);
+  font-weight: 500;
+  font-size: 14.5px;
+  color: var(--gold);
 }
 
 .menu {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
+  gap: 10px;
 }
 
-.menu .btn {
-  padding: clamp(8px, 1.6vh, 14px) 12px;
-  font-size: 16px;
+/* Le voci del menu come riquadri della tavola: sigla in alto a sinistra, icona gialla. */
+.tile {
+  position: relative;
+  min-width: 0;
+  height: clamp(52px, 8.2vh, 72px);
+  border: 1.5px solid var(--line2);
+  border-radius: 0;
+  background: rgba(14, 44, 84, 0.55);
+  padding: 7px 10px 8px;
   text-align: left;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  justify-content: flex-end;
+  gap: 1px;
+  transition: background 0.15s, border-color 0.15s;
 }
 
-/* Schermi bassi: via le note (la prima si ritrova nella Guida, la seconda sul pulsante); più bassi ancora, via i dadi del logo. */
-@media (max-height: 760px) {
+.tile:hover {
+  border-color: #fff;
+  background: rgba(14, 44, 84, 0.8);
+}
+
+.tile:active {
+  transform: translate(1px, 1px);
+}
+
+.tile .ref {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 2px 5px;
+  border-right: 1.5px solid var(--line2);
+  border-bottom: 1.5px solid var(--line2);
+  font: 500 10px var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--label);
+}
+
+.tile .ico {
+  position: absolute;
+  right: 9px;
+  top: 9px;
+}
+
+.tile .tn {
+  font: 700 18px/1.15 var(--cond);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tile .ts {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.btn.install {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+/* Schermi bassi: via le note (la prima si ritrova nella Guida, la seconda sul pulsante), poi l'appunto a mano; più bassi ancora, via il dado e l'intestazione della tavola. */
+@media (max-height: 840px) {
   .home-note,
   .replace-note {
     display: none;
   }
 }
 
+@media (max-height: 760px) {
+  .hand-note {
+    display: none;
+  }
+}
+
+/* Riquadri del menu bassi: resta il nome, la sigla non lo copre. */
+@media (max-height: 700px) {
+  .tile .ts {
+    display: none;
+  }
+}
+
 @media (max-height: 640px) {
-  .home .dice-row {
+  .home .iso-die,
+  .home .logo-meta {
     display: none;
   }
 }
 
 @media (max-height: 600px) and (orientation: portrait) {
-  .logo p {
+  .logo-tag {
     display: none;
-  }
-
-  .logo h1 {
-    margin-top: 0;
   }
 
   .home {
@@ -377,7 +649,7 @@ select {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-content: center;
-    gap: clamp(6px, 1.8vh, 12px) 18px;
+    gap: clamp(6px, 1.8vh, 12px) 22px;
   }
 
   .home-col {
@@ -408,29 +680,48 @@ select {
   }
 
   .logo h1 {
-    font-size: clamp(26px, 9vh, 44px);
+    font-size: clamp(30px, 11vh, 50px);
     margin-top: 0;
   }
 
-  .logo p {
+  .logo-tag {
+    display: flex;
     margin: 0;
+  }
+
+  .tile {
+    height: clamp(52px, 14vh, 62px);
+  }
+
+  .tile .ts {
+    display: none;
+  }
+
+  .hand-note {
+    display: none;
   }
 }
 
 .seg {
   display: flex;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1.5px solid var(--line2);
+  border-radius: var(--radius);
   overflow: hidden;
+  background: rgba(14, 44, 84, 0.55);
 }
 
 .seg button {
   flex: 1;
-  background: var(--bg2);
+  background: transparent;
   border: 0;
   padding: 8px 6px;
-  font-size: 13px;
-  border-right: 1px solid var(--line);
+  font: 600 14.5px var(--cond);
+  border-right: 1.5px solid var(--line2);
+}
+
+.home .seg button {
+  padding: clamp(7px, 1.3vh, 11px) 6px;
+  font-size: 16px;
 }
 
 .seg button:last-child {
@@ -438,8 +729,8 @@ select {
 }
 
 .seg button.on {
-  background: var(--panel2);
-  color: var(--gold2);
+  background: var(--text);
+  color: #123f75;
   font-weight: 700;
 }
 
@@ -454,9 +745,9 @@ select {
 
 .card {
   position: relative;
-  border-radius: 10px;
-  background: linear-gradient(180deg, #222c40, #161d2b);
-  border: 2px solid var(--line);
+  border-radius: 0;
+  background: var(--panel2);
+  border: 1.5px solid var(--text);
   overflow: hidden;
   user-select: none;
 }
@@ -475,48 +766,82 @@ select {
 }
 
 .card .bar.silenced span {
-  background: #555 !important;
+  background: #6b7f99 !important;
 }
 
-.card .emblem {
+/* Il monogramma: cerchio tratteggiato del colore della fazione, con le linee di centro. */
+.emblem {
+  position: relative;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-weight: 800;
+  font-family: var(--mono);
+  font-weight: 600;
   letter-spacing: 0.02em;
-  color: #0e1117;
+  color: var(--fac, var(--text));
+  border: 1.5px dashed var(--fac, var(--text));
+  background:
+    linear-gradient(rgba(234, 243, 255, 0.2), rgba(234, 243, 255, 0.2)) 50% 0 / 1px 100% no-repeat,
+    linear-gradient(rgba(234, 243, 255, 0.2), rgba(234, 243, 255, 0.2)) 0 50% / 100% 1px no-repeat,
+    var(--panel2);
+}
+
+.emblem .fam {
+  position: absolute;
+  font-size: 0.5em;
+  transform: translate(150%, 120%);
 }
 
 .card .pres {
-  font-weight: 900;
+  font-family: var(--mono);
+  font-weight: 600;
   line-height: 1;
 }
 
-.card .pres.up {
-  color: #8ef0a0;
-}
-
-.card .pres.down {
-  color: #ff9d9d;
-}
-
-/* carta in mano */
+/* carta in mano: una scheda tecnica (fazione in alto, Costo e Influenza, monogramma, nome) */
 .hcard {
   width: 84px;
   min-width: 84px;
   height: 118px;
-  padding: 5px 5px 8px;
+  padding: 0 0 7px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 3px;
+  align-items: stretch;
   cursor: pointer;
   transition: transform 0.12s, box-shadow 0.12s;
 }
 
+.hcard .band {
+  height: 16px;
+  flex: none;
+  padding: 0 4px 0 5px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--fac);
+  color: var(--ink);
+  font: 600 9px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* La rarità: una gemma del suo colore in fondo alla fascia. */
+.hcard .band::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  background: var(--rar);
+  border: 1.5px solid var(--ink);
+  transform: rotate(45deg);
+}
+
 .hmarks {
   position: absolute;
-  top: 28px; /* sopra lo stemma: Costo e Influenza restano visibili */
+  top: 46px; /* sopra il monogramma: Costo e Influenza restano visibili */
   left: 0;
   right: 0;
   display: flex;
@@ -531,43 +856,43 @@ select {
   font-weight: 700;
   line-height: 1;
   padding: 2px 5px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   white-space: nowrap;
   border: 1px solid transparent;
 }
 
 .hmark.poison {
-  background: #173b22;
-  color: #8ef0a4;
-  border-color: #3f9d5a;
+  background: #12402a;
+  color: #9be7b0;
+  border-color: #4fb07a;
 }
 
 .hmark.mine {
-  background: #1d2a3f;
-  color: #a9cbff;
-  border-color: #4f7fc4;
+  background: #10305c;
+  color: #bfe6ff;
+  border-color: #8fd8ff;
 }
 
 .hmark.doom {
-  background: #3d1717;
-  color: #ffb0a0;
-  border-color: #b5503f;
+  background: #4a1a1a;
+  color: #ffc2b6;
+  border-color: #ff9b8a;
 }
 
 .hmark.brand {
-  background: #3a1838;
-  color: #ffb3f0;
-  border-color: #b04aa0;
+  background: #3d1c4f;
+  color: #f0c4ff;
+  border-color: #c98ae6;
 }
 
 .hmark.made {
-  background: #3a2d10;
-  color: #ffd98a;
-  border-color: #c99a2e;
+  background: #4a3a10;
+  color: #ffe08a;
+  border-color: #ffd35c;
 }
 
 .hmark.dbl {
-  background: #10343a;
+  background: #0f3d45;
   color: #9ff1fb;
   border-color: #36cfe0;
 }
@@ -576,11 +901,9 @@ select {
   position: absolute;
   top: 2px;
   left: 2px;
-  font-size: 9px;
-  font-weight: 900;
-  border-radius: 4px;
+  font: 600 9px var(--mono);
   padding: 0 3px;
-  background: #10343a;
+  background: #0f3d45;
   color: #9ff1fb;
 }
 
@@ -590,7 +913,12 @@ select {
 }
 
 .selpanel {
-  padding: 8px;
+  padding: 7px 10px 9px;
+}
+
+.selpanel .row > b {
+  font: 700 18px/1.15 var(--cond);
+  letter-spacing: 0.02em;
 }
 
 /* Telefono in orizzontale: troppo basso per tenere tutto fermo. Scorre la pagina, con intestazione e mano fisse. */
@@ -611,9 +939,13 @@ select {
     height: 104px;
   }
   .match .hcard .emblem {
-    width: 32px;
-    height: 32px;
-    font-size: 13px;
+    width: 22px;
+    height: 22px;
+    font-size: 9px;
+    margin-top: 2px;
+  }
+  .match .hcard .hmarks {
+    top: 42px;
   }
   .match .hand {
     min-height: 122px;
@@ -622,19 +954,8 @@ select {
 }
 
 .see-note {
-  border-color: #6cb8ff;
+  border-color: var(--label);
   font-size: 13px;
-}
-
-.ucard.pending.peek {
-  border-color: #6cb8ff;
-  opacity: 0.8;
-}
-
-.zevent.peek {
-  border-color: #6cb8ff;
-  color: #b9dcff;
-  background: rgba(108, 184, 255, 0.08);
 }
 
 .foe-info .forced {
@@ -642,44 +963,66 @@ select {
 }
 
 .hcard .top {
-  width: 100%;
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-}
-
-.hcard .emblem {
-  width: 40px;
-  height: 40px;
-  font-size: 15px;
-}
-
-.hcard .name {
-  font-size: 10.5px;
-  line-height: 1.15;
-  text-align: center;
-  height: 25px;
-  overflow: hidden;
+  align-items: center;
+  margin: 4px 5px 0;
+  min-height: 24px;
 }
 
 .hcard .pres {
-  font-size: 20px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.hcard .pres.up {
+  background: var(--ok);
+}
+
+.hcard .pres.down {
+  background: var(--foe);
+  color: var(--foe-ink);
+}
+
+.hcard .emblem {
+  width: 28px;
+  height: 28px;
+  font-size: 10.5px;
+  margin: 3px auto 0;
+  flex: none;
+}
+
+.hcard .name {
+  margin: 4px 4px 0;
+  padding-top: 3px;
+  border-top: 1px dashed rgba(234, 243, 255, 0.5);
+  font: 600 11.5px/1.12 var(--cond);
+  text-align: center;
+  height: 29px;
+  overflow: hidden;
 }
 
 .hcard.sel {
   transform: translateY(-10px);
-  box-shadow: 0 0 0 2px var(--gold), var(--shadow);
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--gold), var(--shadow);
 }
 
 .hcard.unaffordable {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 .hcard .cost-mod {
   font-size: 10px;
 }
 
-/* carta sul tabellone */
+/* carta sul tabellone: piena del colore di chi l'ha giocata */
 .ucard {
   width: 100%;
   height: 100%;
@@ -691,11 +1034,28 @@ select {
   cursor: pointer;
 }
 
+.slots.side-foe .ucard:not(.pending):not(.hidden) {
+  background-color: var(--foe);
+  border-color: var(--foe);
+  color: var(--foe-ink);
+}
+
+.slots.side-me .ucard:not(.pending):not(.hidden) {
+  background-color: var(--me);
+  border-color: var(--me);
+  color: var(--ink);
+}
+
+.slots[class*='side-'] .ucard:not(.pending):not(.hidden) .emblem {
+  color: inherit;
+  border-color: currentColor;
+  background: transparent;
+}
+
 .ucard .name {
-  font-size: 9px;
-  line-height: 1.05;
+  font: 600 9.5px/1.05 var(--cond);
   text-align: center;
-  max-height: 19px;
+  max-height: 20px;
   overflow: hidden;
   width: 100%;
 }
@@ -704,10 +1064,26 @@ select {
   font-size: 18px;
 }
 
+/* Influenza cambiata: il numero su un tassello blu, verde se è salita, rosa se è scesa. */
+.ucard .pres.up,
+.ucard .pres.down {
+  padding: 1px 3px;
+  background: var(--panel2);
+}
+
+.ucard .pres.up {
+  color: var(--ok);
+}
+
+.ucard .pres.down {
+  color: var(--bad);
+}
+
 .ucard .emblem {
   width: 18px;
   height: 18px;
-  font-size: 8px;
+  font-size: 7.5px;
+  border-width: 1px;
 }
 
 /* Posti piccoli (telefoni bassi): carta più compatta, così nome e Influenza restano leggibili. */
@@ -718,7 +1094,7 @@ select {
 .board.compact .ucard .emblem {
   width: 15px;
   height: 15px;
-  font-size: 7px;
+  font-size: 6.5px;
 }
 
 .board.compact .ucard .pres {
@@ -727,47 +1103,64 @@ select {
 }
 
 .board.compact .ucard .name {
-  font-size: 8.5px;
-  max-height: 18px;
+  font-size: 9px;
+  max-height: 19px;
 }
 
+/* Segnalino: tratteggiato e rigato, del colore di chi lo ha. */
 .ucard.token {
-  background: repeating-linear-gradient(45deg, #1d2534, #1d2534 6px, #192030 6px, #192030 12px);
+  background-image: repeating-linear-gradient(45deg, rgba(15, 47, 87, 0.16) 0 2px, transparent 2px 7px);
   border-style: dashed;
 }
 
+.slots[class*='side-'] .ucard.token {
+  border-color: currentColor;
+}
+
+/* Carta coperta dell'avversario: tratteggio corallo e un punto di domanda. */
 .ucard.hidden {
-  background: repeating-linear-gradient(135deg, #2a2140, #2a2140 5px, #231b37 5px, #231b37 10px);
-  border-color: #4b3b70;
+  background: repeating-linear-gradient(45deg, rgba(255, 155, 138, 0.22) 0 1.5px, transparent 1.5px 7px), var(--panel2);
+  border: 1.5px dashed var(--foe);
 }
 
 .ucard.hidden .q {
-  font-size: 22px;
-  font-weight: 900;
-  color: #b9a3ff;
+  font: 600 22px var(--mono);
+  color: var(--foe);
   margin: auto;
 }
 
+/* La tua carta già scelta ma non ancora svelata. */
 .ucard.pending {
-  border-style: dashed;
-  border-color: var(--gold);
-  opacity: 0.85;
+  border: 1.5px dashed var(--gold);
+  background: rgba(255, 211, 92, 0.13);
+  color: var(--gold);
+}
+
+/* La carta dell'avversario che vedi prima dello svelamento. */
+.ucard.pending.peek,
+.ucard.hidden.pending {
+  border-color: var(--foe);
+  background: rgba(255, 155, 138, 0.12);
+  color: #ffc9bf;
+  opacity: 0.9;
+}
+
+.ucard.hidden.pending {
+  background: repeating-linear-gradient(45deg, rgba(255, 155, 138, 0.22) 0 1.5px, transparent 1.5px 7px), rgba(18, 60, 112, 0.6);
 }
 
 .ucard .act {
   position: absolute;
   top: 2px;
   right: 2px;
-  font-size: 9px;
-  font-weight: 900;
-  border-radius: 4px;
+  font: 600 9px var(--mono);
   padding: 0 3px;
   background: #3d2b6b;
-  color: #d9c8ff;
+  color: #e3d6ff;
 }
 
 .ucard .act.on {
-  background: #9d6bff;
+  background: #7b4fe0;
   color: #fff;
 }
 
@@ -775,11 +1168,9 @@ select {
   position: absolute;
   bottom: 14px;
   right: 2px;
-  font-size: 9px;
-  font-weight: 900;
-  border-radius: 4px;
+  font: 600 9px var(--mono);
   padding: 0 3px;
-  background: #1d3b2a;
+  background: #124430;
   color: #9ff0b8;
 }
 
@@ -792,12 +1183,10 @@ select {
   position: absolute;
   bottom: 14px;
   left: 2px;
-  font-size: 9px;
-  font-weight: 900;
-  border-radius: 4px;
+  font: 600 9px var(--mono);
   padding: 0 3px;
-  background: #3a2d10;
-  color: #ffd98a;
+  background: #4a3a10;
+  color: #ffe08a;
 }
 
 /* Testo sostituito: sopra il segno dei testi in più. */
@@ -846,7 +1235,8 @@ select {
 
 .bigcard h3 {
   margin: 0;
-  font-size: 19px;
+  font-size: 22px;
+  line-height: 1.1;
 }
 
 .stats {
@@ -864,15 +1254,17 @@ select {
 
 .stats .fam {
   background: var(--bg2);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: 0;
   padding: 6px;
   font-size: 11px;
 }
 
 .stats .fam b {
   display: block;
-  font-size: 11px;
-  color: var(--muted);
+  font: 600 11px var(--cond);
+  letter-spacing: 0.04em;
+  color: var(--label);
   margin-bottom: 3px;
 }
 
@@ -909,7 +1301,7 @@ select {
 .modal-back {
   position: fixed;
   inset: 0;
-  background: rgba(5, 7, 12, 0.72);
+  background: rgba(6, 22, 44, 0.72);
   z-index: 50;
   display: flex;
   justify-content: center;
@@ -922,11 +1314,18 @@ select {
   max-width: 520px;
   max-height: 88vh;
   overflow: auto;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 16px 16px 0 0;
-  box-shadow: var(--shadow);
+  background: var(--grid), var(--panel2);
+  border: 1.5px solid var(--line2);
+  border-bottom: 0;
+  border-radius: 0;
+  box-shadow: 0 -4px 0 rgba(8, 30, 60, 0.35);
   animation: rise 0.18s ease;
+}
+
+.modal > .row:first-child > b {
+  font: 700 17px/1.2 var(--cond);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 @media (min-width: 700px) {
@@ -934,7 +1333,8 @@ select {
     align-items: center;
   }
   .modal {
-    border-radius: 16px;
+    border-bottom: 1.5px solid var(--line2);
+    box-shadow: var(--shadow);
   }
 }
 
@@ -967,57 +1367,125 @@ select {
 .mhead {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
-  background: rgba(14, 17, 23, 0.9);
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1.5px solid rgba(234, 243, 255, 0.7);
+  background: rgba(14, 44, 84, 0.85);
   position: sticky;
   top: 0;
   z-index: 10;
 }
 
 .mhead .turn {
-  font-weight: 800;
-  letter-spacing: 0.03em;
+  margin-left: 2px;
+  font: 700 19px/1 var(--cond);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .foe-info {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 10px;
+  column-gap: 8px;
   justify-content: center;
+  font: 500 12.5px var(--cond);
+  color: var(--muted);
+  padding: 5px 0 0;
+}
+
+/* Legenda dei colori: solo dove c'è spazio, il tabellone viene prima. */
+.legend {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 3px 0 0;
   font-size: 12px;
   color: var(--muted);
-  padding: 4px 0 2px;
+}
+
+.legend > b {
+  font: 600 10px var(--mono);
+  letter-spacing: 0.12em;
+  color: var(--label);
+}
+
+.legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend i {
+  width: 11px;
+  height: 11px;
+}
+
+.legend i.foe {
+  background: var(--foe);
+}
+
+.legend i.me {
+  background: var(--me);
+}
+
+.legend i.can {
+  border: 1.5px dashed var(--gold);
+  background: rgba(255, 211, 92, 0.13);
+}
+
+@media (min-height: 800px) {
+  .legend {
+    display: flex;
+  }
 }
 
 .board {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-content: start;
-  gap: 6px;
-  padding: 4px 6px;
+  gap: 8px;
+  /* In alto c'è posto per la targhetta «R-01» di ogni rione. */
+  padding: 13px 8px 4px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
+/* Il rione: un riquadro della tavola con la sua targhetta sul bordo. */
 .zone {
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(255, 107, 107, 0.06), rgba(24, 32, 48, 0.85) 30%, rgba(24, 32, 48, 0.85) 70%, rgba(79, 179, 255, 0.07));
-  border: 1px solid var(--line);
-  padding: 4px;
+  position: relative;
+  border-radius: 0;
+  background: rgba(14, 44, 84, 0.55);
+  border: 1.5px solid var(--line2);
+  padding: 8px 4px 4px;
   display: flex;
   flex-direction: column;
   gap: 4px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
+.ztab {
+  position: absolute;
+  left: 6px;
+  top: -8px;
+  padding: 0 4px;
+  background: var(--bg);
+  font: 600 10px/14px var(--mono);
+  letter-spacing: 0.1em;
+  color: var(--label);
+}
+
 .zone.valid {
   border-color: var(--gold);
-  box-shadow: 0 0 0 1px var(--gold) inset, 0 0 18px rgba(233, 180, 76, 0.25);
+  box-shadow: 0 0 0 1px var(--gold) inset, 0 0 16px rgba(255, 211, 92, 0.3);
   cursor: pointer;
+}
+
+.zone.valid .ztab {
+  color: var(--gold);
 }
 
 .zone.invalid {
@@ -1040,33 +1508,58 @@ select {
   /* --slot-h: altezza massima scelta dalla partita perché il tabellone stia nello schermo. */
   width: min(100%, calc(var(--slot-h, 1000px) * 0.78));
   justify-self: center;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px dashed rgba(255, 255, 255, 0.06);
+  border-radius: 0;
+  background: transparent;
+  border: 1px dashed rgba(234, 243, 255, 0.38);
   min-width: 0;
 }
 
+/* Dove puoi giocare la carta scelta: i tuoi posti liberi tratteggiati di giallo. */
+.zone.valid .slots.side-me .slot:empty {
+  border: 1.5px dashed var(--gold);
+  background: rgba(255, 211, 92, 0.13);
+}
+
+/* La targa dell'Imprevisto, fra i due lati. */
 .zcenter {
   text-align: center;
-  padding: 4px 2px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.25);
+  padding: 5px 2px;
+  border-radius: 0;
+  background: var(--panel2);
+  border: 1.5px solid var(--label);
   min-height: 84px;
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: space-between;
-  gap: 2px;
+  gap: 3px;
+}
+
+.zcenter > div:not(.total) {
+  width: 100%;
+}
+
+.zcenter.covered {
+  border-style: dashed;
+  background: repeating-linear-gradient(45deg, rgba(234, 243, 255, 0.14) 0 1.5px, transparent 1.5px 7px), var(--panel2);
 }
 
 .zcenter .tname {
-  font-size: 10.5px;
-  font-weight: 700;
-  line-height: 1.15;
+  font: 600 12px/1.12 var(--cond);
 }
 
 .zcenter .tname.covered {
-  color: var(--muted);
+  color: var(--text);
   font-weight: 500;
+  font-size: 11px;
+}
+
+.zcenter .tname.covered::before {
+  content: '?';
+  display: block;
+  margin-bottom: 2px;
+  font: 600 24px/1 var(--mono);
+  color: var(--gold);
 }
 
 .zcenter .abil {
@@ -1077,44 +1570,46 @@ select {
 }
 
 .zcenter .abil span {
-  font-size: 8.5px;
-  background: #24324a;
-  border-radius: 4px;
+  font: 500 9px var(--mono);
+  border: 1px solid rgba(143, 216, 255, 0.55);
   padding: 0 3px;
-  color: #cfe0ff;
+  color: #cfe8ff;
 }
 
+/* I totali: tasselli tondi, corallo per l'avversario e giallo per te; chi è in vantaggio ha l'anello. */
 .total {
-  font-size: 19px;
-  font-weight: 900;
-  line-height: 1;
-  border-radius: 8px;
-  padding: 3px 0;
+  min-width: 28px;
+  height: 25px;
+  padding: 0 6px;
+  border-radius: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 14.5px/1 var(--mono);
 }
 
 .total.foe {
-  color: #ffb3b3;
-}
-
-.total .frozen {
-  font-size: 11px;
-  margin-left: 2px;
-  vertical-align: super;
-  color: #cfefff;
+  background: var(--foe);
+  color: var(--foe-ink);
 }
 
 .total.me {
-  color: #b8ddff;
+  background: var(--me);
+  color: var(--ink);
+}
+
+.total .frozen {
+  font-size: 10px;
+  margin-left: 2px;
+  color: inherit;
 }
 
 .total.lead.foe {
-  background: rgba(255, 107, 107, 0.22);
-  color: #fff;
+  box-shadow: 0 0 0 2px var(--panel2), 0 0 0 4px var(--foe), 0 0 10px 4px rgba(255, 155, 138, 0.45);
 }
 
 .total.lead.me {
-  background: rgba(79, 179, 255, 0.25);
-  color: #fff;
+  box-shadow: 0 0 0 2px var(--panel2), 0 0 0 4px var(--me), 0 0 10px 4px rgba(255, 211, 92, 0.45);
 }
 
 .zcenter .tline {
@@ -1123,18 +1618,18 @@ select {
   align-items: center;
   justify-content: center;
   gap: 2px 4px;
+  margin-top: 2px;
 }
 
 .zcenter .trule {
   position: relative;
   margin: 0;
-  font-size: 9px;
-  line-height: 1.2;
-  padding: 1px 5px;
-  border-radius: 6px;
-  border: 1px solid #6b5a2c;
-  background: #2a2312;
-  color: #f0d98a;
+  font: 600 9.5px/1.3 var(--mono);
+  padding: 0 4px;
+  border-radius: 0;
+  border: 1px solid var(--gold);
+  background: transparent;
+  color: var(--gold);
   cursor: pointer;
 }
 
@@ -1147,7 +1642,6 @@ select {
 
 .zcenter .trule.none {
   border-color: transparent;
-  background: transparent;
   color: var(--muted);
 }
 
@@ -1161,37 +1655,37 @@ select {
 }
 
 .zlabel {
-  font-size: 9px;
-  color: var(--muted);
+  font: 500 9px var(--mono);
+  color: var(--label);
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
 
 .zclose {
-  font-size: 9px;
+  font-size: 9.5px;
   color: var(--warn);
   line-height: 1.2;
 }
 
 /* Rione segnato da una carta (per un obiettivo). */
 .zflag {
-  font-size: 9px;
+  font-size: 9.5px;
   color: #9ff1fb;
   line-height: 1.2;
 }
 
 .caption {
   text-align: center;
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.25;
   /* Due righe sempre: le scritte dello svelamento non spostano il tabellone a ogni passo. */
   min-height: calc(2.5em + 4px);
-  color: var(--gold2);
-  padding: 2px 8px;
+  color: var(--gold);
+  padding: 3px 8px 2px;
 }
 
 .caption.fx {
-  font-size: 12px;
+  font-size: 12.5px;
   height: calc(2.5em + 4px);
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1202,11 +1696,11 @@ select {
 
 .dock {
   margin-top: auto;
-  border-top: 1px solid var(--line);
-  background: rgba(14, 17, 23, 0.95);
+  border-top: 1.5px solid rgba(234, 243, 255, 0.7);
+  background: rgba(14, 44, 84, 0.92);
   position: sticky;
   bottom: 0;
-  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1219,24 +1713,34 @@ select {
   gap: 8px;
 }
 
+.dock-row > .muted.small {
+  font: 500 12.5px var(--mono);
+}
+
 .charge {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-weight: 800;
+  gap: 5px;
 }
 
 .charge .num {
-  font-size: 20px;
-  color: var(--gold2);
+  font: 600 20px var(--mono);
+  color: var(--text);
+}
+
+.charge > .muted.small {
+  font: 500 10.5px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--label);
 }
 
 .hand {
   display: flex;
   min-width: 0;
-  gap: 6px;
+  gap: 7px;
   overflow-x: auto;
-  padding: 12px 2px 4px;
+  padding: 12px 6px 4px;
   min-height: 136px;
   scrollbar-width: thin;
 }
@@ -1251,8 +1755,8 @@ select {
 
 .choice h4 {
   margin: 0 0 2px;
-  font-size: 14px;
-  color: var(--gold2);
+  font-size: 16px;
+  color: var(--gold);
 }
 
 .loglist {
@@ -1262,9 +1766,13 @@ select {
 }
 
 .loglist .tsep {
-  color: var(--gold2);
-  font-weight: 700;
-  margin-top: 8px;
+  font: 600 12px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-top: 10px;
+  padding-bottom: 2px;
+  border-bottom: 1px dashed rgba(255, 211, 92, 0.5);
 }
 
 .result-banner {
@@ -1274,15 +1782,17 @@ select {
 
 .result-banner h2 {
   margin: 0;
-  font-size: 30px;
+  font-size: 34px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .result-banner.win h2 {
-  color: var(--gold2);
+  color: var(--gold);
 }
 
 .result-banner.lose h2 {
-  color: #ff9d9d;
+  color: var(--foe);
 }
 
 /* ---------- catalogo e mazzi ---------- */
@@ -1302,6 +1812,7 @@ select {
 }
 
 .in-deck {
+  border-color: var(--ok);
   box-shadow: 0 0 0 2px var(--ok);
 }
 
@@ -1312,11 +1823,12 @@ select {
   left: 50%;
   transform: translateX(-50%);
   background: var(--ok);
-  color: #071;
+  color: var(--ink);
   font-weight: 900;
   font-size: 11px;
-  border-radius: 6px;
+  border: 1.5px solid var(--ink);
   padding: 0 4px;
+  z-index: 1;
 }
 
 .curve {
@@ -1328,8 +1840,10 @@ select {
 
 .curve div {
   width: 18px;
-  background: var(--panel2);
-  border-radius: 4px 4px 0 0;
+  background: rgba(143, 216, 255, 0.35);
+  border: 1px solid var(--label);
+  border-bottom: 0;
+  font-family: var(--mono);
   position: relative;
   font-size: 10px;
   text-align: center;
@@ -1413,8 +1927,8 @@ select {
   gap: 8px;
   align-items: center;
   padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid transparent;
+  border-radius: 0;
+  border: 1px solid var(--line);
   background: var(--bg2);
   text-align: left;
   width: 100%;
@@ -1430,7 +1944,7 @@ select {
 }
 
 .mine {
-  color: #a9cbff;
+  color: var(--label);
   font-size: 11px;
   font-weight: 600;
   margin-left: 6px;
@@ -1448,7 +1962,6 @@ select {
   gap: 4px;
   padding: 6px 8px;
   border: 1px solid var(--line);
-  border-radius: 8px;
 }
 
 .stat-row {
@@ -1463,8 +1976,7 @@ select {
 }
 
 .confirm-box {
-  border: 1px solid var(--bad, #b5503f);
-  border-radius: 8px;
+  border: 1.5px dashed var(--foe);
   padding: 8px 10px;
 }
 
@@ -1476,14 +1988,22 @@ select {
 }
 
 .field > span {
+  color: var(--label);
+  font: 500 13px var(--cond);
+  letter-spacing: 0.02em;
+}
+
+/* Le spiegazioni sotto un campo: testo normale, non etichetta. */
+.field > span.small {
+  font: 400 12.5px/1.35 var(--sans);
+  letter-spacing: 0;
   color: var(--muted);
-  font-size: 12px;
 }
 
 .effect-box {
   border: 1px solid var(--line);
   border-left-width: 5px;
-  border-radius: 10px;
+  border-radius: 0;
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -1498,8 +2018,8 @@ select {
 }
 
 .preview {
-  background: #0c1018;
-  border-radius: 8px;
+  background: rgba(8, 30, 60, 0.5);
+  border: 1px dashed var(--line);
   padding: 8px 10px;
   font-size: 14px;
 }
@@ -1530,20 +2050,17 @@ select {
 
 /* Eventi: nella mano al posto dell'Influenza, e nel rione come striscia (non occupano posti). */
 .hcard .evtag {
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  font: 600 8.5px var(--mono);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #ffd36b;
-  border: 1px solid rgba(255, 211, 107, 0.5);
-  border-radius: 6px;
-  padding: 1px 4px;
-  margin-top: 2px;
+  color: var(--gold);
+  border: 1px solid var(--gold);
+  padding: 1px 3px;
 }
 
 .chip.ev {
-  border-color: #ffd36b;
-  color: #ffd36b;
+  border-color: var(--gold);
+  color: var(--gold);
 }
 
 .zevents {
@@ -1553,14 +2070,12 @@ select {
 }
 
 .zevent {
-  font-size: 11px;
-  font-weight: 700;
+  font: 600 11px var(--cond);
   text-align: center;
-  border-radius: 6px;
   padding: 2px 6px;
-  border: 1px dashed rgba(255, 211, 107, 0.6);
-  color: #ffd36b;
-  background: rgba(255, 211, 107, 0.08);
+  border: 1px dashed var(--gold);
+  color: var(--gold);
+  background: rgba(255, 211, 92, 0.1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1568,6 +2083,12 @@ select {
 
 .zevent.pending {
   cursor: pointer;
+}
+
+.zevent.peek {
+  border-color: var(--foe);
+  color: #ffc9bf;
+  background: rgba(255, 155, 138, 0.1);
 }
 
 .zevent.shown {
@@ -1579,8 +2100,7 @@ select {
 
 .install-hint {
   text-align: center;
-  border: 1px dashed var(--line);
-  border-radius: 10px;
+  border: 1px dashed var(--line2);
   padding: 8px 10px;
   margin: 0;
 }
@@ -1597,7 +2117,7 @@ select {
 .share-link {
   width: 100%;
   resize: vertical;
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--mono);
   font-size: 12px;
   word-break: break-all;
 }
@@ -1621,9 +2141,9 @@ select {
   transform: translateX(-50%);
   z-index: 60;
   max-width: min(92vw, 480px);
-  background: var(--panel);
-  border: 1px solid var(--gold2);
-  border-radius: 12px;
+  background: var(--panel2);
+  border: 1.5px solid var(--gold);
+  border-radius: 0;
   padding: 10px 14px;
   box-shadow: var(--shadow);
   font-size: 14px;
@@ -1632,7 +2152,7 @@ select {
 }
 
 .toast.bad {
-  border-color: #ff9b9b;
+  border-color: var(--foe);
 }
 
 /* ---------- Effetti dello svelamento: ogni tipo di effetto ha il suo segno (vedi revealFx.ts e la Guida) ---------- */
@@ -1707,6 +2227,8 @@ select {
 
 .ucard.fx-up .pres {
   color: var(--ok);
+  background: var(--panel2);
+  padding: 1px 3px;
   animation: fxnum calc(0.7s * var(--fxs)) ease-out;
 }
 
@@ -1743,7 +2265,9 @@ select {
 }
 
 .ucard.fx-down .pres {
-  color: var(--foe);
+  color: var(--bad);
+  background: var(--panel2);
+  padding: 1px 3px;
   animation: fxnum calc(0.7s * var(--fxs)) ease-out;
 }
 
@@ -1965,7 +2489,7 @@ select {
 }
 
 .hcard.fx-cost {
-  box-shadow: 0 0 14px rgba(108, 140, 255, 0.85);
+  box-shadow: 0 0 14px 2px rgba(143, 216, 255, 0.95);
 }
 
 .hcard.fx-hup {
@@ -2000,8 +2524,10 @@ select {
   font-weight: 900;
   line-height: 1;
   padding: 2px 5px;
-  border-radius: 999px;
+  border-radius: var(--radius);
   white-space: nowrap;
+  font-family: var(--mono);
+  font-weight: 600;
   color: #fff;
   background: #333a46;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
@@ -2192,14 +2718,20 @@ select {
   }
 }
 
-.total.fx-cnt.up,
 .charge.fx-cnt.up .num {
-  text-shadow: 0 0 10px rgba(91, 212, 107, 0.95);
+  text-shadow: 0 0 10px rgba(155, 231, 176, 0.95);
 }
 
-.total.fx-cnt.down,
 .charge.fx-cnt.down .num {
   text-shadow: 0 0 10px rgba(255, 70, 70, 0.95);
+}
+
+.total.fx-cnt.up {
+  box-shadow: 0 0 0 2px var(--panel2), 0 0 12px 4px rgba(155, 231, 176, 0.95);
+}
+
+.total.fx-cnt.down {
+  box-shadow: 0 0 0 2px var(--panel2), 0 0 12px 4px rgba(255, 70, 70, 0.95);
 }
 
 .fxlegend .fxb {
@@ -2220,7 +2752,7 @@ select {
 }
 
 .fx-cnt.down .fx-delta {
-  color: var(--foe);
+  color: var(--bad);
 }
 
 /* Cambiato qualcosa che non si vede (mazzo, mano avversaria, carte viste, Imprevisto). */
@@ -2234,11 +2766,11 @@ select {
 
 /* Dadi in arrivo al prossimo turno. */
 .charge .fx-delta.next {
-  color: #9db8ff;
+  color: var(--label);
 }
 
 .charge .fx-delta.next.neg {
-  color: var(--foe);
+  color: var(--bad);
 }
 
 /* La scritta del passo: chi, quando, che cosa. */
@@ -2252,11 +2784,14 @@ select {
 }
 
 .caption .cap-moment {
-  font-weight: 800;
+  display: inline-block;
+  padding: 0 5px;
+  font: 600 11.5px/1.45 var(--mono);
+  color: #111;
 }
 
 .caption .cap-none {
-  color: #a9b1bf;
+  color: var(--muted);
   font-style: italic;
 }
 

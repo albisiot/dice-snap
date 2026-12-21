@@ -27,16 +27,26 @@ const PIPS: Record<number, [number, number][]> = {
   6: [[29, 25], [71, 25], [29, 50], [71, 50], [29, 75], [71, 75]],
 };
 
+/** Colori del dado nello stile «Progetto»: di solito disegnato a linee con i punti gialli;
+ *  corallo se costa più del solito, menta se costa meno. */
+const DIE_TONES = {
+  gold: { fill: '#123c70', line: '#eaf3ff', pip: '#ffd35c' },
+  up: { fill: '#ff9b8a', line: '#2a0f0f', pip: '#2a0f0f' },
+  down: { fill: '#9be7b0', line: '#0f2f57', pip: '#0f2f57' },
+  plain: { fill: '#eaf3ff', line: '#0f2f57', pip: '#0f2f57' },
+  dim: { fill: '#2a5a94', line: '#6f93bf', pip: '#9fb9d8' },
+} as const;
+
 /** Il Costo si mostra come la faccia di un dado. */
 export function Die({ n, size = 22, tone = 'gold', title }: { n: number; size?: number; tone?: 'gold' | 'up' | 'down' | 'plain' | 'dim'; title?: string }) {
-  const fill = { gold: '#f3cf7a', up: '#ffb3a6', down: '#9ff0b0', plain: '#e9edf4', dim: '#4a5568' }[tone];
+  const t = DIE_TONES[tone];
   return (
     <svg className="die" viewBox="0 0 100 100" width={size} height={size} aria-label={title ?? `Costo ${n}`}>
-      <rect x="5" y="5" width="90" height="90" rx="22" fill={fill} stroke="#1a1406" strokeWidth="5" />
+      <rect x="5" y="5" width="90" height="90" rx="12" fill={t.fill} stroke={t.line} strokeWidth="7" />
       {n >= 1 && n <= 6 ? (
-        PIPS[n].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="9.5" fill="#1a1406" />)
+        PIPS[n].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="10" fill={t.pip} />)
       ) : (
-        <text x="50" y="68" textAnchor="middle" fontSize="54" fontWeight="900" fill="#1a1406">
+        <text x="50" y="68" textAnchor="middle" fontSize="54" fontWeight="700" fontFamily="'IBM Plex Mono', monospace" fill={t.pip}>
           {n}
         </text>
       )}
@@ -68,19 +78,12 @@ export function initials(name: string): string {
 
 export function Emblem({ card, size }: { card: CardDef; size?: number }) {
   const fam = familyOf(card.stats);
-  const style = size ? { width: size, height: size, fontSize: size * 0.36 } : undefined;
+  // Il colore della fazione va al cerchio tratteggiato (vedi .emblem in styles.css).
+  const style = { '--fac': FACTION_COLOR[card.faction], ...(size ? { width: size, height: size, fontSize: size * 0.36 } : {}) } as CSSProperties;
   return (
-    <div
-      className="emblem"
-      style={{
-        ...style,
-        background: `radial-gradient(circle at 35% 30%, #fff8, transparent 55%), ${FACTION_COLOR[card.faction]}`,
-        boxShadow: `0 0 0 2px ${RARITY_COLOR[card.rarity]}`,
-      }}
-      title={`${FACTION_ONE[card.faction]} · ${FAMILY_NAMES[fam]} · ${RARITY_NAMES[card.rarity]}`}
-    >
+    <div className="emblem" style={style} title={`${FACTION_ONE[card.faction]} · ${FAMILY_NAMES[fam]} · ${RARITY_NAMES[card.rarity]}`}>
       {initials(card.name)}
-      <span style={{ position: 'absolute', fontSize: '0.5em', transform: 'translate(150%, 120%)', color: '#0e1117' }}>{FAMILY_GLYPH[fam]}</span>
+      <span className="fam">{FAMILY_GLYPH[fam]}</span>
     </div>
   );
 }
@@ -150,12 +153,16 @@ export function HandCard({
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''} ${fx?.main ? `fx-${fx.main}` : ''}`}
-      style={{ borderColor: RARITY_COLOR[card.rarity] }}
+      style={{ '--fac': FACTION_COLOR[card.faction], '--rar': RARITY_COLOR[card.rarity] } as CSSProperties}
       onClick={onClick}
       role="button"
       title={card.name}
     >
       <FxBadges fx={fx} />
+      {/* Fascia della fazione; la gemma in fondo ha il colore della rarità. */}
+      <div className="band" title={`${FACTION_ONE[card.faction]} · ${RARITY_NAMES[card.rarity]}`}>
+        {FACTION_ONE[card.faction]}
+      </div>
       <div className="top">
         <Die n={c} size={20} tone={c < card.cost ? 'down' : c > card.cost ? 'up' : 'gold'} />
         {card.kind === 'event' ? (
@@ -304,7 +311,7 @@ export function UnitCard({
   return (
     <div
       className={`card ucard ${pending || peek ? 'pending' : ''} ${peek ? 'peek' : ''} ${flash ? 'flash' : ''} ${fxCls}`}
-      style={{ borderColor: pending || peek ? undefined : RARITY_COLOR[card.rarity], ...fxStyle }}
+      style={fxStyle}
       onClick={onClick}
       title={peek ? `${card.name}: l'avversario la giocherà qui` : card.name}
     >

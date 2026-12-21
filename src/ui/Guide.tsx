@@ -42,6 +42,10 @@ export function Guide({ compact }: { compact?: boolean }) {
           <li>
             Ogni {W.zone} ha <b>{CONFIG.slots} posti</b> per parte. Se allo svelamento una carta non trova più posto, torna in mano.
           </li>
+          <li>
+            Sul tabellone le carte dell'avversario sono <b>color corallo</b> (sopra), le tue <b>gialle</b> (sotto). Al centro di ogni {W.zone} ci
+            sono i due totali: quello con l'anello è di chi conduce.
+          </li>
           <li>Premi «Fine turno»: le carte si svelano. Si svela per primo chi conduce più {W.zones}; a parità, si tira a sorte.</li>
           <li>Le carte di ciascuno si svelano una alla volta, nell'ordine in cui le ha giocate, e fanno subito il loro «All'arrivo».</li>
         </ul>
@@ -555,6 +559,9 @@ export function Guide({ compact }: { compact?: boolean }) {
         <p className="small muted">
           Più rara è una carta, più è forte, ma di poco. Le fazioni ({FACTION_NAMES.hero}, {FACTION_NAMES.villain}, {FACTION_NAMES.neutral}) contano
           per alcuni effetti e obiettivi.
+        </p>
+        <p className="small muted">
+          Sulle carte in mano la fascia in alto ha il nome e il colore della fazione; la gemma in fondo alla fascia ha il colore della rarità.
         </p>
       </Sec>
     </div>

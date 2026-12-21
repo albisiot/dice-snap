@@ -176,7 +176,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
         <span className="cap-who">
           {f.name} <span className="muted">({f.side === HUMAN ? 'tua' : "dell'avversario"})</span>
         </span>{' '}
-        <span className="cap-moment" style={{ color: fxColor }}>
+        <span className="cap-moment" style={{ background: fxColor }}>
           {f.label}
         </span>
         {': '}
@@ -500,7 +500,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     while (cells.length < 4) cells.push(<div className="slot" key={`e${cells.length}`} />);
     // L'avversario riempie dall'alto verso il centro, tu dal centro verso il basso.
     const ordered = side === HUMAN ? cells : [cells[2], cells[3], cells[0], cells[1]];
-    return <div className="slots">{ordered}</div>;
+    return <div className={`slots ${side === HUMAN ? 'side-me' : 'side-foe'}`}>{ordered}</div>;
   };
 
   const result = view.result;
@@ -550,6 +550,22 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
           </span>
         ))}
       </div>
+      {/* Solo sugli schermi alti (vedi .legend in styles.css): i colori di chi gioca e dei posti liberi. */}
+      <div className="legend" aria-hidden="true">
+        <b>LEGENDA</b>
+        <span>
+          <i className="foe" />
+          Avversario
+        </span>
+        <span>
+          <i className="me" />
+          Tu
+        </span>
+        <span>
+          <i className="can" />
+          Puoi giocare
+        </span>
+      </div>
 
       <div className="board" ref={boardRef}>
         {view.zones.map((zv) => {
@@ -561,9 +577,12 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               className={`zone ${valid === true ? 'valid' : ''} ${valid === false ? 'invalid' : ''} ${zv.destroyed ? 'destroyed' : ''}`}
               onClick={() => valid && clickZone(zv.idx)}
             >
+              <span className="ztab" title={`${W.Zone} ${zv.idx + 1}`}>
+                R-{String(zv.idx + 1).padStart(2, '0')}
+              </span>
               {renderSlots(zv.idx, 1)}
               {renderEvents(zv.idx, 1)}
-              <div className="zcenter">
+              <div className={`zcenter ${!zv.destroyed && !zv.threat ? 'covered' : ''}`}>
                 <div
                   key={`t1-${frameIdx}`}
                   className={`total foe ${lead === 1 ? 'lead' : ''} ${tFx(zv.idx, 1)}`}
@@ -574,10 +593,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                   {zv.frozen[1] && <span className="frozen" aria-label="totale fermo">❄</span>}
                 </div>
                 <div>
-                  <div className="zlabel">
-                    {W.Zone} {zv.idx + 1}
-                    {zv.peeked ? ' · sbirciato' : ''}
-                  </div>
+                  {zv.peeked && <div className="zlabel">sbirciato</div>}
                   {closingLines(zv.closingMe, zv.closingFoe).map((l) => (
                     <div key={l.short} className="zclose" title={l.long}>
                       {l.short}
@@ -672,7 +688,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
         ) : (
           <>
             {selectedCard && phase === 'plan' && (
-              <div className="panel selpanel" ref={selPanelRef}>
+              <div className="panel selpanel marks" ref={selPanelRef}>
                 <div className="row">
                   <b className="grow">{card(selectedCard.code).name}</b>
                   <button className="btn small" onClick={() => setDetail({ kind: 'hand', hid: selectedCard.hid })}>
