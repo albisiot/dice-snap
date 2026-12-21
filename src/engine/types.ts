@@ -568,6 +568,9 @@ export interface FrameEv {
   hid?: number;
   /** La carta che si unisce a un'altra. */
   other?: number;
+  /** La carta scartata (codice) e da dove. */
+  code?: string;
+  fromWhere?: 'hand' | 'deck';
 }
 
 export interface Frame {
@@ -608,8 +611,14 @@ export interface Runtime {
   resolving?: boolean;
   /** Mentre si registra lo svelamento: gli eventi dall'ultimo fotogramma, gli effetti in corso e lo stato dell'ultimo fotogramma. */
   fxEvs?: FrameEv[];
-  fxStack?: Omit<FrameFx, 'did'>[];
+  /**
+   * Gli effetti in corso. shown: il passo dell'effetto si è già visto (prima di una reazione scattata dentro di lui);
+   * at: dove va il suo passo, se dentro di lui è scattato un altro effetto prima che lui cambiasse qualcosa.
+   */
+  fxStack?: { fx: Omit<FrameFx, 'did'>; shown: boolean; at?: number }[];
   lastSig?: string;
+  /** I segni che non si vedono sul tabellone (mazzo, Visti, effetti che scattano dopo) all'ultimo fotogramma. */
+  lastHint?: string;
   /** Che cosa sta succedendo (la scritta per un fotogramma che non è il passo di un effetto). */
   ctx?: string;
 }

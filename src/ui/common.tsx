@@ -353,7 +353,7 @@ function fxVars(fx?: CardFx, color?: string): CSSProperties | undefined {
 }
 
 /** Le scritte che salgono sulla carta durante lo svelamento: «+2», «⇄ Spostata», «✖ Eliminata»… */
-function FxBadges({ fx }: { fx?: CardFx }) {
+export function FxBadges({ fx }: { fx?: CardFx }) {
   if (!fx?.badges.length) return null;
   return (
     <span className="fxbs" aria-hidden>

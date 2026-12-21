@@ -105,8 +105,9 @@ export function Guide({ compact }: { compact?: boolean }) {
           ))}
         </div>
         <p className="small muted">
-          Anche i totali dei {W.zones}, i tuoi {W.dice} e le carte in mano dell'avversario lampeggiano quando cambiano. «Salta» porta subito alla fine
-          dello svelamento; la velocità si sceglie nel menu principale.
+          Lampeggiano anche i contatori quando cambiano: i totali dei {W.zones}, i tuoi {W.dice} (con ⏭ quelli che arrivano al prossimo turno), il tuo
+          mazzo, le carte in mano e nel mazzo dell'avversario, il pulsante «Visti», il numero dei turni e il nome dell'{W.threat}. «Salta» porta subito
+          alla fine dello svelamento; la velocità si sceglie nel menu principale.
         </p>
       </Sec>
       <Sec title="Parole chiave">

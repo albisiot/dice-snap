@@ -8,10 +8,10 @@ import { CONFIG } from '../engine/config';
 import { threatTexts } from '../engine/effects/threats';
 import { ABILITY_NAMES, ABILITY_SHORT, W } from '../engine/theme';
 import type { CardDef, Choice, ForceMode, Frame, G, Move, Play } from '../engine/types';
-import { buildView, forViewer, peekPlan, renderLog, type Closing, type SideView, type UnitView } from '../engine/view';
+import { buildView, forViewer, peekPlan, renderLog, type Closing, type HandView, type SideView, type UnitView } from '../engine/view';
 import { MOMENTS } from '../engine/effects/templates';
 import { frameMs, revealFx } from './revealFx';
-import { BigCard, Die, EffectLines, HandCard, Modal, UnitCard, handMarkLines } from './common';
+import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, UnitCard, handMarkLines } from './common';
 import { Guide } from './Guide';
 import { saveMatch } from './store';
 
@@ -138,12 +138,22 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
   const fx = useMemo(() => {
     if (!frame || frameIdx === 0) return null;
     const pv = buildView({ s: frames[frameIdx - 1].state, db: g.db, decide: g.decide, rt: freshRuntime(true) }, HUMAN);
-    return revealFx(pv, view, frame);
+    return revealFx(pv, view, frame, frames[frameIdx - 1].state);
   }, [frame, frameIdx, frames, g, view]);
   const fxColor = frame?.fx ? (frame.fx.did ? (MOMENTS[frame.fx.moment as keyof typeof MOMENTS]?.color ?? 'var(--gold2)') : '#9aa3b2') : undefined;
   const tFx = (z: number, side: 0 | 1) => {
     const d = fx?.totals.get(`${z}:${side}`);
     return d ? (d > 0 ? 'fx-cnt up' : 'fx-cnt down') : '';
+  };
+  /** Un contatore che lampeggia: verde se sale, rosso se scende, oro se è cambiato qualcosa che non si vede. */
+  const cntFx = (d: number, touched = false) => (d > 0 ? 'fx-cnt up' : d < 0 ? 'fx-cnt down' : touched ? 'fx-cnt touch' : '');
+  const delta = (d: number) => (d > 0 ? `+${d}` : `−${-d}`);
+  /** Durante lo svelamento le carte appena uscite dalla mano (scartate…) restano un attimo al loro posto. */
+  const withHandGhosts = (list: HandView[]): HandView[] => {
+    if (!fx?.handGhosts.length) return list;
+    const out = list.slice();
+    for (const gh of [...fx.handGhosts].sort((a, b) => a.at - b.at)) out.splice(Math.min(gh.at, out.length), 0, gh.h);
+    return out;
   };
 
   // Animazione dello svelamento: un passo resta di più se un effetto ha fatto qualcosa da guardare.
@@ -348,8 +358,14 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     const items: ReactNode[] = [];
     if (zv.event && zv.event.side === side)
       items.push(
-        <span key="shown" className={`zevent shown ${fx?.srcEvent ? 'fx-src' : ''} ${fx?.srcEvent && frame?.fx && !frame.fx.did ? 'fx-none' : ''}`} style={fxColor ? ({ '--fxc': fxColor } as CSSProperties) : undefined}>
-          ↯ Evento: {card(zv.event.code).name}
+        <span key="shown" className="zevent-fx">
+          <span
+            className={`zevent shown ${fx?.srcEvent ? 'fx-src' : ''} ${fx?.srcEvent && frame?.fx && !frame.fx.did ? 'fx-none' : ''}`}
+            style={fxColor ? ({ '--fxc': fxColor } as CSSProperties) : undefined}
+          >
+            ↯ Evento: {card(zv.event.code).name}
+          </span>
+          {fx?.srcEvent && fx.srcBadges.length > 0 && <FxBadges key={`eb${frameIdx}`} fx={{ main: null, src: true, badges: fx.srcBadges }} />}
         </span>,
       );
     if (side === BOT && peek)
@@ -501,12 +517,14 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
         <button className="icon-btn" onClick={() => setPanel('menu')} aria-label="Menu">
           ☰
         </button>
-        <span className="turn">
+        <span key={`tn${frameIdx}`} className={`turn ${fx ? cntFx(fx.turns) : ''}`}>
           Turno {view.turn}/{view.lastTurn}
+          {fx && fx.turns !== 0 && <b className="fx-delta">{delta(fx.turns)}</b>}
         </span>
         <span className="grow" />
-        <button className="btn small" onClick={() => setPanel('seen')}>
+        <button key={`sn${frameIdx}`} className={`btn small ${fx && fx.seen > 0 ? 'fx-cnt touch' : ''}`} onClick={() => setPanel('seen')}>
           Visti {view.seen.length ? `(${view.seen.length})` : ''}
+          {fx && fx.seen > 0 && <b className="fx-delta">+{fx.seen}</b>}
         </button>
         <button className="btn small" onClick={() => setPanel('log')}>
           Registro
@@ -517,11 +535,14 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
       </div>
 
       <div className="foe-info">
-        <span key={`fh${frameIdx}`} className={fx && fx.foeHand !== 0 ? (fx.foeHand > 0 ? 'fx-cnt up' : 'fx-cnt down') : ''}>
+        <span key={`fh${frameIdx}`} className={fx ? cntFx(fx.foeHand, fx.foeHandTouched) : ''}>
           Bot {BOT_LEVELS.find((l) => l.v === rec.level)?.label.toLowerCase()}: {view.foeHandCount} in mano
-          {fx && fx.foeHand !== 0 && <b className="fx-delta">{fx.foeHand > 0 ? `+${fx.foeHand}` : `−${-fx.foeHand}`}</b>}
+          {fx && fx.foeHand !== 0 && <b className="fx-delta">{delta(fx.foeHand)}</b>}
+          {fx && fx.foeHand === 0 && fx.foeHandTouched && <b className="fx-delta">✋</b>}
         </span>
-        <span>· {view.foeDeckCount} nel mazzo</span>
+        <span key={`fd${frameIdx}`} className={fx?.foeDeck ? 'fx-cnt touch' : ''}>
+          · {view.foeDeckCount} nel mazzo{fx?.foeDeck && <b className="fx-delta">🃏</b>}
+        </span>
         <span>· {view.foeEliminatedCount} eliminate</span>
         {view.foeForced.map((m) => (
           <span key={m} className="forced">
@@ -571,7 +592,9 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     <div className="tname">Distrutto</div>
                   ) : zv.threat ? (
                     <>
-                      <div className="tname">{zv.threat.name}</div>
+                      <div key={`tz${frameIdx}`} className={`tname ${fx?.zones.has(zv.idx) ? 'fx-cnt touch' : ''}`}>
+                        {zv.threat.name}
+                      </div>
                       <div className="tline">
                       <div className="abil">
                         {zv.threat.abilities.map((a) => (
@@ -703,16 +726,22 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
             <div className="dock-row">
               <div
                 key={`ch${frameIdx}`}
-                className={`charge ${fx && fx.dice !== 0 ? (fx.dice > 0 ? 'fx-cnt up' : 'fx-cnt down') : ''}`}
+                className={`charge ${fx ? cntFx(fx.dice, fx.diceNext !== 0) : ''}`}
                 title={`${W.dice} rimasti in questo turno`}
               >
                 <Die n={Math.max(0, phase === 'plan' ? left : phase === 'reveal' ? view.charge : sd.charge)} size={30} tone={left < 0 ? 'up' : 'gold'} />
                 <span className="num">{phase === 'plan' ? `${left}/${sd.charge}` : phase === 'reveal' ? view.charge : `${sd.charge}/${sd.charge}`}</span>
-                {fx && fx.dice !== 0 && <b className="fx-delta">{fx.dice > 0 ? `+${fx.dice}` : `−${-fx.dice}`}</b>}
+                {fx && fx.dice !== 0 && <b className="fx-delta">{delta(fx.dice)}</b>}
+                {fx && fx.diceNext !== 0 && (
+                  <b className={`fx-delta next ${fx.diceNext < 0 ? 'neg' : ''}`} title={`${W.dice} al prossimo turno`}>
+                    {delta(fx.diceNext)} ⏭
+                  </b>
+                )}
                 <span className="muted small">{W.dice}</span>
               </div>
-              <span className="muted small grow" style={{ textAlign: 'right' }}>
+              <span key={`dk${frameIdx}`} className={`muted small grow ${fx?.deck ? 'fx-cnt touch' : ''}`} style={{ textAlign: 'right' }}>
                 Mazzo {view.deckCount}
+                {fx?.deck && <b className="fx-delta">🃏</b>}
               </span>
               {phase === 'over' ? (
                 <button className="btn primary" onClick={() => setShowResult(true)}>
@@ -729,19 +758,15 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               )}
             </div>
             <div className="hand">
-              {view.hand
-                .filter((h) => !pending.some((p) => p.hid === h.hid) || phase === 'reveal')
-                .map((h) => {
-                  const c = card(h.code);
-                  // Dopo le carte già scelte il Costo può cambiare (sconti solo sulla prima carta del turno).
-                  const own = phase === 'plan' && pending.length > 0 ? handById.get(h.hid) : undefined;
-                  const cost = own ? nextCostAnywhere(g, HUMAN, own, pending) : h.cost;
+              {withHandGhosts(view.hand.filter((h) => !pending.some((p) => p.hid === h.hid) || phase === 'reveal')).map((h) => {
+                const gh = fx?.handGhosts.find((x) => x.h === h);
+                if (gh)
                   return (
                     <HandCard
-                      key={h.hid}
-                      card={c}
-                      cost={cost}
-                      presence={c.presence + h.presMod}
+                      key={`g${h.hid}`}
+                      card={card(h.code)}
+                      cost={h.cost}
+                      presence={card(h.code).presence + h.presMod}
                       poison={h.poison}
                       doomTurn={h.doomTurn}
                       tempTurn={h.tempTurn}
@@ -751,13 +776,36 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                       lockedTurn={h.lockedTurn}
                       muted={h.muted}
                       textOf={h.textOf}
-                      fx={fx?.hand.get(h.hid)}
-                      selected={sel === h.hid}
-                      dim={phase === 'plan' && (cost > left || autoplay)}
-                      onClick={() => clickHand(h.hid)}
+                      fx={gh.fx}
+                      onClick={() => undefined}
                     />
                   );
-                })}
+                const c = card(h.code);
+                // Dopo le carte già scelte il Costo può cambiare (sconti solo sulla prima carta del turno).
+                const own = phase === 'plan' && pending.length > 0 ? handById.get(h.hid) : undefined;
+                const cost = own ? nextCostAnywhere(g, HUMAN, own, pending) : h.cost;
+                return (
+                  <HandCard
+                    key={h.hid}
+                    card={c}
+                    cost={cost}
+                    presence={c.presence + h.presMod}
+                    poison={h.poison}
+                    doomTurn={h.doomTurn}
+                    tempTurn={h.tempTurn}
+                    brandedBy={h.brandedBy}
+                    doubled={h.doubled}
+                    created={h.created}
+                    lockedTurn={h.lockedTurn}
+                    muted={h.muted}
+                    textOf={h.textOf}
+                    fx={fx?.hand.get(h.hid)}
+                    selected={sel === h.hid}
+                    dim={phase === 'plan' && (cost > left || autoplay)}
+                    onClick={() => clickHand(h.hid)}
+                  />
+                );
+              })}
               {view.hand.length === 0 && <span className="muted small" style={{ margin: 'auto' }}>Mano vuota</span>}
             </div>
           </>

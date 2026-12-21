@@ -2083,6 +2083,99 @@ select {
   color: #d5dae3;
 }
 
+.fxb-discard,
+.fxb-hgone {
+  background: #7a4a22;
+}
+
+.fxb-hmark {
+  background: #6a2c8f;
+}
+
+.fxb-deck {
+  background: #2f6b4f;
+}
+
+.fxb-foehand {
+  background: #8c5a1a;
+}
+
+.fxb-seen {
+  background: #1f6f8a;
+}
+
+.fxb-later {
+  background: #3b4fa0;
+}
+
+.fxb-goal {
+  background: linear-gradient(90deg, #f4f4f4, #ffd36b);
+  color: #1b1d22;
+}
+
+/* Scartata: la carta si piega e cade via; uscita in altro modo: svanisce. */
+.hcard.fx-discard {
+  pointer-events: none;
+  animation: fxdiscard calc(1s * var(--fxs)) ease-in forwards;
+}
+
+@keyframes fxdiscard {
+  0%,
+  25% {
+    transform: none;
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(14px) rotate(-14deg) scale(0.7);
+    opacity: 0;
+  }
+}
+
+.hcard.fx-hgone {
+  pointer-events: none;
+  animation: fade calc(0.9s * var(--fxs)) ease-in reverse forwards;
+}
+
+/* Un segno sulla carta in mano (veleno, condanna, marchio…): la carta si scuote e il segno lampeggia. */
+.hcard.fx-hmark {
+  animation: fxhmark calc(0.8s * var(--fxs)) ease-out;
+  box-shadow: 0 0 14px rgba(170, 90, 230, 0.85);
+}
+
+.hcard.fx-hmark .hmarks {
+  animation: fxnum calc(0.7s * var(--fxs)) ease-out;
+}
+
+@keyframes fxhmark {
+  0%,
+  100% {
+    transform: none;
+  }
+  20% {
+    transform: rotate(-4deg);
+  }
+  40% {
+    transform: rotate(4deg);
+  }
+  60% {
+    transform: rotate(-2deg);
+  }
+  80% {
+    transform: rotate(1deg);
+  }
+}
+
+/* L'Evento che fa l'effetto: i segni subito sotto la sua striscia, che resta leggibile. */
+.zevent-fx {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.zevent-fx > .fxbs {
+  top: calc(100% + 2px);
+}
+
 /* Totali dei rioni, mano avversaria e Dadi che cambiano. */
 .fx-cnt {
   position: relative;
@@ -2130,6 +2223,24 @@ select {
   color: var(--foe);
 }
 
+/* Cambiato qualcosa che non si vede (mazzo, mano avversaria, carte viste, Imprevisto). */
+.fx-cnt.touch {
+  text-shadow: 0 0 10px rgba(255, 211, 107, 0.95);
+}
+
+.fx-cnt.touch .fx-delta {
+  color: var(--gold2);
+}
+
+/* Dadi in arrivo al prossimo turno. */
+.charge .fx-delta.next {
+  color: #9db8ff;
+}
+
+.charge .fx-delta.next.neg {
+  color: var(--foe);
+}
+
 /* La scritta del passo: chi, quando, che cosa. */
 .caption.fx {
   color: var(--text);
@@ -2163,7 +2274,9 @@ select {
     animation: none;
   }
 
-  .slot.ghost .ucard {
+  .slot.ghost .ucard,
+  .hcard.fx-discard,
+  .hcard.fx-hgone {
     opacity: 0.4;
   }
 }

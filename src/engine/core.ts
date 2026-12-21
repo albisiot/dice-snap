@@ -135,6 +135,16 @@ function boardSig(g: G): string {
   ]);
 }
 
+/** Quello che un effetto può cambiare senza che si veda sul tabellone: mazzi, carte viste, segni per dopo. */
+function hintSig(g: G): string {
+  const s = g.s;
+  return JSON.stringify([
+    s.marks,
+    s.peeked,
+    s.sides.map((sd) => [sd.deck, sd.deckMods, sd.createdDeck, sd.seen, sd.chargeNext, sd.endTwice, sd.cancelBonus, sd.pinned, sd.heraldFor, sd.tags]),
+  ]);
+}
+
 /** Un fotogramma dello svelamento (solo mentre la partita lo registra: mai nelle simulazioni). */
 export function frame(g: G, text: string, fx?: FrameFx) {
   const rt = g.rt;
@@ -144,6 +154,7 @@ export function frame(g: G, text: string, fx?: FrameFx) {
   rt.frames.push({ text, state: snap, ...(fx ? { fx } : {}), evs: rt.fxEvs ?? [] });
   rt.fxEvs = [];
   rt.lastSig = boardSig(g);
+  rt.lastHint = hintSig(g);
 }
 
 /** Un fotogramma solo se dal precedente è cambiato qualcosa sul tabellone. */
@@ -168,18 +179,36 @@ export function fxStep(g: G, u: Unit, info: { label: string; moment?: string; bo
   const stack = (rt.fxStack ??= []);
   const outer = stack[stack.length - 1];
   // Prima quello che era già successo: la parte dell'effetto in corso, oppure il momento (una pescata, una carta svelata…).
-  if (outer) frameIfChanged(g, outer.name, { ...outer, did: true });
-  else frameIfChanged(g, rt.ctx ?? '');
+  if (outer) {
+    const n = rt.frames.length;
+    frameIfChanged(g, outer.fx.name, { ...outer.fx, did: true });
+    if (rt.frames.length > n) outer.shown = true;
+    else if (!outer.shown && outer.at === undefined) outer.at = n;
+  } else frameIfChanged(g, rt.ctx ?? '');
   const me: Omit<FrameFx, 'did'> = { uid: u.uid, side: u.side, code: u.code, name: u.name, label: info.label, moment: info.moment, body: info.body };
+  const entry: { fx: typeof me; shown: boolean; at?: number } = { fx: me, shown: false };
   const before = fullSig(g);
   const evs0 = rt.fxEvs?.length ?? 0;
-  stack.push(me);
+  stack.push(entry);
   try {
     run();
   } finally {
     stack.pop();
   }
   const did = fullSig(g) !== before || (rt.fxEvs?.length ?? 0) > evs0;
+  // Dentro di lui è scattato un altro effetto prima che lui cambiasse qualcosa (es. «fa scattare l'All'arrivo di…»):
+  // il suo passo va prima di quello, con il tabellone di allora (uguale all'ultimo passo prima).
+  if (!entry.shown && entry.at !== undefined && rt.frames.length > entry.at && (did || info.always)) {
+    const prev = rt.frames[entry.at - 1];
+    const state = prev ? prev.state : structuredClone({ ...g.s, log: [] });
+    rt.frames.splice(entry.at, 0, { text: u.name, state, fx: { ...me, did }, evs: [] });
+    entry.shown = true;
+  }
+  // Già mostrato prima di un effetto scattato dentro di lui: si rivede solo se dopo ha fatto qualcosa d'altro.
+  if (entry.shown) {
+    if (boardSig(g) !== rt.lastSig || hintSig(g) !== rt.lastHint) frame(g, u.name, { ...me, did: true });
+    return;
+  }
   // Un effetto che ha fatto qualcosa si mostra sempre, anche se non si vede (un segno, una carta vista…).
   if (did) frame(g, u.name, { ...me, did: true });
   else if (info.always) frame(g, u.name, { ...me, did: false });
@@ -606,6 +635,8 @@ export function emit(g: G, ev: Ev) {
       played: ev.played,
       hid: ev.hid,
       other: ev.other?.uid,
+      code: ev.type === 'discarded' ? ev.code : undefined,
+      fromWhere: ev.fromWhere,
     });
   if (rt.trace && rt.depth === rt.traceDepth) rt.trace.push(ev);
   if (rt.depth >= CONFIG.reactionDepth) return;
