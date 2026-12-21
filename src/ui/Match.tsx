@@ -12,7 +12,7 @@ import { buildView, forViewer, peekPlan, renderLog, type Closing, type HandView,
 import { MOMENTS } from '../engine/effects/templates';
 import { frameMs, revealFx } from './revealFx';
 import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, UnitCard, handMarkLines } from './common';
-import { Guide } from './Guide';
+import { Guide } from './later';
 import { saveMatch } from './store';
 
 type Phase = 'plan' | 'thinking' | 'choice' | 'reveal' | 'over';

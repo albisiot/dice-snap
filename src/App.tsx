@@ -8,9 +8,9 @@ import { buildDb } from './engine/effects/compile';
 import { validateDeck } from './engine/game';
 import { newMatch, type MatchRecord } from './engine/match';
 import { CardsScreen, DeckList } from './ui/Decks';
-import { Editor } from './ui/Editor';
-import { Guide } from './ui/Guide';
 import { Home } from './ui/Home';
+// EDITOR e Guida stanno in file a parte, caricati quando servono (vedi ui/later.tsx).
+import { Editor, Guide } from './ui/later';
 import { Match } from './ui/Match';
 import { codeFromText, decodeShare, overridesFor, remapOverrides } from './ui/share';
 import { ImportDialog, PasteDialog, ShareDialog, type Decoded, type ShareRequest } from './ui/ShareDialogs';

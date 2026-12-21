@@ -295,6 +295,16 @@ select {
   bottom: -6.5px;
 }
 
+/* Mentre arriva una parte dell'app caricata a parte (EDITOR, Guida). */
+.later-msg {
+  padding: 18px 14px;
+  text-align: center;
+  font-size: 14px;
+}
+.later-msg p {
+  margin: 0 0 10px;
+}
+
 .page {
   padding: 12px;
   display: flex;
