@@ -1,9 +1,9 @@
 // La partita contro il bot: tabellone a tre colonne, mano in basso, svelamento animato, scelte dentro gli effetti.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { BOT_LEVELS, chooseBotPlays, type BotPlan } from '../engine/bot';
+import { BOT_LEVELS, type BotPlan } from '../engine/bot';
 import { affinityOf, findUnit, freshRuntime, zoneName } from '../engine/core';
 import { activationCost, nextCostAnywhere, planCosts, seesFirst, validatePlays } from '../engine/game';
-import { BOT, HUMAN, botPlan, replay, tryResolve, trySetup, type MatchRecord } from '../engine/match';
+import { BOT, HUMAN, replay, tryResolve, trySetup, type MatchRecord } from '../engine/match';
 import { CONFIG } from '../engine/config';
 import { threatTexts } from '../engine/effects/threats';
 import { ABILITY_NAMES, ABILITY_SHORT, W } from '../engine/theme';
@@ -11,6 +11,7 @@ import type { CardDef, Choice, ForceMode, Frame, G, Move, Play } from '../engine
 import { buildView, forViewer, peekPlan, renderLog, type Closing, type HandView, type SideView, type UnitView } from '../engine/view';
 import { MOMENTS } from '../engine/effects/templates';
 import { frameMs, revealFx } from './revealFx';
+import { askBot, prepareBot } from './botClient';
 import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, UnitCard, handMarkLines } from './common';
 import { Guide } from './later';
 import { saveMatch } from './store';
@@ -123,6 +124,16 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
   const [showResult, setShowResult] = useState(true);
   const boardRef = useRef<HTMLDivElement>(null);
   const selPanelRef = useRef<HTMLDivElement>(null);
+  /** Falso quando la schermata è chiusa: una scelta del bot che arriva dopo (sei uscito mentre pensava) non si usa né si salva. */
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  // Il bot pensa in un Web Worker: lo si avvia subito, così è pronto quando finisci il turno.
+  useEffect(() => prepareBot(rec), [rec]);
 
   const cards = g.db.cards;
   const card = (code: string): CardDef => cards[code];
@@ -206,11 +217,26 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
   // Se vedi prima la giocata avversaria, il bot sceglie subito, senza sapere la tua: le sue carte compaiono sul tabellone.
   const iSeeFirst = phase === 'plan' && seesFirst(g, HUMAN);
   const peekReady = foeFirst !== null && foeFirst.turn === g.s.turn;
+  /** Il turno in cui la scelta anticipata del bot non è riuscita: si gioca lo stesso, con l'errore in vista. */
+  const [peekFailed, setPeekFailed] = useState<number | null>(null);
   useEffect(() => {
     if (!iSeeFirst || peekReady) return;
-    const t = setTimeout(() => setFoeFirst({ turn: g.s.turn, plan: botPlan(g, rec.level) }), 40);
-    return () => clearTimeout(t);
-  }, [g, iSeeFirst, peekReady, rec.level]);
+    let live = true;
+    const turn = g.s.turn;
+    askBot(rec, g, BOT, rec.level).then(
+      (plan) => live && setFoeFirst({ turn, plan }),
+      (e) => {
+        if (!live) return;
+        setPeekFailed(turn);
+        setError(e instanceof Error ? e.message : String(e));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [g, iSeeFirst, peekReady, rec]);
+  /** Vedi prima la giocata avversaria, ma il bot non l'ha ancora scelta: «Fine turno» aspetta. */
+  const waitingPeek = iSeeFirst && !peekReady && peekFailed !== g.s.turn;
   const peek = useMemo(() => (peekReady && phase !== 'reveal' ? peekPlan(g, HUMAN, foeFirst!.plan) : null), [g, foeFirst, peekReady, phase]);
 
   // ---------- pianificazione ----------
@@ -298,19 +324,23 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     setMoveSel(uid);
   }
 
-  function endTurn() {
-    if (phase !== 'plan') return;
+  async function endTurn() {
+    if (phase !== 'plan' || waitingPeek) return;
     setSel(null);
     setMoveSel(null);
     setError(null);
     setPhase('thinking');
-    setTimeout(() => {
+    try {
       // «Le gioca il bot al posto tuo»: la tua giocata la sceglie il bot (Normale), vedendo quella avversaria se la vedi anche tu.
-      const mine: BotPlan = byBot ? chooseBotPlays(g, HUMAN, 'normal', peekReady ? foeFirst!.plan : undefined) : { plays: pending, acts, moves };
+      const mine: BotPlan = byBot ? await askBot(rec, g, HUMAN, 'normal', peekReady ? foeFirst!.plan : undefined) : { plays: pending, acts, moves };
       // Chi vede prima: tu (il bot ha già scelto) oppure il bot (sceglie sapendo la tua giocata).
-      const bot = peekReady ? foeFirst!.plan : botPlan(g, rec.level, seesFirst(g, BOT) ? mine : undefined);
-      resolveWith(bot, [], mine);
-    }, 40);
+      const bot = peekReady ? foeFirst!.plan : await askBot(rec, g, BOT, rec.level, seesFirst(g, BOT) ? mine : undefined);
+      if (alive.current) resolveWith(bot, [], mine);
+    } catch (e) {
+      if (!alive.current) return;
+      setError(e instanceof Error ? e.message : String(e));
+      setPhase('plan');
+    }
   }
 
   function resolveWith(bot: BotPlan, ans: number[], mine: BotPlan) {
@@ -768,8 +798,8 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                   Salta
                 </button>
               ) : (
-                <button className="btn primary" disabled={phase !== 'plan'} onClick={endTurn}>
-                  {phase === 'thinking' ? '…' : 'Fine turno'}
+                <button className="btn primary" disabled={phase !== 'plan' || waitingPeek} onClick={endTurn}>
+                  {phase === 'thinking' || waitingPeek ? '…' : 'Fine turno'}
                 </button>
               )}
             </div>
