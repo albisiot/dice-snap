@@ -7,9 +7,19 @@ export default defineConfig({
   base: './',
   // serviceWorker: genera sw.js alla build, per giocare anche senza rete.
   plugins: [react(), serviceWorker()],
-  // Un solo file JS (motore, catalogo e schermate): il service worker lo salva tutto per giocare offline.
-  // Supera di poco i 500 kB dell'avviso predefinito; sopra gli 800 kB conviene dividerlo.
-  build: { chunkSizeWarningLimit: 800 },
+  // Due file JS: React a parte, e il gioco (motore, catalogo e schermate). Servono entrambi all'avvio e il
+  // service worker li salva tutti e due per giocare offline. Il gioco supera i 500 kB dell'avviso predefinito;
+  // se passa gli 800 kB conviene dividerlo ancora (per esempio caricando dopo EDITOR e Guida).
+  build: {
+    chunkSizeWarningLimit: 800,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{ name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ }],
+        },
+      },
+    },
+  },
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
