@@ -78,7 +78,8 @@ function emptySide(deck: string[]): SideState {
   };
 }
 
-export function validateDeck(db: Db, deck: string[]): string | null {
+/** Basta il catalogo delle carte (db.cards): gli effetti compilati non servono. */
+export function validateDeck(db: Pick<Db, 'cards'>, deck: string[]): string | null {
   if (deck.length !== CONFIG.deckSize) return `Il mazzo deve avere ${CONFIG.deckSize} carte (ne ha ${deck.length}).`;
   if (new Set(deck).size !== deck.length) return 'Le carte del mazzo devono essere tutte diverse.';
   for (const c of deck) if (!db.cards[c]) return `Carta sconosciuta nel mazzo: ${c}.`;

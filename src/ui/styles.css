@@ -1755,6 +1755,18 @@ h4 {
   scrollbar-width: thin;
 }
 
+/* Con 4 carte su un telefono stretto (360–390 px) mancava poco: le carte si stringono un po' e ci stanno,
+   senza scorrere per pochi pixel. Da 5 carte in su si scorre comunque, e restano della misura piena. */
+.hand > .hcard {
+  flex: 0 1 84px;
+  min-width: 76px;
+}
+
+.hand:has(> .hcard:nth-child(5)) > .hcard {
+  flex-shrink: 0;
+  min-width: 84px;
+}
+
 .choice {
   display: flex;
   flex-direction: column;

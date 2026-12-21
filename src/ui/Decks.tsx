@@ -1,5 +1,5 @@
 // Mazzi (catalogo libero) e consultazione delle carte.
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { CONFIG } from '../engine/config';
 import { familyOf } from '../engine/core';
 import { cardPlainText } from '../engine/effects/compile';
@@ -8,7 +8,10 @@ import { FAMILIES, type CardDef, type Faction, type Family, type Rarity } from '
 import { BigCard, Die, HandCard, Modal, RARITY_COLOR } from './common';
 import { newId, type Deck } from './store';
 
-export function CardBrowser({ cards, picked, onPick, mine = [] }: { cards: CardDef[]; picked?: Set<string>; onPick?: (c: CardDef) => void; mine?: CardDef[] }) {
+/** Nessuna carta creata: sempre lo stesso elenco, così la griglia non si ridisegna per niente. */
+const NONE: CardDef[] = [];
+
+export function CardBrowser({ cards, picked, onPick, mine = NONE }: { cards: CardDef[]; picked?: Set<string>; onPick?: (c: CardDef) => void; mine?: CardDef[] }) {
   const mineSet = useMemo(() => new Set(mine.map((c) => c.code)), [mine]);
   const [onlyMine, setOnlyMine] = useState(false);
   const [rar, setRar] = useState<Rarity | 0>(0);
@@ -17,13 +20,26 @@ export function CardBrowser({ cards, picked, onPick, mine = [] }: { cards: CardD
   const [cost, setCost] = useState<number>(-1);
   const [q, setQ] = useState('');
   const [info, setInfo] = useState<CardDef | null>(null);
+  // Mentre scrivi, la casella si aggiorna subito; l'elenco (centinaia di carte) si ridisegna appena c'è tempo,
+  // e se scrivi un'altra lettera prima che abbia finito ricomincia da quella.
+  const query = useDeferredValue(q);
+  // Nome ed effetti di ogni carta in minuscolo, preparati alla prima ricerca e poi riusati (prima si rifacevano a ogni lettera).
+  const searchText = useMemo(() => new Map<string, string>(), [cards]);
   const list = useMemo(() => {
-    const needle = q.trim().toLowerCase();
+    const needle = query.trim().toLowerCase();
+    const textOf = (c: CardDef) => {
+      let t = searchText.get(c.code);
+      if (t === undefined) {
+        t = `${c.name}\n${cardPlainText(c)}`.toLowerCase();
+        searchText.set(c.code, t);
+      }
+      return t;
+    };
     return cards
       .filter((c) => (!onlyMine || mineSet.has(c.code)) && (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || familyOf(c.stats) === fam) && (cost < 0 || c.cost === cost))
-      .filter((c) => !needle || c.name.toLowerCase().includes(needle) || cardPlainText(c).toLowerCase().includes(needle))
+      .filter((c) => !needle || textOf(c).includes(needle))
       .sort((a, b) => a.rarity - b.rarity || a.cost - b.cost || a.name.localeCompare(b.name));
-  }, [cards, rar, fac, fam, cost, q, onlyMine, mineSet]);
+  }, [cards, rar, fac, fam, cost, query, onlyMine, mineSet, searchText]);
 
   return (
     <div className="page" style={{ padding: 0 }}>
@@ -65,23 +81,7 @@ export function CardBrowser({ cards, picked, onPick, mine = [] }: { cards: CardD
       <div className="muted small">
         {list.length} carte{onPick ? ' · tocca per aggiungere o togliere, tieni premuto o usa ⓘ per i dettagli' : ' · tocca per i dettagli'}
       </div>
-      <div className="grid-cards">
-        {list.map((c) => (
-          <div key={c.code} style={{ position: 'relative' }}>
-            <HandCard card={c} inDeck={picked?.has(c.code)} mine={mineSet.has(c.code)} onClick={() => (onPick ? onPick(c) : setInfo(c))} />
-            {onPick && (
-              <button
-                className="icon-btn"
-                style={{ position: 'absolute', bottom: -6, right: -6, width: 24, height: 24, fontSize: 12 }}
-                onClick={() => setInfo(c)}
-                aria-label="Dettagli"
-              >
-                i
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
+      <CardGrid list={list} picked={picked} mineSet={mineSet} onPick={onPick} onInfo={setInfo} />
       {info && (
         <Modal onClose={() => setInfo(null)} title={mineSet.has(info.code) ? `${info.code} · creata da te` : info.code}>
           <BigCard card={info} />
@@ -104,6 +104,37 @@ export function CardBrowser({ cards, picked, onPick, mine = [] }: { cards: CardD
   );
 }
 
+type CardGridProps = {
+  list: CardDef[];
+  picked?: Set<string>;
+  mineSet: Set<string>;
+  onPick?: (c: CardDef) => void;
+  onInfo: (c: CardDef) => void;
+};
+
+/** La griglia delle carte: si ridisegna solo se cambia quello che mostra, non a ogni lettera scritta nella ricerca. */
+const CardGrid = memo(function CardGrid({ list, picked, mineSet, onPick, onInfo }: CardGridProps) {
+  return (
+    <div className="grid-cards">
+      {list.map((c) => (
+        <div key={c.code} style={{ position: 'relative' }}>
+          <HandCard card={c} inDeck={picked?.has(c.code)} mine={mineSet.has(c.code)} onClick={() => (onPick ? onPick(c) : onInfo(c))} />
+          {onPick && (
+            <button
+              className="icon-btn"
+              style={{ position: 'absolute', bottom: -6, right: -6, width: 24, height: 24, fontSize: 12 }}
+              onClick={() => onInfo(c)}
+              aria-label="Dettagli"
+            >
+              i
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+});
+
 function Curve({ cards }: { cards: CardDef[] }) {
   const counts = [0, 1, 2, 3, 4, 5, 6].map((c) => cards.filter((x) => (c === 6 ? x.cost >= 6 : x.cost === c)).length);
   const max = Math.max(1, ...counts);
@@ -122,11 +153,13 @@ export function DeckEditor({ deck, cards, mine, onSave, onCancel }: { deck: Deck
   const [name, setName] = useState(deck.name);
   const [list, setList] = useState<string[]>(deck.cards.filter((c) => cards.some((x) => x.code === c)));
   const byCode = new Map(cards.map((c) => [c.code, c]));
-  const picked = new Set(list);
-  const toggle = (c: CardDef) => {
-    if (picked.has(c.code)) setList(list.filter((x) => x !== c.code));
-    else if (list.length < CONFIG.deckSize) setList([...list, c.code]);
-  };
+  // Stabili fra un disegno e l'altro: scrivendo il nome del mazzo la griglia delle carte non si ridisegna.
+  const picked = useMemo(() => new Set(list), [list]);
+  const toggle = useCallback(
+    (c: CardDef) =>
+      setList((l) => (l.includes(c.code) ? l.filter((x) => x !== c.code) : l.length < CONFIG.deckSize ? [...l, c.code] : l)),
+    [],
+  );
   const deckCards = list.map((c) => byCode.get(c)!).filter(Boolean);
   const ok = list.length === CONFIG.deckSize;
   return (

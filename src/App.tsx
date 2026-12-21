@@ -4,9 +4,9 @@ import { fullCatalog, type Overrides } from './data/catalog';
 import { customFor, customRefs, dropCardRefs, mergeCustom, type MergeResult } from './data/custom';
 import { threatsWith, type ThreatOverrides } from './data/threatMods';
 import type { CardDef } from './engine/types';
-import { buildDb } from './engine/effects/compile';
+import { rememberCardNames } from './engine/effects/templates';
 import { validateDeck } from './engine/game';
-import { newMatch, type MatchRecord } from './engine/match';
+import { newMatch, prepareMatch, type MatchRecord } from './engine/match';
 import { CardsScreen, DeckList } from './ui/Decks';
 import { Home } from './ui/Home';
 // EDITOR e Guida stanno in file a parte, caricati quando servono (vedi ui/later.tsx).
@@ -84,6 +84,24 @@ export function App() {
     return () => clearTimeout(t);
   }, [notice]);
 
+  // C'è una partita da riprendere: appena l'app è ferma se ne compila il catalogo, così «Riprendi» parte subito.
+  useEffect(() => {
+    if (!record) return;
+    const go = () => {
+      try {
+        prepareMatch(record);
+      } catch {
+        /* se il catalogo salvato non va, se ne accorge la partita quando si apre */
+      }
+    };
+    if ('requestIdleCallback' in window) {
+      const id = window.requestIdleCallback(go, { timeout: 3000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const t = setTimeout(go, 1000);
+    return () => clearTimeout(t);
+  }, [record]);
+
   // Carte ufficiali con le modifiche + carte create (ricontrollate a ogni cambio).
   const full = useMemo(() => fullCatalog(overrides, customRaw), [overrides, customRaw]);
   const catalog = full.cards;
@@ -97,11 +115,14 @@ export function App() {
     saveThreatMods(m);
   };
   const deck = decks.find((d) => d.id === settings.deckId) ?? decks[0];
+  // I nomi delle carte create, per i testi degli effetti (come faceva prima la compilazione qui sotto, che non serve più).
+  useMemo(() => rememberCardNames(catalog), [catalog]);
   const deckError = useMemo(() => {
     if (!deck) return 'Crea un mazzo per giocare.';
-    const db = buildDb(catalog, threats);
-    return validateDeck(db, deck.cards);
-  }, [deck, catalog, threats]);
+    // Per controllare il mazzo basta sapere quali carte esistono: compilare gli effetti di tutto il catalogo
+    // (circa 40 ms all'avvio, di più sui telefoni) non serve.
+    return validateDeck({ cards: Object.fromEntries(catalog.map((c) => [c.code, c])) }, deck.cards);
+  }, [deck, catalog]);
 
   const updateDecks = (d: Deck[]) => {
     setDecks(d);

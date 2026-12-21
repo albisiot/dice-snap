@@ -5,7 +5,7 @@ import { cloneG } from './core';
 import { answersDecider, botDecider } from './deciders';
 import { buildDb } from './effects/compile';
 import { createGame, resolveTurn, startTurn } from './game';
-import { NeedChoice, type CardDef, type Choice, type Frame, type G, type Move, type Play, type Threat } from './types';
+import { NeedChoice, type CardDef, type Choice, type Db, type Frame, type G, type Move, type Play, type Threat } from './types';
 
 export const HUMAN = 0 as const;
 export const BOT = 1 as const;
@@ -33,15 +33,36 @@ export interface MatchRecord {
   createdAt: number;
 }
 
-export function newMatch(cards: CardDef[], threats: Threat[], playerDeck: string[], level: BotLevel, seed: number): MatchRecord {
+/**
+ * Il catalogo compilato di una partita, fatto una volta sola per la sua copia del catalogo. Prima lo rifacevano
+ * la scelta del mazzo del bot, la preparazione e il rigioco, ognuno per conto suo (circa 40 ms ogni volta, di più
+ * sui telefoni). La copia nella partita non si modifica mai, quindi basta ricordarlo per quella copia.
+ */
+const compiled = new WeakMap<CardDef[], { threats: Threat[]; db: Db }>();
+function dbFor(cards: CardDef[], threats: Threat[]): Db {
+  const hit = compiled.get(cards);
+  if (hit && hit.threats === threats) return hit.db;
   const db = buildDb(cards, threats);
+  compiled.set(cards, { threats, db });
+  return db;
+}
+
+/** Compila in anticipo il catalogo di una partita salvata (quando l'app è ferma): «Riprendi» lo trova già pronto. */
+export function prepareMatch(rec: MatchRecord) {
+  dbFor(rec.cards, rec.threats);
+}
+
+export function newMatch(cards: CardDef[], threats: Threat[], playerDeck: string[], level: BotLevel, seed: number): MatchRecord {
+  // Il mazzo del bot si sceglie già sulla copia del catalogo della partita: preparazione e rigioco la ritrovano compilata.
+  const own = structuredClone(cards);
+  const ownThreats = structuredClone(threats);
   return {
     version: 1,
     seed,
     level,
-    decks: [playerDeck.slice(), botDeckFor(db, playerDeck, seed)],
-    cards: structuredClone(cards),
-    threats: structuredClone(threats),
+    decks: [playerDeck.slice(), botDeckFor(dbFor(own, ownThreats), playerDeck, seed)],
+    cards: own,
+    threats: ownThreats,
     start: [],
     turns: [],
     createdAt: Date.now(),
@@ -50,7 +71,7 @@ export function newMatch(cards: CardDef[], threats: Threat[], playerDeck: string
 
 /** La preparazione della partita, con le tue scelte di inizio partita già date. */
 function setupGame(rec: MatchRecord): G {
-  const db = buildDb(rec.cards, rec.threats);
+  const db = dbFor(rec.cards, rec.threats);
   return createGame(db, { decks: rec.decks, seed: rec.seed }, [rec.start ? answersDecider(rec.start) : botDecider, botDecider]);
 }
 
