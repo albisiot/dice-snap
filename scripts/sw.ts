@@ -1,25 +1,54 @@
 // Service worker per giocare senza rete. Lo genera la build (plugin di Vite
 // qui sotto): conosce l'elenco esatto dei file del sito e un'impronta del loro
-// contenuto, così ogni pubblicazione sostituisce la copia salvata.
+// contenuto, così ogni pubblicazione sostituisce la copia salvata, scaricando
+// solo i file cambiati.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 
 /** Testo di sw.js. files: percorsi relativi alla cartella del sito; './'
- *  è la pagina stessa. */
-export function swSource(version: string, files: string[]): string {
+ *  è la pagina stessa. sums: l'impronta SHA-256 del contenuto dei file (la
+ *  pagina no), per riusare quelli rimasti uguali dalla versione precedente. */
+export function swSource(version: string, files: string[], sums: Record<string, string> = {}): string {
   return `// Generato dalla build di ALEA: non modificare a mano.
 const CACHE = ${JSON.stringify('alea-' + version)};
 const FILES = ${JSON.stringify(files)};
+const SUMS = ${JSON.stringify(sums)};
 const HOME = new URL('./', self.location).href;
 
+// Un file che una versione precedente ha già salvato, con la stessa impronta, si copia da lì:
+// a ogni pubblicazione si scarica solo quello che è cambiato. L'impronta si ricontrolla sul
+// contenuto salvato, quindi un file con lo stesso nome ma diverso arriva comunque dalla rete.
+async function saved(url, sum) {
+  if (!sum || !self.crypto || !self.crypto.subtle) return null;
+  const old = await caches.match(url, { ignoreVary: true });
+  if (!old || !old.ok) return null;
+  const digest = await self.crypto.subtle.digest('SHA-256', await old.clone().arrayBuffer());
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  return hex === sum ? old : null;
+}
+
+async function precache() {
+  const cache = await caches.open(CACHE);
+  try {
+    await Promise.all(FILES.map(async (f) => {
+      const url = new URL(f, self.location).href;
+      const kept = await saved(url, SUMS[f]).catch(() => null);
+      if (kept) return cache.put(url, kept);
+      const res = await fetch(new Request(url, { cache: 'reload' }));
+      if (!res.ok) throw new Error('File non arrivato: ' + f);
+      return cache.put(url, res);
+    }));
+  } catch (err) {
+    // O tutti i file o nessuno: una copia a metà non deve restare. Si riproverà alla prossima visita.
+    await caches.delete(CACHE);
+    throw err;
+  }
+}
+
 self.addEventListener('install', (e) => {
-  e.waitUntil(
-    caches.open(CACHE)
-      .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
-      .then(() => self.skipWaiting()),
-  );
+  e.waitUntil(precache().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -68,6 +97,8 @@ self.addEventListener('fetch', (e) => {
 `;
 }
 
+const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+
 function listFiles(dir: string, base = ''): string[] {
   let out: string[] = [];
   let names: string[];
@@ -104,26 +135,38 @@ export function serviceWorker(): Plugin {
     configResolved(c) {
       publicDir = c.publicDir;
     },
-    generateBundle(_opts, bundle) {
-      const hash = createHash('sha256');
-      const names = Object.keys(bundle).sort();
-      for (const name of names) {
-        const item = bundle[name];
-        hash.update(name);
-        hash.update(item.type === 'chunk' ? item.code : item.source);
-      }
-      const pub = publicDir ? listFiles(publicDir) : [];
-      for (const f of pub) {
-        hash.update(f);
-        hash.update(readFileSync(join(publicDir, f)));
-      }
-      const files = precacheList(names, pub);
-      hash.update(swSource('', files)); // anche il service worker stesso: se cambia, cambia versione
-      this.emitFile({
-        type: 'asset',
-        fileName: 'sw.js',
-        source: swSource(hash.digest('hex').slice(0, 12), files),
-      });
+    // order post: dopo le ultime modifiche di Vite ai file (per esempio i precaricamenti dentro
+    // index-*.js), così le impronte sono quelle dei file pubblicati.
+    generateBundle: {
+      order: 'post',
+      handler(_opts, bundle) {
+        const hash = createHash('sha256');
+        // Impronta di ogni file, che sw.js confronta con quella del file già salvato.
+        const sums: Record<string, string> = {};
+        const names = Object.keys(bundle).sort();
+        for (const name of names) {
+          const item = bundle[name];
+          const data = item.type === 'chunk' ? item.code : item.source;
+          hash.update(name);
+          hash.update(data);
+          sums[name] = sha256(data);
+        }
+        const pub = publicDir ? listFiles(publicDir) : [];
+        for (const f of pub) {
+          const data = readFileSync(join(publicDir, f));
+          hash.update(f);
+          hash.update(data);
+          sums[f] ??= sha256(data); // a parità di nome vince il file della build, come in dist
+        }
+        const files = precacheList(names, pub);
+        const fileSums = Object.fromEntries(files.filter((f) => f in sums).map((f) => [f, sums[f]]));
+        hash.update(swSource('', files, fileSums)); // anche il service worker stesso: se cambia, cambia versione
+        this.emitFile({
+          type: 'asset',
+          fileName: 'sw.js',
+          source: swSource(hash.digest('hex').slice(0, 12), files, fileSums),
+        });
+      },
     },
   };
 }

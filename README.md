@@ -282,6 +282,8 @@ crea il sito e lo pubblica. Nel repository su GitHub va attivato una volta:
 Il sito usa percorsi relativi (`base: './'`), quindi funziona con qualunque nome di repository.
 La build genera anche `sw.js` (plugin in `scripts/sw.ts`): salva tutti i file del sito per giocare senza rete e,
 a ogni pubblicazione, cambia versione da sola. La pagina si chiede prima alla rete, così un aggiornamento arriva subito.
+Nell'aggiornamento si scaricano solo i file cambiati: quelli con la stessa impronta del contenuto (SHA-256, scritta
+in `sw.js`) si copiano dalla versione già salvata.
 
 ## Come sono fatte le cose
 
