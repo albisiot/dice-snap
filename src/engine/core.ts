@@ -6,6 +6,8 @@ import { nextRandom } from './rng';
 import {
   FAMILIES,
   FAMILY_ABILITIES,
+  ABILITIES,
+  type Ability,
   type CardDef,
   type Chain,
   type Decider,
@@ -48,6 +50,9 @@ export function cloneG(g: G, opts: { quiet?: boolean; deciders?: [Decider, Decid
   // Le prove del bot dentro una ripetizione restano dentro la ripetizione (niente ripetizioni infinite).
   rt.repeating = g.rt.repeating;
   rt.resolving = g.rt.resolving;
+  // L'ultimo dado lanciato resta lo stesso; le prove del bot continuano con i loro dadi.
+  rt.roll = g.rt.roll;
+  if (g.rt.dice) rt.dice = { ...g.rt.dice };
   return { s, db: g.db, decide: opts.deciders ?? g.decide, rt };
 }
 
@@ -101,6 +106,41 @@ export function shuffleInPlace<T>(g: G, arr: T[]): T[] {
   return arr;
 }
 
+/**
+ * I dadi delle prove del bot: sei prove per ogni riga, una faccia diversa per ciascuna, così la media delle sei
+ * prove è quella di un dado vero. Righe diverse per il primo dado, il secondo… (due dadi non escono mai in coppia fissa).
+ */
+const TRIAL_FACES = [
+  [1, 2, 3, 4, 5, 6],
+  [3, 6, 1, 4, 5, 2],
+  [5, 1, 4, 2, 6, 3],
+  [2, 4, 6, 1, 3, 5],
+  [6, 3, 5, 2, 1, 4],
+];
+
+/** La faccia di un dado: dal caso della partita, oppure dalla tabella se è una prova del bot. */
+export function dieFace(g: G): number {
+  const d = g.rt.dice;
+  if (!d) return 1 + randInt(g, 6);
+  return TRIAL_FACES[d.n++ % TRIAL_FACES.length][d.i % 6];
+}
+
+/** Il risultato di un lancio: resta a disposizione dell'effetto in corso, va nel registro e avvisa le altre carte. */
+export function rolled(g: G, self: Unit, value: number, text = `lancia il dado: ${value}.`) {
+  g.rt.roll = value;
+  log(g, `{0} ${text}`, [self]);
+  emit(g, { type: 'rolled', unit: self, side: self.side, zone: self.zone, amount: value });
+  // Una reazione può aver lanciato un altro dado: per chi ha lanciato conta il suo.
+  g.rt.roll = value;
+}
+
+/** Lancia un dado e restituisce il risultato. */
+export function rollDie(g: G, self: Unit): number {
+  const v = dieFace(g);
+  rolled(g, self, v);
+  return v;
+}
+
 // ---------- Registro ----------
 
 export function log(g: G, text: string, refs?: Unit[], side?: Side) {
@@ -114,7 +154,7 @@ export function log(g: G, text: string, refs?: Unit[], side?: Side) {
 }
 
 /** Gli eventi che non si vedono sul tabellone (non servono alle animazioni dello svelamento). */
-const UNSEEN_EVS = new Set<Ev['type']>(['arrived', 'event_played', 'arrive_effect', 'turn_start', 'turn_end', 'game_end', 'touched', 'activated']);
+const UNSEEN_EVS = new Set<Ev['type']>(['threat_revealed', 'arrived', 'event_played', 'arrive_effect', 'turn_start', 'turn_end', 'game_end', 'touched', 'activated']);
 
 /** Tutto lo stato che un effetto può cambiare (per dire se ha fatto qualcosa, anche un segno che non si vede). */
 function fullSig(g: G): string {
@@ -367,16 +407,64 @@ export function threatFx(g: G, zone: number): ThreatFx | null {
   return (t && g.db.threatFx?.[t.id]) ?? null;
 }
 
+/** Di quanto un effetto ha cambiato un'abilità di una carta in gioco (0 se non è cambiata). */
+export const abilityMod = (u: Unit, a: Ability): number => u.data[`ab_${a}`] ?? 0;
+
+/** Un'abilità di una carta in gioco: quella scritta più i cambi fatti dagli effetti, sempre fra 1 e 10. */
+export function statOf(g: G, u: Unit, a: Ability): number {
+  const v = u.code ? g.db.cards[u.code]?.stats[a] : undefined;
+  return v === undefined ? 0 : Math.max(1, Math.min(10, v + abilityMod(u, a)));
+}
+
+/** Cambia un'abilità di una carta in gioco (finché resta in gioco). Restituisce di quanto è cambiata davvero. */
+export function changeAbility(g: G, u: Unit, a: Ability, delta: number): number {
+  if (!u.code || !inPlay(g, u)) return 0;
+  const old = statOf(g, u, a);
+  const d = Math.max(1, Math.min(10, old + delta)) - old;
+  if (d === 0) return 0;
+  // Si riparte dal valore che conta davvero: oltre il 10 (o sotto l'1) non si accumula niente.
+  u.data[`ab_${a}`] = old + d - g.db.cards[u.code].stats[a];
+  noteTouched(g, u.side, u.code, u);
+  return d;
+}
+
+/** L'abilità più alta di una carta (a pari merito la prima dell'elenco), con i cambi se è in gioco. */
+export function bestAbility(g: G, u: Unit): Ability | null {
+  if (!u.code || !g.db.cards[u.code]) return null;
+  return ABILITIES.reduce((best, a) => (statOf(g, u, a) > statOf(g, u, best) ? a : best), ABILITIES[0]);
+}
+
+/** Mentre si chiede a una carta se cambia l'affinità di un'altra: le sue condizioni guardano l'affinità normale (niente giri in tondo). */
+let affinityDepth = 0;
+
+/** Le carte in gioco che cambiano l'affinità: 0 non conta, 2 vale doppio, 1 normale. «Non conta» vince; due «doppio» non fanno ×4. */
+function affinityFx(g: G, u: Unit): number {
+  if (affinityDepth > 0) return 1;
+  affinityDepth++;
+  try {
+    let m = 1;
+    for (const p of g.s.units) {
+      const r = fxOf(g, p)?.affinity?.(g, p, u);
+      if (r === 0) return 0;
+      if (r === 2) m = 2;
+    }
+    return m;
+  } finally {
+    affinityDepth--;
+  }
+}
+
 export function affinityOf(g: G, u: Unit): number {
   if (!u.code || !g.s.revealed[u.zone]) return 0;
   const threat = g.s.threats[u.zone];
-  const stats = g.db.cards[u.code]?.stats;
-  if (!threat || !stats) return 0;
+  if (!threat || !g.db.cards[u.code]) return 0;
   const mult = threatFx(g, u.zone)?.affinityMult ?? 1;
   if (mult === 0) return 0;
   let n = 0;
-  for (const a of threat.abilities) if (stats[a] >= CONFIG.affinity.min) n += CONFIG.affinity.perAbility;
-  return Math.min(n, CONFIG.affinity.max) * mult;
+  for (const a of threat.abilities) if (statOf(g, u, a) >= CONFIG.affinity.min) n += CONFIG.affinity.perAbility;
+  if (n === 0) return 0;
+  const fx = affinityFx(g, u);
+  return Math.min(n, CONFIG.affinity.max) * (fx === 0 ? 0 : Math.max(mult, fx));
 }
 
 /** Presenza base: scritta + bonus permanenti + affinità (le carte a Presenza fissa usano solo la scritta). */
@@ -1156,9 +1244,9 @@ export function deliverHidden(g: G, ev: Ev) {
 }
 
 /** Una carta toccata da un effetto senza un evento suo (es. nel mazzo): conta per «se lo fai». */
-export function noteTouched(g: G, side: Side, code: string) {
+export function noteTouched(g: G, side: Side, code: string, unit?: Unit) {
   const rt = g.rt;
-  if (rt.trace && rt.depth === rt.traceDepth) rt.trace.push({ type: 'touched', side, code });
+  if (rt.trace && rt.depth === rt.traceDepth) rt.trace.push({ type: 'touched', side, code, ...(unit ? { unit } : {}) });
 }
 
 // ---------- Carte nel mazzo ----------

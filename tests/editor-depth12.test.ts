@@ -161,7 +161,9 @@ describe('EDITOR', () => {
       for (const o of d.options!) {
         for (const max of id === 'o_buff' ? [0] : [0, 5]) {
           const params: Record<string, string | number> = { amtOf: o.v, ...(id === 'o_buff' ? {} : { amtMax: max }) };
-          expect(validateEffects([e(id, params)]), `${id} ${o.v}`).toBeNull();
+          // Il risultato del dado si può usare solo dopo «Lancia un dado».
+          const list = o.v === 'roll' ? [e('roll'), { ...e(id, params), link: 'then' as const }] : [e(id, params)];
+          expect(validateEffects(list), `${id} ${o.v}`).toBeNull();
           const text = t.text({ ...defs, ...params });
           expect(text, `${id} ${o.v}`).not.toMatch(/undefined|NaN|7777|  |\.\./);
           if (o.v === 'count') expect(text, `${id} ${o.v}`).toContain('per ogni');

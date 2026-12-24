@@ -22,10 +22,13 @@ import {
   atRandom,
   canMoveInto,
   card,
+  bestAbility,
+  changeAbility,
   changePresence,
   changeSide,
   computeBoard,
   destroyZone,
+  dieFace,
   freezeTotal,
   discardFromDeck,
   discardFromHand,
@@ -51,6 +54,8 @@ import {
   putIntoPlay,
   rand,
   randInt,
+  rollDie,
+  rolled,
   shuffleInPlace,
   swapWithDeck,
   returnToHand,
@@ -68,8 +73,8 @@ import {
 } from '../core';
 import { CARDS } from '../../data/cards';
 import { THREATS } from '../../data/threats';
-import { W } from '../theme';
-import type { Ev, ForceMode, G, HandCard, Side, Unit, ZoneEffect } from '../types';
+import { ABILITY_NAMES, W } from '../theme';
+import { ABILITIES, type Ability, type Ev, type ForceMode, type G, type HandCard, type Side, type Unit, type ZoneEffect } from '../types';
 import {
   ACT_COUNTS,
   CARD_FILTERS,
@@ -4019,9 +4024,7 @@ const OTHER_TEMPLATES: TemplateDef[] = [
           );
           if (z !== undefined) addToken(g, self.side, z, 'Eco', presenceOf(g, self));
         } else if (mode === 'dice') {
-          const roll = 1 + Math.floor(rand(g) * 6);
-          log(g, `{0} lancia il dado: ${roll}.`, [self]);
-          if (roll >= 4) changePresence(g, self, presenceOf(g, self), self.side);
+          if (rollDie(g, self) >= 4) changePresence(g, self, presenceOf(g, self), self.side);
           else eliminate(g, self, null, true);
         } else if (mode === 'flip') changeSide(g, self, null);
       },
@@ -6841,7 +6844,169 @@ const LAST_TEMPLATES: TemplateDef[] = [
   },
 ];
 
-export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION_TEMPLATES, ...DECK_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES, ...MORE_OTHER_TEMPLATES, ...HIDDEN_TEMPLATES, ...RULE_TEMPLATES, ...LAST_TEMPLATES];
+// ---------- Il lancio del dado ----------
+
+/** Come si lancia: il testo sulla carta e il risultato più alto che può uscire. */
+const ROLL_HOW: Record<string, { label: string; text: string; max: number }> = {
+  one: { label: 'un dado', text: 'Lancia un dado', max: 6 },
+  best: { label: 'due dadi, conta il più alto', text: 'Lancia due dadi: conta il più alto', max: 6 },
+  worst: { label: 'due dadi, conta il più basso', text: 'Lancia due dadi: conta il più basso', max: 6 },
+  sum: { label: 'due dadi, si sommano', text: 'Lancia due dadi e somma i risultati', max: 12 },
+  again1: { label: 'un dado: se esce 1, si rilancia (una volta)', text: 'Lancia un dado (se esce 1, lo rilancia una volta)', max: 6 },
+  again3: { label: 'un dado: se esce 3 o meno, si rilancia (una volta)', text: 'Lancia un dado (se esce 3 o meno, lo rilancia una volta)', max: 6 },
+  ask: { label: 'un dado: puoi rilanciarlo una volta', text: 'Lancia un dado (puoi rilanciarlo una volta)', max: 6 },
+};
+
+/** Il risultato più alto di un effetto «Lancia un dado»; ripetuto più volte, i risultati si sommano. */
+export function rollMax(p: P): number {
+  return pickKey(p, 'each') && pickKey(p, 'each') !== 'none' ? Infinity : (ROLL_HOW[str(p, 'how')] ?? ROLL_HOW.one).max;
+}
+
+const ROLL_TEMPLATES: TemplateDef[] = [
+  {
+    id: 'roll',
+    moment: 'arrive',
+    label: 'Lancia un dado (gli effetti legati ne usano il risultato)',
+    params: [en('how', 'Come', Object.entries(ROLL_HOW).map(([v, x]) => ({ v, label: x.label })), 'one')],
+    text: (p) => `${(ROLL_HOW[str(p, 'how')] ?? ROLL_HOW.one).text}.`,
+    act: (p) => (g, self) => {
+      const how = str(p, 'how');
+      const a = dieFace(g);
+      if (how === 'best' || how === 'worst' || how === 'sum') {
+        const b = dieFace(g);
+        const v = how === 'sum' ? a + b : how === 'best' ? Math.max(a, b) : Math.min(a, b);
+        rolled(g, self, v, `lancia due dadi, ${a} e ${b}: ${how === 'sum' ? 'in tutto' : 'conta il'} ${v}.`);
+        return;
+      }
+      const again = (g2: G, s2: Unit) => {
+        const b = dieFace(g2);
+        rolled(g2, s2, b, `lancia il dado: ${a}. Lo rilancia: ${b}.`);
+      };
+      if (how === 'ask') {
+        const rest = g.rt.rest;
+        const idx = g.decide[self.side](
+          g,
+          self.side,
+          { title: `${self.name}: è uscito ${a}. Vuoi rilanciare?`, options: [{ label: `Tieni il ${a}` }, { label: 'Rilancia' }], optional: false },
+          (g2, i) => {
+            // Il bot guarda anche che cosa farebbero dopo gli effetti legati, con quel risultato.
+            const s2 = findUnit(g2, self.uid) ?? structuredClone(self);
+            if (i === 1) again(g2, s2);
+            else rolled(g2, s2, a);
+            rest?.(g2);
+          },
+        );
+        if (idx === 1) return again(g, self);
+      } else if (a <= (how === 'again1' ? 1 : how === 'again3' ? 3 : 0)) return again(g, self);
+      rolled(g, self, a);
+    },
+  },
+];
+
+// ---------- Affinità e abilità ----------
+
+const ABILITY_OPTS: [string, string][] = ABILITIES.map((a) => [a, ABILITY_NAMES[a]]);
+/** Quante abilità può chiedere al massimo un Imprevisto cambiato da un effetto. */
+const MAX_ASKED = 4;
+const AFF_WHO: Record<string, { label: string; text: string; test: (self: Unit, u: Unit) => boolean }> = {
+  self: { label: 'questa carta', text: 'di questa carta', test: (s, u) => u === s },
+  own_here: { label: 'le tue carte qui (anche questa)', text: 'delle tue carte qui', test: (s, u) => u.side === s.side && u.zone === s.zone },
+  own_all: { label: 'tutte le tue carte (anche questa)', text: 'di tutte le tue carte', test: (s, u) => u.side === s.side },
+  foe_here: { label: 'le carte avversarie qui', text: 'delle carte avversarie qui', test: (s, u) => u.side !== s.side && u.zone === s.zone },
+  foe_all: { label: 'tutte le carte avversarie', text: 'di tutte le carte avversarie', test: (s, u) => u.side !== s.side },
+};
+
+const AFFINITY_TEMPLATES: TemplateDef[] = [
+  {
+    id: 'ability',
+    moment: 'arrive',
+    label: `Cambia un'abilità (da ${CONFIG.affinity.min} in su vale per l'affinità)`,
+    params: [
+      en('target', 'A chi', [...TARGETS_OWN, ...targetOpts([...T_FOE_ONE, ...T_FOE_GROUP]), ...targetOpts(['all_here', 'all_any'])], 'own_random_here'),
+      en('ab', 'Quale abilità', o([...ABILITY_OPTS, ['asked', `ogni abilità chiesta dall'${W.threat} del suo rione`]]), 'str'),
+      en('dir', 'Più o meno', o([['up', 'in più'], ['down', 'in meno']])),
+      int('amount', 'Quanto', 1, 9, 3),
+    ],
+    text: (p) => {
+      const n = `${str(p, 'dir') === 'down' ? '−' : '+'}${num(p, 'amount')}`;
+      const who = a_(TL(p.target));
+      return str(p, 'ab') === 'asked'
+        ? `${n} ${who} in ogni abilità chiesta dall'${W.threat} ${/^(alle|a tutte|a \d)/.test(who) ? 'del loro' : 'del suo'} rione.`
+        : `${n} ${ABILITY_NAMES[str(p, 'ab') as Ability]} ${who}.`;
+    },
+    act: (p) => (g, self, ev) => {
+      const n = str(p, 'dir') === 'down' ? -num(p, 'amount') : num(p, 'amount');
+      const ab = str(p, 'ab');
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, _s, t) => {
+          // «Ogni abilità chiesta»: solo se l'Imprevisto del rione della carta è già scoperto.
+          const list = ab === 'asked' ? (g.s.revealed[t.zone] ? g.s.threats[t.zone].abilities : []) : [ab as Ability];
+          const done = list.flatMap((a) => {
+            const d = changeAbility(g, t, a, n);
+            return d ? [`${signed(d)} ${ABILITY_NAMES[a]}`] : [];
+          });
+          if (done.length) log(g, `{0}: ${done.join(', ')}.`, [t]);
+        },
+        "a quale carta cambiare l'abilità?",
+      );
+    },
+  },
+  {
+    id: 'threat_ask',
+    moment: 'arrive',
+    label: `Cambia le abilità chieste da un ${W.threat}`,
+    params: [
+      en('where', `Quale ${W.threat}`, o([['here', 'di questo rione (se è scoperto)'], ['other', 'di un altro rione a caso (fra gli scoperti)'], ['all', 'di ogni rione (fra gli scoperti)']])),
+      en('mode', 'Come', o([['add', `chiede anche questa abilità (al massimo ${MAX_ASKED} in tutto)`], ['only', 'chiede solo questa abilità'], ['drop', 'non chiede più questa abilità']])),
+      en('ab', 'Quale abilità', o([...ABILITY_OPTS, ['best', "l'abilità più alta di questa carta"]]), 'str'),
+    ],
+    text: (p) => {
+      const who = { here: `L'${W.threat} di questo rione`, other: `L'${W.threat} di un altro rione a caso (fra quelli scoperti)`, all: `Ogni ${W.threat} scoperto` }[str(p, 'where')]!;
+      const verb = { add: 'chiede anche', only: 'chiede solo', drop: 'non chiede più' }[str(p, 'mode')]!;
+      const ab = str(p, 'ab') === 'best' ? "l'abilità più alta di questa carta" : ABILITY_NAMES[str(p, 'ab') as Ability];
+      return `${who} ${verb} ${ab}${str(p, 'where') === 'here' ? ', se è scoperto' : ''}.`;
+    },
+    act: (p) => (g, self) => {
+      const ab = str(p, 'ab') === 'best' ? bestAbility(g, self) : (str(p, 'ab') as Ability);
+      if (!ab) return;
+      const mode = str(p, 'mode');
+      const next = (now: Ability[]): Ability[] =>
+        mode === 'only' ? [ab] : mode === 'drop' ? now.filter((a) => a !== ab) : now.includes(ab) || now.length >= MAX_ASKED ? now : [...now, ab];
+      const s = g.s;
+      const open = [0, 1, 2].filter((z) => s.revealed[z] && !s.zones[z].destroyed && next(s.threats[z].abilities).join() !== s.threats[z].abilities.join());
+      const where = str(p, 'where');
+      const other = where === 'other' ? atRandom(g, open.filter((z) => z !== self.zone)) : undefined;
+      for (const z of where === 'all' ? open : open.filter((z) => z === (where === 'other' ? other : self.zone))) {
+        // Una copia: l'Imprevisto del catalogo non cambia.
+        s.threats[z] = { ...s.threats[z], abilities: next(s.threats[z].abilities) };
+        const list = s.threats[z].abilities.map((a) => ABILITY_NAMES[a]).join(', ');
+        log(g, `L'${W.threat} del ${zoneName(z)} ora ${list ? `chiede: ${list}` : 'non chiede nessuna abilità'}.`);
+      }
+    },
+  },
+  {
+    id: 'o_affinity',
+    moment: 'ongoing',
+    label: "L'affinità vale doppio, o non conta",
+    params: [
+      en('who', 'Di chi', Object.entries(AFF_WHO).map(([v, x]) => ({ v, label: x.label })), 'own_here'),
+      en('mode', 'Come', o([['double', 'vale doppio'], ['none', 'non conta']])),
+    ],
+    text: (p) => {
+      const who = AFF_WHO[str(p, 'who')]?.text ?? '';
+      return str(p, 'mode') === 'none' ? `L'affinità ${who} non conta.` : `L'affinità ${who} vale doppio (fino a +${CONFIG.affinity.max * 2}).`;
+    },
+    build: (p) => ({
+      affinity: (_g, self, u) => (AFF_WHO[str(p, 'who')]?.test(self, u) ? (str(p, 'mode') === 'none' ? 0 : 2) : undefined),
+    }),
+  },
+];
+
+export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION_TEMPLATES, ...DECK_TEMPLATES, ...ONGOING_TEMPLATES, ...OTHER_TEMPLATES, ...MORE_OTHER_TEMPLATES, ...HIDDEN_TEMPLATES, ...RULE_TEMPLATES, ...LAST_TEMPLATES, ...ROLL_TEMPLATES, ...AFFINITY_TEMPLATES];
 
 // ---------- Filtri e condizione per tutti i modelli ----------
 
@@ -6913,7 +7078,7 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
   if (!key || key === 'always') return part;
   const ok = (g: G, u: Unit) => cond(g, u, key);
   const out: ZoneEffect = { ...part };
-  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'grantsMove', 'blocksEnter', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors', 'forces'] as const;
+  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'grantsMove', 'blocksEnter', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors', 'forces', 'affinity'] as const;
   for (const k of hooks) {
     const f = part[k] as ((...a: unknown[]) => unknown) | undefined;
     if (!f) continue;
@@ -6947,6 +7112,7 @@ const AMT_OF: [string, string][] = [
   ['prev_disc', `l'${W.pres} delle carte scartate dall'effetto prima`],
   ['prev_cost', "il Costo delle carte colpite dall'effetto prima"],
   ['elim_all', `l'${W.pres} scritta di tutte le carte eliminate`],
+  ['roll', 'il risultato del dado lanciato'],
 ];
 const AMT_TEXT: Record<string, string> = {
   self: `l'${W.pres} di questa carta`,
@@ -6956,6 +7122,7 @@ const AMT_TEXT: Record<string, string> = {
   prev_disc: `l'${W.pres} totale delle carte scartate`,
   prev_cost: 'il Costo totale delle carte colpite',
   elim_all: `l'${W.pres} scritta di tutte le carte eliminate in questa partita`,
+  roll: 'il risultato del dado',
 };
 /** Il parametro che diventa «X» in ogni modello che può usare l'Influenza di una carta. */
 const AMT_KEYS: Record<string, string> = { give: 'amount', take: 'amount', tokens: 'pres', hand_boost: 'amount', return_own: 'pres', deck_buff: 'n' };
@@ -6985,6 +7152,8 @@ export function amountOf(g: G, self: Unit, ev: Ev | undefined, src: string): num
     }
     case 'prev_cost':
       return g.rt.prev.reduce((a, h) => a + Math.max(0, g.db.cards[h.code]?.cost ?? 0), 0);
+    case 'roll':
+      return g.rt.roll ?? 0;
     case 'elim_all':
       return g.s.sides.reduce((a, sd) => a + sd.eliminated.reduce((b, c) => b + Math.max(0, g.db.cards[c]?.presence ?? 0), 0), 0);
   }
@@ -7088,7 +7257,13 @@ function enhance(t: TemplateDef) {
         const saved = g.rt.exclude;
         g.rt.exclude = undefined;
         try {
-          for (let i = 0; i < n; i++) a(g, self, ev);
+          let sum = 0;
+          for (let i = 0; i < n; i++) {
+            a(g, self, ev);
+            if (t.id === 'roll') sum += g.rt.roll ?? 0;
+          }
+          // Più lanci di seguito: il risultato è la somma.
+          if (t.id === 'roll' && n > 0) g.rt.roll = sum;
         } finally {
           g.rt.exclude = saved;
         }
@@ -7096,6 +7271,7 @@ function enhance(t: TemplateDef) {
     };
     t.text = (p) => {
       const s = withEach(text(p), pickKey(p, 'each'), num(p, 'eachMax'), !!t.perSide?.(p));
+      if (t.id === 'roll' && pickKey(p, 'each') !== 'none') return s.replace(/\.$/, ', e somma i risultati.');
       return hasTarget && str(p, 'eachDiff') === 'yes' && pickKey(p, 'each') !== 'none' ? s.replace(/\.$/, ', su carte sempre diverse.') : s;
     };
   }
@@ -7123,8 +7299,9 @@ TEMPLATE_LIST.forEach(enhance);
 
 /** La condizione di un effetto, con la seconda se c'è («a&b»). */
 export const condKey = (p: P) => {
-  const first = str(p, 'cond') === 'count_cmp' ? `cnt~${str(p, 'qk') || 'own_here'}~${str(p, 'qc') || 'ge'}~${num(p, 'qn')}` : str(p, 'cond');
-  return joinCond(first, p.cond2 === undefined ? undefined : str(p, 'cond2'), str(p, 'cj') === 'or');
+  const roll = (k: string) => (k === 'roll_in' ? `roll~${p.rmin ?? 5}~${p.rmax ?? 6}` : k);
+  const first = str(p, 'cond') === 'count_cmp' ? `cnt~${str(p, 'qk') || 'own_here'}~${str(p, 'qc') || 'ge'}~${num(p, 'qn')}` : roll(str(p, 'cond'));
+  return joinCond(first, p.cond2 === undefined ? undefined : roll(str(p, 'cond2')), str(p, 'cj') === 'or');
 };
 
 /**
@@ -7138,6 +7315,7 @@ function addSecondCond(t: TemplateDef) {
   const canBeAlways = first.options!.some((o) => o.v === 'always');
   const counted = first.options!.some((o) => o.v === 'count_cmp');
   const isCmp = (p: P) => str(p, 'cond') === 'count_cmp';
+  const isRoll = (p: P) => str(p, 'cond') === 'roll_in' || (str(p, 'cond') !== 'always' && p.cond2 !== undefined && str(p, 'cond2') === 'roll_in');
   t.params.splice(
     i + 1,
     0,
@@ -7160,8 +7338,14 @@ function addSecondCond(t: TemplateDef) {
       ...en('cj', 'Come si legano', o([['and', 'devono essere vere tutte e due'], ['or', 'basta che una sia vera (oppure)']]), 'and'),
       showIf: (p: P) => (!canBeAlways || str(p, 'cond') !== 'always') && p.cond2 !== undefined && str(p, 'cond2') !== 'always',
     },
+    ...(first.options!.some((o) => o.v === 'roll_in')
+      ? [
+          { ...int('rmin', 'Il dado dà da…', 1, 12, 5), showIf: isRoll },
+          { ...int('rmax', '…a', 1, 12, 6), showIf: isRoll },
+        ]
+      : []),
   );
-  const merged = (p: P): P => ((str(p, 'cond2') === 'always' || p.cond2 === undefined) && !isCmp(p) ? p : { ...p, cond: condKey(p) });
+  const merged = (p: P): P => ((str(p, 'cond2') === 'always' || p.cond2 === undefined) && !isCmp(p) && !isRoll(p) ? p : { ...p, cond: condKey(p) });
   const text = t.text;
   t.text = (p) => text(merged(p));
   if (t.act) {
@@ -7274,7 +7458,15 @@ export const TRIGGERS: Trigger[] = [
     test: (_g, s, e) => (e.type === 'hand_added' && e.side === s.side) || (e.type === 'returned' && !!e.unit?.code && e.unit.owner === s.side),
   },
   { v: 'own_play_else', label: "Quando giochi un'altra carta in un altro rione", test: (_g, s, e) => isPlay(e) && e.unit!.side === s.side && e.unit!.zone !== s.zone, filterable: true },
+  { v: 'threat_revealed', label: `Quando si scopre un ${W.threat}`, test: (_g, _s, e) => e.type === 'threat_revealed' },
+  { v: 'threat_here', label: `Quando si scopre l'${W.threat} di questo rione`, test: (_g, s, e) => e.type === 'threat_revealed' && e.zone === s.zone },
+  { v: 'own_roll', label: 'Quando lanci un dado', test: (_g, s, e) => e.type === 'rolled' && e.side === s.side },
+  { v: 'own_roll_6', label: 'Quando lanci un dado ed esce 6', test: (_g, s, e) => e.type === 'rolled' && e.side === s.side && e.amount === 6 },
+  { v: 'own_roll_1', label: 'Quando lanci un dado ed esce 1', test: (_g, s, e) => e.type === 'rolled' && e.side === s.side && e.amount === 1 },
+  { v: 'foe_roll', label: "Quando l'avversario lancia un dado", test: (_g, s, e) => e.type === 'rolled' && e.side !== s.side },
 ];
+/** Gli inneschi di un lancio: gli effetti possono usarne il risultato. */
+export const ROLL_TRIGGERS = ['own_roll', 'own_roll_6', 'own_roll_1', 'foe_roll'];
 
 /** L'etichetta dell'innesco con il filtro sulla carta: «Quando giochi un'altra carta con Costo 3 o meno qui». */
 export function triggerLabel(on: string, ef?: string, en?: number): string {
@@ -7296,7 +7488,7 @@ export function triggerLabel(on: string, ef?: string, en?: number): string {
 /** Le azioni che hanno senso a inizio partita, quando nessuna carta è in gioco: mano, mazzi, Dadi, Imprevisti. */
 /** I rioni in cui «Mette in gioco» può mettere una carta a inizio partita o alla pesca (la carta non ha ancora un rione). */
 export const GS_PLACE = ['random', 'center', 'zone0', 'zone2', 'weakest', 'all'];
-export const GS_ACTIONS = ['summon', 'create', 'draw', 'deck_add', 'deck_buff', 'deck_draw', 'deck_remove', 'deck_copy', 'deck_order', 'deck_xform', 'deck_values', 'charge_perm', 'reveal', 'mark_zone', 'herald', 'tag_draws', 'mark_deck'];
+export const GS_ACTIONS = ['summon', 'create', 'draw', 'deck_add', 'deck_buff', 'deck_draw', 'deck_remove', 'deck_copy', 'deck_order', 'deck_xform', 'deck_values', 'charge_perm', 'reveal', 'mark_zone', 'herald', 'tag_draws', 'mark_deck', 'roll'];
 /** Le azioni che possono scattare quando la carta viene pescata: quelle di inizio partita, più mani e Dadi. */
 export const DRAW_ACTIONS = [...GS_ACTIONS, 'hand_cost', 'hand_boost', 'hand_to_deck', 'discard_foe', 'charge_next', 'deck_swap', 'hand_text'];
 

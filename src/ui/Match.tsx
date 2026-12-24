@@ -908,7 +908,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               <h3 style={{ margin: 0 }}>{t.name}</h3>
               <div className="muted small">{t.place}</div>
               <p className="small" style={{ margin: '4px 0' }}>
-                Chiede: <b>{t.abilities.map((a) => ABILITY_NAMES[a]).join(', ')}</b>. Ogni carta qui con {CONFIG.affinity.min} o più in una di queste prende +{CONFIG.affinity.perAbility} (fino a +{CONFIG.affinity.max}).
+                Chiede: <b>{t.abilities.map((a) => ABILITY_NAMES[a]).join(', ') || 'nessuna abilità'}</b>. Ogni carta qui con {CONFIG.affinity.min} o più in una di queste prende +{CONFIG.affinity.perAbility} (fino a +{CONFIG.affinity.max}).
               </p>
               {rules.length ? (
                 <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
@@ -956,6 +956,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
             <BigCard
               card={card(detailUnit.code!)}
               threat={view.zones[detailUnit.zone].threat}
+              abil={detailUnit.abil}
               extra={
                 <div className="panel small" style={{ padding: 8 }}>
                   <div>

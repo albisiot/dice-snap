@@ -4,7 +4,7 @@ import { familyOf } from '../engine/core';
 import { cardTexts } from '../engine/effects/compile';
 import { cardName } from '../engine/effects/templates';
 import { ABILITY_NAMES, FACTION_ONE, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
-import { FAMILY_ABILITIES, FAMILIES, type CardDef, type Faction, type Rarity, type Threat } from '../engine/types';
+import { FAMILY_ABILITIES, FAMILIES, type Ability, type CardDef, type Faction, type Rarity, type Threat } from '../engine/types';
 import type { UnitView } from '../engine/view';
 import type { CardFx } from './revealFx';
 
@@ -391,7 +391,8 @@ export function EffectLines({ card }: { card: CardDef }) {
   );
 }
 
-export function BigCard({ card, threat, extra }: { card: CardDef; threat?: Threat | null; extra?: ReactNode }) {
+/** abil: di quanto gli effetti hanno cambiato le abilità di una carta in gioco. */
+export function BigCard({ card, threat, extra, abil = {} }: { card: CardDef; threat?: Threat | null; extra?: ReactNode; abil?: Partial<Record<Ability, number>> }) {
   const fam = familyOf(card.stats);
   const ev = card.kind === 'event';
   const req = new Set(threat?.abilities ?? []);
@@ -451,12 +452,19 @@ export function BigCard({ card, threat, extra }: { card: CardDef; threat?: Threa
             <b>
               {FAMILY_GLYPH[f]} {FAMILY_NAMES[f]}
             </b>
-            {FAMILY_ABILITIES[f].map((a) => (
-              <div key={a} className={`ab ${card.stats[a] >= 8 ? 'hi' : ''} ${req.has(a) ? 'req' : ''}`}>
-                <span>{ABILITY_NAMES[a]}</span>
-                <span>{card.stats[a]}</span>
-              </div>
-            ))}
+            {FAMILY_ABILITIES[f].map((a) => {
+              const d = abil[a] ?? 0;
+              const v = Math.max(1, Math.min(10, card.stats[a] + d));
+              return (
+                <div key={a} className={`ab ${v >= 8 ? 'hi' : ''} ${req.has(a) ? 'req' : ''}`}>
+                  <span>{ABILITY_NAMES[a]}</span>
+                  <span className={d > 0 ? 'more' : d < 0 ? 'less' : undefined} title={d ? `Scritta: ${card.stats[a]}` : undefined}>
+                    {d > 0 ? '▲ ' : d < 0 ? '▼ ' : ''}
+                    {v}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         ))}
       </div>

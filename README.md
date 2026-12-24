@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 297 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 306 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -221,6 +221,14 @@ in corso restano salvati sul dispositivo (localStorage).
   «Mette in gioco una carta» anche a inizio partita o alla pesca (in un rione a caso, preciso, il più debole o tutti);
   bersaglio «una tua carta a caso in un rione diverso da quello di quella carta»; sconto (o rincaro) solo sulla prima
   carta così che si gioca in ogni turno.
+- **Lancio del dado**: «Lancia un dado» in ogni momento (uno, due con il più alto, il più basso o la somma, rilancio
+  automatico, «puoi rilanciarlo una volta»). Gli effetti legati usano il risultato: come quantità, per fascia («se esce
+  5 o 6»), pari o dispari, una volta per ogni punto; «Altrimenti» vale se non è scattata nessuna fascia. Inneschi «Quando
+  lanci un dado» (anche solo con 6 o con 1) e «Quando l'avversario lancia un dado». Durante lo svelamento il risultato
+  si vede sulla carta. Il bot non prevede il lancio: prova più facce e fa la media.
+- **Affinità e abilità negli effetti**: cambiare un'abilità di una carta in gioco, o tutte quelle chieste dall'Imprevisto;
+  cambiare le abilità chieste da un Imprevisto; affinità che vale doppio o non conta; filtri «con/senza affinità»,
+  condizioni, conteggio dei punti di affinità; inneschi «Quando si scopre un Imprevisto» (o quello di questo rione).
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

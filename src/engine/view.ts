@@ -1,10 +1,10 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { card, computeBoard, findUnit, fxOf, handBonus, isFrontLine, other } from './core';
+import { abilityMod, card, computeBoard, findUnit, fxOf, handBonus, isFrontLine, other } from './core';
 import { isHiddenFor } from './deciders';
 import { canActivateNow, canMoveNow, activationCost, forcedModes, forcedZone, handCostAnywhere, seesFirst, zoneClosing } from './game';
-import type { ForceMode, G, LogLine, Move, Play, Result, Seen, Side, Threat, Unit } from './types';
+import { ABILITIES, type Ability, type ForceMode, type G, type LogLine, type Move, type Play, type Result, type Seen, type Side, type Threat, type Unit } from './types';
 
 export interface UnitView {
   uid: number;
@@ -32,6 +32,8 @@ export interface UnitView {
   textOf: string | null;
   /** Carta creata durante la partita. */
   created: boolean;
+  /** Le abilità cambiate dagli effetti: di quanto. */
+  abil: Partial<Record<Ability, number>>;
 }
 
 export interface ZoneView {
@@ -177,6 +179,7 @@ export function buildView(g: G, viewer: Side): SideView {
         extra: hidden ? [] : extraNames(g, u.extra ?? []),
         textOf: hidden || !u.text ? null : card(g, u.text).name,
         created: !hidden && !!u.data.created,
+        abil: hidden || !u.code ? {} : Object.fromEntries(ABILITIES.flatMap((a) => (abilityMod(u, a) ? [[a, abilityMod(u, a)]] : []))),
       });
     }
     const showThreat = s.revealed[z] || s.peeked[viewer][z] || s.phase === 'over';

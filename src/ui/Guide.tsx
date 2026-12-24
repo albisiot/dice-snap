@@ -71,6 +71,10 @@ export function Guide({ compact }: { compact?: boolean }) {
           spostate». La regola vale da quando l'{W.threat} si scopre; se il {W.zone} viene distrutto o perde gli effetti, non vale più. In
           partita tocca <b>⚑ regola</b> sotto l'{W.threat} per leggerla.
         </p>
+        <p>
+          Alcuni effetti cambiano le abilità di una carta in gioco, quelle chieste da un {W.threat}, o fanno valere doppio l'affinità. Nella
+          scheda di una carta in gioco le abilità cambiate hanno ▲ o ▼ e il numero che conta adesso.
+        </p>
       </Sec>
       <Sec title="Fine della partita">
         <ul>
@@ -239,6 +243,21 @@ export function Guide({ compact }: { compact?: boolean }) {
             La carta agisce senza essere in gioco: mentre è in mano o nel mazzo sente quello che succede (una tua carta eliminata, una
             carta giocata, la fine del turno o della partita) e può entrare in gioco, crescere o costare meno. Entra senza il suo
             «All'arrivo», se non dice il contrario.
+          </span>
+          <b>Lanciare un dado</b>
+          <span>
+            Esce un numero da 1 a 6, a caso, e gli effetti legati lo usano: «se esce 5 o 6…», oppure tanta {W.pres} quanto il risultato. Non
+            c'entra con i {W.dice} che spendi per giocare. «Puoi rilanciarlo una volta»: vedi il risultato e scegli se tenerlo.
+          </span>
+          <b>Abilità cambiata</b>
+          <span>
+            «+3 Forza» alza l'abilità di quella carta finché resta in gioco, sempre fra 1 e 10. Non dà {W.pres} da sola: serve se arriva a{' '}
+            {CONFIG.affinity.min} e l'{W.threat} del {W.zone} chiede quell'abilità.
+          </span>
+          <b>Con affinità / senza affinità</b>
+          <span>
+            Una carta ha affinità se in questo momento prende {W.pres} dall'{W.threat} del suo {W.zone}. In un {W.zone} con l'{W.threat} ancora
+            coperto non ce l'ha nessuna.
           </span>
           <b>Evento</b>
           <span>
@@ -527,6 +546,20 @@ export function Guide({ compact }: { compact?: boolean }) {
             preciso, quello dove hai meno {W.pres} o tutti). C'è il bersaglio «una tua carta a caso in un rione diverso da quello di quella carta».
             «Sconto (o rincaro) sulle carte da giocare» può valere solo per la prima carta così che si gioca in ogni turno: le altre pagano il
             Costo pieno.
+          </li>
+          <li>
+            <b>Lanciare un dado</b>: «Lancia un dado» si usa in ogni momento: un dado solo, due (il più alto, il più basso o la somma), con
+            rilancio automatico se esce poco, o con «puoi rilanciarlo una volta». Gli effetti dopo, legati con «Se lo fai», usano il
+            risultato: come quantità, con la condizione «se il dado lanciato dà certi numeri» (una per fascia; «Altrimenti» vale se non ne è
+            scattata nessuna), con pari e dispari o ripetendosi una volta per ogni punto. Inneschi: «Quando lanci un dado», anche solo se esce
+            6 o 1, e «Quando l'avversario lancia un dado». Il bot non sa che cosa uscirà: sceglie guardando la media dei risultati.
+          </li>
+          <li>
+            <b>Affinità e abilità</b>: «Cambia un'abilità» alza o abbassa una delle 12 abilità di carte in gioco, o tutte quelle chieste
+            dall'{W.threat} del loro {W.zone}; «Cambia le abilità chieste da un {W.threat}» ne aggiunge una (fino a 4), le sostituisce o ne toglie
+            una; «L'affinità vale doppio, o non conta» vale finché la carta è in gioco. Nuovi filtri «con affinità» e «senza affinità»,
+            condizioni «se questa carta ha (o non ha) affinità qui», conteggio «per ogni punto di affinità di questa carta», inneschi «Quando
+            si scopre un {W.threat}» e «Quando si scopre l'{W.threat} di questo {W.zone}» (chi è già in gioco quando si scopre).
           </li>
           <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,

@@ -115,16 +115,17 @@ export type TryResult =
 export function tryResolve(g: G, plays: Play[], acts: number[], answers: number[], bot: BotPlan, moves: Move[] = []): TryResult {
   const g2 = cloneG(g, { deciders: [answersDecider(answers), botDecider] });
   g2.rt.frames = [];
+  const frames = g2.rt.frames;
   const logFrom = g2.s.log.length;
   try {
     resolveTurn(g2, [plays, bot.plays], [acts, bot.acts], [moves, bot.moves ?? []]);
+    // Anche l'inizio del turno dopo si vede: pescate, Dadi, l'Imprevisto scoperto e gli effetti «A inizio turno»
+    // (anche loro possono chiedere una scelta).
+    if (g2.s.phase !== 'over') startTurn(g2);
   } catch (e) {
     if (e instanceof NeedChoice) return { ok: false, choice: e.choice };
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
-  const frames = g2.rt.frames;
-  // Anche l'inizio del turno dopo si vede: pescate, Dadi, l'Imprevisto scoperto e gli effetti «A inizio turno».
-  if (g2.s.phase !== 'over') startTurn(g2);
   g2.rt.frames = null;
   g2.decide = [botDecider, botDecider];
   return { ok: true, g: g2, frames, logFrom };

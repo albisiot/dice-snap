@@ -1,7 +1,7 @@
 // Chi decide le scelte dentro gli effetti, e il punteggio del tabellone usato dal bot.
 import { CONFIG } from './config';
 import { cloneG, computeBoard, fxOf, other } from './core';
-import { NeedChoice, type Decider, type G, type Side, type Unit } from './types';
+import { NeedChoice, type Decider, type DiceTrial, type G, type Side, type Unit } from './types';
 
 /** Una carta è coperta per chi guarda se un effetto attivo la nasconde (fino alla fine della partita). */
 export function isHiddenFor(g: G, u: Unit, viewer: Side): boolean {
@@ -47,18 +47,38 @@ export function scoreFor(g: G, side: Side): number {
   return score;
 }
 
+/** Tutte e sei le facce, oppure solo due opposte (2 e 5): meno precise, ma tre volte più veloci. */
+export const ALL_FACES: readonly number[] = [0, 1, 2, 3, 4, 5];
+export const TWO_FACES: readonly number[] = [1, 4];
+
+/**
+ * Il punteggio di una prova del bot. Il bot non può sapere in anticipo che cosa uscirà da un dado: se nella prova
+ * se ne lancia uno, la prova si rifà con altre facce e conta la media.
+ */
+export function overDice(trial: (dice: DiceTrial) => number, faces = ALL_FACES): number {
+  const first: DiceTrial = { i: faces[0], n: 0 };
+  let sum = trial(first);
+  if (first.n === 0) return sum;
+  for (const i of faces.slice(1)) sum += trial({ i, n: 0 });
+  return sum / faces.length;
+}
+
 /** Il bot prova ogni opzione su una copia della partita e tiene quella che migliora di più il suo punteggio. */
 export const botDecider: Decider = (g, side, choice, apply) => {
   let best = choice.optional ? -1 : 0;
   let bestScore = choice.optional ? scoreFor(g, side) : -Infinity;
   for (let i = 0; i < choice.options.length; i++) {
-    const g2 = cloneG(g, { quiet: true, deciders: [botDecider, botDecider] });
+    let sc: number;
     try {
-      apply(g2, i);
+      sc = overDice((dice) => {
+        const g2 = cloneG(g, { quiet: true, deciders: [botDecider, botDecider] });
+        g2.rt.dice = dice;
+        apply(g2, i);
+        return scoreFor(g2, side);
+      });
     } catch {
       continue;
     }
-    const sc = scoreFor(g2, side);
     if (sc > bestScore + 1e-9) {
       bestScore = sc;
       best = i;

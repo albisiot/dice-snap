@@ -1,5 +1,6 @@
 // Che cosa è cambiato fra due fotogrammi dello svelamento, per mostrarlo con un'animazione diversa per ogni tipo di effetto.
-import type { Frame, FrameEv, Side, State } from '../engine/types';
+import { ABILITY_SHORT } from '../engine/theme';
+import { ABILITIES, type Frame, type FrameEv, type Side, type State } from '../engine/types';
 import type { HandView, SideView, UnitView } from '../engine/view';
 
 /** I tipi di cambiamento: ognuno ha il suo segno e la sua animazione (vedi styles.css, «effetti dello svelamento»). */
@@ -16,6 +17,8 @@ export type FxKind =
   | 'mute'
   | 'swap'
   | 'morph'
+  | 'die'
+  | 'abil'
   | 'nothing'
   | 'draw'
   | 'cost'
@@ -155,6 +158,18 @@ export const FX_SIGNS: {
     help: 'la carta cambia colore e ondeggia',
   },
   {
+    k: 'die',
+    icon: '🎲 N',
+    name: 'Dado lanciato',
+    help: 'la carta si scuote come un dado e mostra il risultato che conta',
+  },
+  {
+    k: 'abil',
+    icon: 'FOR +N',
+    name: 'Abilità cambiata',
+    help: 'un’abilità della carta è salita o scesa («ABIL» se sono più d’una): se arriva a 8 e l’Imprevisto del rione la chiede, la carta prende anche l’affinità',
+  },
+  {
     k: 'draw',
     icon: '+',
     name: 'Carta in mano',
@@ -224,6 +239,9 @@ const countOf = (list: string[]) => {
   return m;
 };
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Il risultato dell'ultimo dado lanciato da quella carta in questo passo, se ne ha lanciato uno. */
+const rolledBy = (evs: FrameEv[], uid: number) => evs.filter((e) => e.type === 'rolled' && e.uid === uid).at(-1)?.amount;
 
 /** Il mazzo di `side` toccato da un effetto: carte aggiunte, tolte senza finire in una mano o in gioco, potenziate, rimescolate. */
 function deckTouched(ps: State, ns: State, side: Side): boolean {
@@ -313,9 +331,22 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
         kinds.push(d > 0 ? 'up' : 'down');
         f.badges.push({ k: d > 0 ? 'up' : 'down', t: sign(d) });
       }
+      // Più abilità cambiate insieme: un segno solo per quantità, o non ci starebbero.
+      const abil = new Map<number, string[]>();
+      for (const a of ABILITIES) {
+        const d = (u.abil[a] ?? 0) - (p.abil[a] ?? 0);
+        if (d) abil.set(d, [...(abil.get(d) ?? []), ABILITY_SHORT[a]]);
+      }
+      for (const [d, names] of abil) f.badges.push({ k: 'abil', t: `${names.length > 1 ? 'ABIL' : names[0]} ${sign(d)}` });
+    }
+    // Il dado lanciato da questa carta: il risultato va davanti a quello che ne segue.
+    const die = u.hidden ? undefined : rolledBy(es, uid);
+    if (die !== undefined) {
+      kinds.push('die');
+      f.badges.unshift({ k: 'die', t: `🎲 ${die}` });
     }
     // Una sola animazione per carta: la più importante.
-    const order: FxKind[] = ['move', 'swap', 'morph', 'new', 'played', 'mute', 'down', 'up'];
+    const order: FxKind[] = ['move', 'swap', 'morph', 'new', 'played', 'mute', 'down', 'up', 'die'];
     f.main = order.find((k) => kinds.includes(k)) ?? null;
   }
 
@@ -334,7 +365,8 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
       morph: '✧ Si unisce',
       gone: 'Esce',
     }[k as 'elim'];
-    ghosts.push({ u: p, fx: { main: k, src: false, badges: [{ k, t }] } });
+    const die = p.hidden ? undefined : rolledBy(es, uid);
+    ghosts.push({ u: p, fx: { main: k, src: false, badges: [...(die === undefined ? [] : [{ k: 'die' as FxKind, t: `🎲 ${die}` }]), { k, t }] } });
   }
 
   // La carta che fa l'effetto: un anello del colore del suo momento; grigio se non ha fatto niente.
@@ -440,13 +472,16 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
   const zones = new Set<number>();
   view.zones.forEach((z, i) => {
     const p = prevView.zones[i];
-    if (z.threat?.name !== p.threat?.name || z.revealed !== p.revealed || z.peeked !== p.peeked || z.destroyed !== p.destroyed || z.silenced !== p.silenced)
+    if (z.threat?.name !== p.threat?.name || z.threat?.abilities.join() !== p.threat?.abilities.join() || z.revealed !== p.revealed || z.peeked !== p.peeked || z.destroyed !== p.destroyed || z.silenced !== p.silenced)
       zones.add(i);
   });
 
   // I segni sulla carta che fa l'effetto (non su una carta coperta dell'avversario: direbbero che cosa fa).
   const srcBadges: FxBadge[] = [];
   if (fx?.did) {
+    // Un Evento che lancia un dado: il risultato si vede su di lui.
+    const die = srcEvent ? rolledBy(evs, fx.uid) : undefined;
+    if (die !== undefined) srcBadges.push({ k: 'die', t: `🎲 ${die}` });
     if (fx.moment === 'objective') srcBadges.push({ k: 'goal', t: '★ Obiettivo' });
     if (seen > 0) srcBadges.push({ k: 'seen', t: `👁 Visti +${seen}` });
     if (spied > 0) srcBadges.push({ k: 'seen', t: '👁 Spiata' });

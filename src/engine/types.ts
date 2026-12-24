@@ -419,7 +419,11 @@ export type EvType =
   /** Due carte si uniscono: unit è quella che resta, other quella che si unisce a lei. */
   | 'fused'
   /** Il testo di una carta in gioco è cambiato (sostituito, tolto o con un testo in più): lo sente solo il suo testo stampato. */
-  | 'text_changed';
+  | 'text_changed'
+  /** Una carta ha lanciato un dado: amount è il risultato che conta. */
+  | 'rolled'
+  /** Si è scoperto l'Imprevisto di un rione (zone), all'inizio di un turno. */
+  | 'threat_revealed';
 
 export interface Ev {
   type: EvType;
@@ -522,6 +526,8 @@ export interface ZoneEffect {
   splitTotal?: boolean;
   /** «Sempre»: nessuno può aggiungere carte alla propria mano, tranne pescandole dai mazzi. */
   handLock?: boolean;
+  /** «Sempre»: l'affinità di quella carta non conta (0) o vale doppio (2). */
+  affinity?(g: G, self: Unit, unit: Unit): 0 | 2 | undefined;
   /** Raddoppia gli aumenti di Influenza di questa carta o delle tue altre carte, o le riduzioni alle carte avversarie. */
   amplify?: 'self_gain' | 'own_gain' | 'foe_loss';
 }
@@ -607,6 +613,12 @@ export interface Runtime {
   reviveDepth?: number;
   /** «Su carte sempre diverse»: le carte già colpite dalle ripetizioni di questo effetto. */
   exclude?: Set<number>;
+  /** Il risultato dell'ultimo dado lanciato dall'effetto in corso (o dal lancio a cui si reagisce). */
+  roll?: number;
+  /** Nelle prove del bot: i dadi non vengono dal caso della partita (li conoscerebbe in anticipo) ma da una tabella; i è la prova, n i dadi già lanciati. */
+  dice?: DiceTrial;
+  /** Quello che resta da fare dopo l'effetto in corso, negli effetti legati: serve al bot per decidere se rilanciare. */
+  rest?: (g: G) => void;
   /** Vero mentre si risolve il turno (dallo svelamento alla fine del turno): una carta che arriva in mano ora si gioca dal turno dopo. */
   resolving?: boolean;
   /** Mentre si registra lo svelamento: gli eventi dall'ultimo fotogramma, gli effetti in corso e lo stato dell'ultimo fotogramma. */
@@ -621,6 +633,12 @@ export interface Runtime {
   lastHint?: string;
   /** Che cosa sta succedendo (la scritta per un fotogramma che non è il passo di un effetto). */
   ctx?: string;
+}
+
+/** Una prova del bot con i dadi: quale delle sei prove è, e quanti dadi ha già lanciato. */
+export interface DiceTrial {
+  i: number;
+  n: number;
 }
 
 export interface PrevHit {

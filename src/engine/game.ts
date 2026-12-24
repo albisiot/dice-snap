@@ -206,6 +206,8 @@ export function startTurn(g: G) {
   if (s.turn <= CONFIG.zones) {
     threatFx(g, s.turn - 1)?.revealed?.(g, s.turn - 1);
     frameIfChanged(g, `${W.threat} nel ${zoneName(s.turn - 1)}: ${s.threats[s.turn - 1].name}`);
+    // Le carte che reagiscono: «Quando si scopre un Imprevisto».
+    emit(g, { type: 'threat_revealed', zone: s.turn - 1 });
   }
   for (const u of s.units.slice()) {
     if (u.arrivedTurn < s.turn && inPlay(g, u)) fxOf(g, u)?.startTurn?.(g, u);

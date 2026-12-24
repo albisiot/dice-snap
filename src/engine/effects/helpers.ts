@@ -1,6 +1,7 @@
 // Mattoni comuni ai modelli di effetto: bersagli, condizioni, conteggi e scelte.
 import { CONFIG } from '../config';
 import {
+  affinityOf,
   baseLeaders,
   baseOf,
   baseTotals,
@@ -545,6 +546,8 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'moved_turn', label: 'spostate in questo turno' },
   { v: 'play_nth', label: 'giocata per N-esima in questo turno (N = 1 è la prima)' },
   { v: 'discounted', label: 'giocate pagando meno del loro Costo scritto' },
+  { v: 'affine', label: `con affinità (con l'${W.threat} del loro rione)` },
+  { v: 'plain', label: `senza affinità (con l'${W.threat} del loro rione)` },
   { v: 'named', label: 'con il nome di una carta precisa (scegli sotto)' },
   { v: 'team_of', label: 'della squadra di una carta precisa (scegli sotto)' },
 ];
@@ -629,6 +632,10 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return plural ? `giocate per ${ordinalF(n)} in questo turno` : `che è la ${ordinalF(n)} giocata in questo turno`;
     case 'discounted':
       return plural ? 'pagate meno del loro Costo scritto' : 'pagata meno del suo Costo scritto';
+    case 'affine':
+      return 'con affinità';
+    case 'plain':
+      return 'senza affinità';
     case 'no_fx':
       return 'senza effetto';
     case 'event':
@@ -695,6 +702,7 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
     fx.playLimit ||
     fx.freePlay ||
     fx.anchors ||
+    fx.affinity ||
     fx.fixed
   );
 }
@@ -743,6 +751,10 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
     case 'discounted':
       // Pagata meno del Costo scritto (anche gli Eventi ricordano quanto sono costati).
       return !!u.code && u.data.cost !== undefined && u.data.cost < card(g, u.code).cost;
+    case 'affine':
+      return affinityOf(g, u) > 0;
+    case 'plain':
+      return !!u.code && affinityOf(g, u) === 0;
     case 'no_fx':
       return !u.code || u.silenced || !card(g, u.code).effects.some((e) => e.template !== 'none');
     case 'created':
@@ -877,6 +889,8 @@ export const CONDITIONS: Opt[] = [
   { v: 'back_line', label: 'se è in seconda linea' },
   { v: 'is_created', label: 'se è una carta creata' },
   { v: 'self_boosted', label: `se ha più ${W.pres} di quella scritta` },
+  { v: 'self_affine', label: 'se questa carta ha affinità qui' },
+  { v: 'self_plain', label: 'se questa carta non ha affinità qui' },
   { v: 'hand_full', label: 'se hai la mano piena' },
   { v: 'hand_empty', label: 'se non hai carte in mano' },
   { v: 'hand_max1', label: 'se hai al massimo una carta in mano' },
@@ -898,6 +912,9 @@ export const CONDITIONS: Opt[] = [
   { v: 'prev_cheap', label: 'se la carta colpita costa 2 o meno' },
   { v: 'prev_strong', label: `se la carta colpita ha ${W.pres} scritta 4 o più` },
   { v: 'prev_weaker', label: `se questa carta ha più ${W.pres} della carta colpita` },
+  { v: 'roll_in', label: 'se il dado lanciato dà certi numeri (scegli sotto)' },
+  { v: 'roll_even', label: 'se esce un numero pari' },
+  { v: 'roll_odd', label: 'se esce un numero dispari' },
   { v: 'turn_even', label: 'nei turni pari' },
   { v: 'turn_odd', label: 'nei turni dispari' },
   { v: 'not_new', label: 'se non è arrivata in questo turno' },
@@ -928,7 +945,16 @@ export const CONDITIONS: Opt[] = [
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
 
-const oneLabel = (key: string) => (key.startsWith('cnt~') ? cmpLabel(key) : (CONDITIONS.find((c) => c.v === key)?.label ?? key));
+const oneLabel = (key: string) =>
+  key.startsWith('cnt~') ? cmpLabel(key) : key.startsWith('roll~') ? rollLabel(key) : (CONDITIONS.find((c) => c.v === key)?.label ?? key);
+
+/** «roll~5~6» → «se esce 5 o 6»; «roll~1~4» → «se esce da 1 a 4»; «roll~6~6» → «se esce 6». */
+function rollLabel(key: string): string {
+  const [, a, b] = key.split('~').map(Number);
+  return a === b ? `se esce ${a}` : b === a + 1 ? `se esce ${a} o ${b}` : `se esce da ${a} a ${b}`;
+}
+/** Condizioni sul dado lanciato: valgono dopo «Lancia un dado», o reagendo a un lancio. */
+export const isRollKey = (k: string) => k.startsWith('roll') || k.startsWith('cnt~roll~');
 
 /** I conteggi che una condizione può confrontare con un numero, con il nome al plurale («le tue altre carte qui»). */
 export const CMP_COUNTS: (Opt & { one?: boolean })[] = [
@@ -954,10 +980,12 @@ export const CMP_COUNTS: (Opt & { one?: boolean })[] = [
   { v: 'own_moves', label: 'le volte che una tua carta è stata spostata' },
   { v: 'leftover', label: `i ${W.dice} che ti sono avanzati` },
   { v: 'dice', label: `i ${W.dice} che hai in questo turno` },
+  { v: 'affinity_self', label: 'i punti di affinità di questa carta' },
   { v: 'cost_here', label: 'il Costo totale delle tue altre carte qui', one: true },
   { v: 'cost_any', label: 'il Costo totale delle tue altre carte in gioco', one: true },
   { v: 'prev_cost', label: "il Costo della carta colpita dall'effetto prima", one: true },
   { v: 'prev_pres', label: `l'${W.pres} scritta della carta colpita dall'effetto prima`, one: true },
+  { v: 'roll', label: 'il risultato del dado lanciato', one: true },
 ];
 /** Condizioni sulla carta colpita dall'effetto prima: valgono solo in un effetto legato con «Se lo fai». */
 export const isPrevKey = (k: string) => k.startsWith('prev_') || k.startsWith('cnt~prev_');
@@ -986,9 +1014,11 @@ export function condLabel(key: string): string {
   if (!key.includes('&')) return oneLabel(key);
   const labels = key.split('&').map((k) => ({ k, l: oneLabel(k) }));
   const time = labels.filter((x) => !x.l.startsWith('se ')).map((x) => x.l);
+  // Prima «se la carta colpita…» e «se esce 6», che continuano l'effetto prima.
+  const first = (k: string) => Number(isPrevKey(k) || isRollKey(k));
   const ifs = labels
     .filter((x) => x.l.startsWith('se '))
-    .sort((a, b) => Number(isPrevKey(b.k)) - Number(isPrevKey(a.k)))
+    .sort((a, b) => first(b.k) - first(a.k))
     .map((x) => x.l);
   return [time.join(' e '), ifs.join(' e ')].filter(Boolean).join(', ');
 }
@@ -1010,6 +1040,7 @@ const OPPOSITE: [string, string][] = [
   ['center', 'edge'],
   ['leading_more', 'trailing'],
   ['front_line', 'back_line'],
+  ['self_affine', 'self_plain'],
   ['hand_full', 'hand_empty'],
   ['hand_full', 'hand_max1'],
   ['leftover', 'spent_all'],
@@ -1017,6 +1048,7 @@ const OPPOSITE: [string, string][] = [
   ['played_alone', 'played_2'],
   ['played_2', 'played_3'],
   ['turn_even', 'turn_odd'],
+  ['roll_even', 'roll_odd'],
   ['prev_foe', 'prev_own'],
   ['prev_costly', 'prev_cheap'],
   ['played_last_none', 'played_last_any'],
@@ -1052,7 +1084,17 @@ export function cond(g: G, self: Unit, key: string): boolean {
     if (k.startsWith('prev_') && !g.rt.prev.some((h) => h.code && g.db.cards[h.code])) return false;
     const v = count(g, self, k);
     const n = Number(nn) || 0;
+    // Senza un dado lanciato, le condizioni sul suo risultato non valgono.
+    if (k === 'roll' && g.rt.roll === undefined) return false;
     return c === 'le' ? v <= n : c === 'eq' ? v === n : v >= n;
+  }
+  if (isRollKey(key)) {
+    const v = g.rt.roll;
+    if (v === undefined) return false;
+    if (key === 'roll_even') return v % 2 === 0;
+    if (key === 'roll_odd') return v % 2 === 1;
+    const [, a, b] = key.split('~').map(Number);
+    return v >= a && v <= b;
   }
   const s = g.s;
   const mine = self.side;
@@ -1134,6 +1176,10 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return !!self.data.created;
     case 'self_boosted':
       return s.units.includes(self) && baseOf(g, self) > self.base;
+    case 'self_affine':
+      return s.units.includes(self) && affinityOf(g, self) > 0;
+    case 'self_plain':
+      return s.units.includes(self) && affinityOf(g, self) === 0;
     case 'hand_full':
       return s.sides[mine].hand.length >= CONFIG.handLimit;
     case 'hand_empty':
@@ -1330,6 +1376,7 @@ export const COUNTS: Opt[] = [
   { v: 'deck_top_cost', label: 'punto di Costo della carta in cima al tuo mazzo' },
   { v: 'movable_played', label: 'carta Spostabile che hai giocato in questa partita' },
   { v: 'cost_any', label: 'punto di Costo delle altre tue carte in gioco' },
+  { v: 'affinity_self', label: 'punto di affinità di questa carta' },
   { v: 'pick', label: 'carta scelta da te (di chi, dove e con quale filtro: scegli sotto)' },
 ];
 
@@ -1432,8 +1479,8 @@ function pickCount(g: G, self: Unit, key: string): number {
   return c;
 }
 
-/** I conteggi delle azioni: quelli di sempre più le carte colpite dall'effetto prima («se lo fai»). */
-export const ACT_COUNTS: Opt[] = [...COUNTS, { v: 'prev_hits', label: "carta colpita dall'effetto prima" }];
+/** I conteggi delle azioni: quelli di sempre più le carte colpite dall'effetto prima («se lo fai») e il dado lanciato. */
+export const ACT_COUNTS: Opt[] = [...COUNTS, { v: 'prev_hits', label: "carta colpita dall'effetto prima" }, { v: 'roll', label: 'punto uscito sul dado lanciato' }];
 
 export function countLabel(key: string): string {
   if (key.startsWith('pick~')) return pickLabel(key);
@@ -1479,6 +1526,8 @@ export function count(g: G, self: Unit, key: string): number {
     }
     case 'movable_played':
       return s.sides[mine].movablePlayed ?? 0;
+    case 'affinity_self':
+      return s.units.includes(self) ? affinityOf(g, self) : 0;
     case 'foe_elim':
       return s.sides[mine].foesEliminated;
     case 'discard':
@@ -1581,6 +1630,8 @@ export function count(g: G, self: Unit, key: string): number {
       return s.sides[mine].discarded;
     case 'prev_hits':
       return g.rt.hits;
+    case 'roll':
+      return g.rt.roll ?? 0;
     case 'spent_all_turns':
       return s.sides[mine].spentAllTurns ?? 0;
     case 'leftover_turns':

@@ -2,10 +2,10 @@
 // tiene la giocata che migliora di più il punteggio e ripete finché ci sono Dadi.
 import { CONFIG } from './config';
 import { canMoveInto, card, cloneG, computeBoard, other } from './core';
-import { botDecider, scoreFor } from './deciders';
+import { ALL_FACES, botDecider, overDice, scoreFor, TWO_FACES } from './deciders';
 import { canActivateNow, canMoveNow, playTurn, resolveTurn, seesFirst, validatePlays } from './game';
 import { hashSeed, makeRng } from './rng';
-import type { Db, G, Move, Play, Rarity, Side } from './types';
+import type { Db, DiceTrial, G, Move, Play, Rarity, Side } from './types';
 
 export type BotLevel = 'easy' | 'normal' | 'hard';
 
@@ -51,8 +51,14 @@ function expectedFoePlays(g: G, side: Side): Play[] {
   return plays;
 }
 
-function simulate(g: G, side: Side, plays: Play[], acts: number[], foe: FoePlan, moves: Move[] = []): number {
+/** Quanto vale una giocata; se fa lanciare dei dadi, la media su facce diverse (il bot non sa che cosa uscirà). */
+function simulate(g: G, side: Side, plays: Play[], acts: number[], foe: FoePlan, moves: Move[] = [], faces = ALL_FACES): number {
+  return overDice((dice) => simulateOnce(g, side, plays, acts, foe, moves, dice), faces);
+}
+
+function simulateOnce(g: G, side: Side, plays: Play[], acts: number[], foe: FoePlan, moves: Move[], dice: DiceTrial): number {
   const g2 = cloneG(g, { quiet: true, deciders: [botDecider, botDecider] });
+  g2.rt.dice = dice;
   const fa = foe.acts ?? [];
   const fm = foe.moves ?? [];
   const both: [Play[], Play[]] = side === 0 ? [plays, foe.plays] : [foe.plays, plays];
@@ -74,11 +80,11 @@ function simulate(g: G, side: Side, plays: Play[], acts: number[], foe: FoePlan,
   return scoreFor(g2, side) + 0.02 * g2.s.sides[side].spent + marked;
 }
 
-function greedy(g: G, side: Side, foePlays: FoePlan): BotPlan {
+function greedy(g: G, side: Side, foePlays: FoePlan, faces = ALL_FACES): BotPlan {
   const plays: Play[] = [];
   const acts: number[] = [];
   const moves: Move[] = [];
-  let best = simulate(g, side, plays, acts, foePlays);
+  let best = simulate(g, side, plays, acts, foePlays, moves, faces);
 
   // Prima gli spostamenti delle carte «Spostabili»: si fanno prima di tutto il resto.
   for (const u of g.s.units) {
@@ -88,7 +94,7 @@ function greedy(g: G, side: Side, foePlays: FoePlan): BotPlan {
       if (!canMoveInto(g, u, z, side)) continue;
       const trial = [...moves, { uid: u.uid, zone: z }];
       if (validatePlays(g, side, plays, acts, trial)) continue;
-      const sc = simulate(g, side, plays, acts, foePlays, trial);
+      const sc = simulate(g, side, plays, acts, foePlays, trial, faces);
       if (sc > best + 1e-6) {
         best = sc;
         pick = { uid: u.uid, zone: z };
@@ -101,7 +107,7 @@ function greedy(g: G, side: Side, foePlays: FoePlan): BotPlan {
     if (u.side !== side || !canActivateNow(g, u)) continue;
     const trial = [...acts, u.uid];
     if (validatePlays(g, side, plays, trial, moves)) continue;
-    const sc = simulate(g, side, plays, trial, foePlays, moves);
+    const sc = simulate(g, side, plays, trial, foePlays, moves, faces);
     if (sc > best + 1e-6) {
       best = sc;
       acts.push(u.uid);
@@ -117,7 +123,7 @@ function greedy(g: G, side: Side, foePlays: FoePlan): BotPlan {
       for (let z = 0; z < CONFIG.zones; z++) {
         const trial = [...plays, { hid: hc.hid, zone: z }];
         if (validatePlays(g, side, trial, acts, moves)) continue;
-        const sc = simulate(g, side, trial, acts, foePlays, moves);
+        const sc = simulate(g, side, trial, acts, foePlays, moves, faces);
         if (sc > candScore) {
           candScore = sc;
           cand = { hid: hc.hid, zone: z };
@@ -195,6 +201,8 @@ function determinize(g: G, side: Side, w: number, keep: ReadonlySet<number> = ne
   const own = g2.s.sides[side].deck.sort();
   shuffleIn(own, rnd);
   g2.s.rng = hashSeed(g.s.rng, side, g.s.turn, 'rng', w);
+  // Ogni mondo ha i suoi dadi: tutte le facce, una per mondo.
+  g2.rt.dice = { i: w, n: 0 };
   return g2;
 }
 
@@ -236,7 +244,7 @@ function beamPlans(g: G, side: Side, foePlays: FoePlan, base: BotPlan, width: nu
   const { acts } = base;
   const moves = base.moves ?? [];
   const hand = g.s.sides[side].hand;
-  let frontier: { plays: Play[]; score: number }[] = [{ plays: [], score: simulate(g, side, [], acts, foePlays, moves) }];
+  let frontier: { plays: Play[]; score: number }[] = [{ plays: [], score: simulate(g, side, [], acts, foePlays, moves, TWO_FACES) }];
   const all = [...frontier];
   const tried = new Set([playsKey([])]);
   for (let step = 0; step < hand.length && frontier.length; step++) {
@@ -250,7 +258,7 @@ function beamPlans(g: G, side: Side, foePlays: FoePlan, base: BotPlan, width: nu
           if (tried.has(k)) continue;
           tried.add(k);
           if (validatePlays(g, side, trial, acts, moves)) continue;
-          next.push({ plays: trial, score: simulate(g, side, trial, acts, foePlays, moves) });
+          next.push({ plays: trial, score: simulate(g, side, trial, acts, foePlays, moves, TWO_FACES) });
         }
       }
     }
@@ -270,7 +278,8 @@ function hardPlan(g: G, side: Side, known?: BotPlan): BotPlan {
   const add = (p: BotPlan) => {
     if (cands.size < HARD.cands && !cands.has(planKey(p))) cands.set(planKey(p), p);
   };
-  add(greedy(g, side, NO_FOE));
+  // Per trovare i candidati bastano due facce dei dadi: a confrontarli sono i mondi, uno per faccia.
+  add(greedy(g, side, NO_FOE, TWO_FACES));
   for (const p of beamPlans(g, side, expected, base, HARD.beam)) add(p);
   const list = [...cands.values()];
   if (list.length === 1) return base;
@@ -279,7 +288,7 @@ function hardPlan(g: G, side: Side, known?: BotPlan): BotPlan {
   for (let w = 0; w < HARD.worlds; w++) {
     // La giocata vista resta quella in ogni mondo; cambia solo il resto della mano.
     const gw = determinize(g, side, w, new Set(known?.plays.map((p) => p.hid)));
-    const fp = known ?? greedy(gw, foe, { plays: expectedFoePlays(gw, foe) });
+    const fp = known ?? greedy(gw, foe, { plays: expectedFoePlays(gw, foe) }, [w]);
     list.forEach((p, i) => {
       const g3 = cloneG(gw, { quiet: true, deciders: [botDecider, botDecider] });
       const [a, b] = side === 0 ? [p, fp] : [fp, p];

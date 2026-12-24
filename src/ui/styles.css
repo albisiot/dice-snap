@@ -1289,6 +1289,14 @@ h4 {
   font-weight: 700;
 }
 
+.stats .ab .more {
+  color: var(--ok);
+}
+
+.stats .ab .less {
+  color: var(--bad);
+}
+
 .stats .ab.req {
   text-decoration: underline;
   text-decoration-color: var(--ok);
@@ -2447,6 +2455,33 @@ h4 {
   }
 }
 
+/* Lancia un dado: la carta si scuote come nel bussolotto. */
+.ucard.fx-die {
+  animation: fxdie calc(0.8s * var(--fxs)) ease-out;
+}
+
+@keyframes fxdie {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  15% {
+    transform: rotate(-7deg) translateY(-3px);
+  }
+  32% {
+    transform: rotate(7deg);
+  }
+  50% {
+    transform: rotate(-5deg) translateY(-2px);
+  }
+  68% {
+    transform: rotate(4deg);
+  }
+  84% {
+    transform: rotate(-2deg);
+  }
+}
+
 /* Senza effetto: perde i colori. */
 .ucard.fx-mute {
   animation: fxmute calc(0.9s * var(--fxs)) ease-out;
@@ -2624,6 +2659,16 @@ h4 {
 .fxb-new,
 .fxb-draw {
   background: #a87808;
+}
+
+.fxb-die {
+  background: #f4efe2;
+  color: #1b1d22;
+  font-size: 13px;
+}
+
+.fxb-abil {
+  background: #0f6f63;
 }
 
 .fxb-mute {

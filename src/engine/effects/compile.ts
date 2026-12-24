@@ -4,9 +4,9 @@ import { CONFIG } from '../config';
 import { baseOf, findUnit, fxOf, fxStep, log, makeUnit, objDone, presenceOf, rand } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
-import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, type P } from './helpers';
+import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, isRollKey, type P } from './helpers';
 import { compileThreat } from './threats';
-import { amountKey, condKey, isCardCode, rememberCardNames, GS_ACTIONS, GS_PLACE, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { amountKey, condKey, isCardCode, rememberCardNames, GS_ACTIONS, GS_PLACE, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, ROLL_TRIGGERS, rollMax, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
@@ -18,6 +18,23 @@ export function usesPrev(spec: EffectSpec): boolean {
     ) ||
     specConds(spec).some(isPrevKey)
   );
+}
+
+/** L'effetto usa il risultato di un dado: una condizione («se esce 6»), la quantità X o «una volta per ogni punto uscito». */
+export function usesRoll(spec: EffectSpec): boolean {
+  const p = spec.params ?? {};
+  return p.amtOf === 'roll' || p.each === 'roll' || specConds(spec).some(isRollKey);
+}
+
+/** Il lancio di cui l'effetto i usa il risultato: l'ultimo «Lancia un dado» prima di lui nello stesso gruppo legato (non fra le sue alternative). */
+function rollBefore(effects: EffectSpec[], i: number): EffectSpec | undefined {
+  let k = i;
+  while (k > 0 && ALT_LINKS.includes(effects[k].link ?? '')) k--;
+  while (k > 0 && effects[k].link) {
+    k--;
+    if (effects[k].template === 'roll') return effects[k];
+  }
+  return undefined;
 }
 
 /** Le condizioni di un effetto (una o due; la seconda conta solo con la prima). */
@@ -108,7 +125,8 @@ export function specText(spec: EffectSpec): SpecText {
     label: specLabel(spec),
     color: MOMENTS[moment].color,
     // «Se lo fai, se la carta colpita…»: la condizione dice già che l'effetto prima ha colpito qualcosa.
-    body: link && !(link.v === 'then' && specConds(spec).some(isPrevKey)) ? link.prefix + lowerFirst(body) : body,
+    // Lo stesso per il dado: «Lancia un dado. Se esce 5 o 6, pesca una carta.»
+    body: link && !(link.v === 'then' && (usesRoll(spec) || specConds(spec).some(isPrevKey))) ? link.prefix + lowerFirst(body) : body,
     after: spec.after === 'objective',
     ...(link ? { link: link.v } : {}),
   };
@@ -184,6 +202,10 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     const clash = params.cj === 'or' ? (params.cond === params.cond2 && params.cond !== 'always' ? 'Le due condizioni sono uguali: scegline due diverse.' : null) : condConflict(params.cond, params.cond2);
     if (clash) return clash;
   }
+  for (const k of specConds({ ...spec, params: withDefaults(t, params) })) {
+    const [, a, b] = k.startsWith('roll~') ? k.split('~').map(Number) : [0, 0, 0];
+    if (a > b) return `${t.label}: «Il dado dà da ${a} a ${b}» non è possibile, il primo numero deve essere il più basso.`;
+  }
   if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
   if (spec.limit !== undefined) {
     if (typeof spec.limit !== 'string' || !Object.hasOwn(LIMIT_TEXT, spec.limit)) return `Limite sconosciuto: ${String(spec.limit)}.`;
@@ -246,6 +268,16 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
   for (let i = 0; i < effects.length; i++) {
     if (usesPrev(effects[i]) && effects[i].link !== 'then')
       return `Effetto ${i + 1}: «la stessa carta», «la carta colpita dall'effetto prima», «al posto di ogni carta colpita», «se la carta colpita…» e i valori presi dalla carta colpita prima valgono solo in un effetto legato con «Se lo fai».`;
+  }
+  for (let i = 0; i < effects.length; i++) {
+    if (!usesRoll(effects[i])) continue;
+    const roll = rollBefore(effects, i);
+    if (!roll && !ROLL_TRIGGERS.includes(effects[i].on ?? ''))
+      return `Effetto ${i + 1}: «se esce…» e «il risultato del dado» valgono solo dopo «Lancia un dado» (in un effetto legato a quello), oppure in una reazione «Quando lanci un dado» o «Quando l'avversario lancia un dado».`;
+    if (!roll) continue;
+    const max = rollMax(withDefaults(TEMPLATES.roll, roll.params));
+    const min = Math.max(0, ...specConds({ ...effects[i], params: withDefaults(TEMPLATES[effects[i].template], effects[i].params) }).map((k) => (k.startsWith('roll~') ? Number(k.split('~')[1]) : 0)));
+    if (min > max) return `Effetto ${i + 1}: con quel lancio il risultato più alto è ${max}, quindi ${min} non può uscire.`;
   }
   const moments = effects.map(specMoment);
   if (moments.filter((m) => m === 'objective').length > 1) return 'Al massimo un Obiettivo per carta.';
@@ -399,28 +431,39 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepTe
         const grow = !groupAct && spec.grow ? spec.grow : 0;
         const ak = grow ? amountKey(t) : undefined;
         const gk = `grow${key}`;
-        return {
-          react: (g, u, ev) => {
-            if (!trig.test(g, u, ev) || (ef && !evPasses(g, ev, ef, en, u))) return;
-            // «Una volta per turno / per partita»: la carta ricorda quando è scattata.
-            if (lim) {
-              const last = u.data[k];
-              if (lim === 'turn' ? last === g.s.turn : last !== undefined) return;
-              u.data[k] = g.s.turn;
-            }
-            if (ak) {
-              const fired = u.data[gk] ?? 0;
-              u.data[gk] = fired + 1;
-              const bonus = Math.floor(fired / grow);
-              if (bonus > 0) return shown(false, t.act!({ ...p, [ak]: Number(p[ak] ?? 0) + bonus }))(g, u, ev);
-            }
-            act(g, u, ev);
-          },
+        const react = (g: G, u: Unit, ev: Ev) => {
+          if (!trig.test(g, u, ev) || (ef && !evPasses(g, ev, ef, en, u))) return;
+          // «Una volta per turno / per partita»: la carta ricorda quando è scattata.
+          if (lim) {
+            const last = u.data[k];
+            if (lim === 'turn' ? last === g.s.turn : last !== undefined) return;
+            u.data[k] = g.s.turn;
+          }
+          if (ak) {
+            const fired = u.data[gk] ?? 0;
+            u.data[gk] = fired + 1;
+            const bonus = Math.floor(fired / grow);
+            if (bonus > 0) return shown(false, t.act!({ ...p, [ak]: Number(p[ak] ?? 0) + bonus }))(g, u, ev);
+          }
+          act(g, u, ev);
         };
+        // Chi reagisce a un lancio usa quel risultato, anche se nel frattempo un'altra carta ha lanciato un dado.
+        return { react: ROLL_TRIGGERS.includes(on) ? (g, u, ev) => withRoll(g, ev.amount, () => react(g, u, ev)) : react };
       }
     }
   }
   return t.build!(p);
+}
+
+/** Fa qualcosa con un risultato del dado (o nessuno), poi rimette quello di prima. */
+function withRoll(g: G, roll: number | undefined, run: () => void) {
+  const saved = g.rt.roll;
+  g.rt.roll = roll;
+  try {
+    run();
+  } finally {
+    g.rt.roll = saved;
+  }
 }
 
 type UnitHook = (g: G, u: Unit, ...rest: never[]) => unknown;
@@ -430,7 +473,7 @@ function gate(part: ZoneEffect): ZoneEffect {
   const ok = (g: G, u: Unit) => objDone(g, u.side, u.code);
   const okSide = (g: G, side: Side, code: string) => objDone(g, side, code);
   const out: ZoneEffect & { flagsAfter?: boolean } = { ...part };
-  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'blocksEnter', 'pins', 'grantsMove', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors', 'forces'] as const;
+  const unitHooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'blocksEnter', 'pins', 'grantsMove', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors', 'forces', 'affinity'] as const;
   for (const k of unitHooks) {
     const f = part[k] as UnitHook | undefined;
     if (!f) continue;
@@ -589,6 +632,12 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
       }
       return m;
     };
+  const affinity = all('affinity');
+  if (affinity.length)
+    fx.affinity = (g, self, u) => {
+      const r = affinity.map((f) => f(g, self, u));
+      return r.includes(0) ? 0 : r.includes(2) ? 2 : undefined;
+    };
   const forces = all('forces');
   if (forces.length) fx.forces = (g, self, side) => forces.flatMap((f) => f(g, self, side) ?? []);
   const tieBreak = all('tieBreak');
@@ -655,6 +704,8 @@ function traced(g: G, self: Unit, run: () => void): { did: boolean; hits: number
   const units = new Map<number, PrevHit>();
   const prev: PrevHit[] = [];
   for (const e of trace) {
+    // Un dado lanciato non colpisce nessuna carta.
+    if (e.type === 'rolled') continue;
     if (e.unit) {
       if (e.unit.uid === self.uid) continue;
       const old = units.get(e.unit.uid);
@@ -710,38 +761,62 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
       seg.how = e.link;
     } else segs.push({ when: k === 0 ? 'always' : e.link === 'else' ? 'else' : 'then', opts: [k], how: 'or' });
   });
+  const onDie = group.map(usesRoll);
+  // Un lancio vale solo per il suo gruppo, tranne quando il gruppo reagisce proprio a un lancio.
+  const reactsToRoll = ROLL_TRIGGERS.includes(group[0].on ?? '');
+
+  /** I pezzi del gruppo da `from` in poi. did: quello prima ha fatto qualcosa; band: era un «se esce…». */
+  const go = (g: G, self: Unit, ev: Ev | undefined, from: number, did: boolean, band: boolean) => {
+    for (let n = from; n < segs.length; n++) {
+      const seg = segs[n];
+      // «Se esce 5 o 6, … Se esce 1, …»: ognuno guarda il dado, non se quello prima ha fatto qualcosa.
+      const die = onDie[seg.opts[0]] && g.rt.roll !== undefined;
+      if (seg.when === 'then' && !did && !die) continue;
+      if (seg.when === 'else' && did) continue;
+      let pick = seg.opts[0];
+      // A caso, oppure a giro: al turno 1 il primo, al turno 2 il secondo… e poi da capo.
+      if (seg.opts.length > 1 && seg.how === 'rand') pick = seg.opts[Math.floor(rand(g) * seg.opts.length)];
+      else if (seg.opts.length > 1 && seg.how === 'turn') pick = seg.opts[(((g.s.turn - 1) % seg.opts.length) + seg.opts.length) % seg.opts.length];
+      else if (seg.opts.length > 1) {
+        const idx = g.decide[self.side](
+          g,
+          self.side,
+          { title: `${self.name}: quale effetto?`, options: seg.opts.map((o) => ({ label: labels[o] })), optional: false },
+          (g2, i) => {
+            const u2 = findUnit(g2, self.uid) ?? structuredClone(self);
+            acts[seg.opts[i]](g2, u2, evOn(g2, ev));
+          },
+        );
+        pick = seg.opts[Math.max(0, Math.min(seg.opts.length - 1, idx))];
+      }
+      const rest = g.rt.rest;
+      if (group[pick].template === 'roll')
+        g.rt.rest = (g2) => {
+          g2.rt.hits = g.rt.hits;
+          g2.rt.prev = g.rt.prev;
+          go(g2, findUnit(g2, self.uid) ?? structuredClone(self), evOn(g2, ev), n + 1, true, false);
+        };
+      let r: ReturnType<typeof traced>;
+      try {
+        r = traced(g, self, () => acts[pick](g, self, ev));
+      } finally {
+        g.rt.rest = rest;
+      }
+      // Un «Altrimenti» dopo più «se esce…» vale solo se non ne è scattato nessuno.
+      did = r.did || (die && band && did);
+      band = die;
+      // Un effetto che non colpisce altre carte (per esempio dà Influenza a questa) lascia «la carta colpita» di prima.
+      if (r.prev.length) {
+        g.rt.hits = r.hits;
+        g.rt.prev = r.prev;
+      }
+    }
+  };
   return (g, self, ev) => {
     const saved = g.rt.hits;
     const savedPrev = g.rt.prev;
-    let did = false;
     try {
-      for (const seg of segs) {
-        if (seg.when === 'then' && !did) continue;
-        if (seg.when === 'else' && did) continue;
-        let pick = seg.opts[0];
-        // A caso, oppure a giro: al turno 1 il primo, al turno 2 il secondo… e poi da capo.
-        if (seg.opts.length > 1 && seg.how === 'rand') pick = seg.opts[Math.floor(rand(g) * seg.opts.length)];
-        else if (seg.opts.length > 1 && seg.how === 'turn') pick = seg.opts[(((g.s.turn - 1) % seg.opts.length) + seg.opts.length) % seg.opts.length];
-        else if (seg.opts.length > 1) {
-          const idx = g.decide[self.side](
-            g,
-            self.side,
-            { title: `${self.name}: quale effetto?`, options: seg.opts.map((o) => ({ label: labels[o] })), optional: false },
-            (g2, i) => {
-              const u2 = findUnit(g2, self.uid) ?? structuredClone(self);
-              acts[seg.opts[i]](g2, u2, evOn(g2, ev));
-            },
-          );
-          pick = seg.opts[Math.max(0, Math.min(seg.opts.length - 1, idx))];
-        }
-        const r = traced(g, self, () => acts[pick](g, self, ev));
-        did = r.did;
-        // Un effetto che non colpisce altre carte (per esempio dà Influenza a questa) lascia «la carta colpita» di prima.
-        if (r.prev.length) {
-          g.rt.hits = r.hits;
-          g.rt.prev = r.prev;
-        }
-      }
+      withRoll(g, reactsToRoll ? g.rt.roll : undefined, () => go(g, self, ev, 0, false, false));
     } finally {
       g.rt.hits = saved;
       g.rt.prev = savedPrev;
