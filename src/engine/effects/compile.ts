@@ -1,7 +1,7 @@
 // Dalle specifiche salvate ({ template, params, on?, after? }) agli effetti del motore,
 // più il testo per i giocatori e il controllo dei limiti (lo stesso usato dall'EDITOR).
 import { CONFIG } from '../config';
-import { baseOf, findUnit, fxOf, fxStep, log, makeUnit, objDone, presenceOf, rand } from '../core';
+import { baseOf, findUnit, fxOf, fxStep, log, makeUnit, objDone, presenceOf, rand, startDelay } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, isRollKey, type P } from './helpers';
@@ -48,6 +48,13 @@ export const LIMIT_TEXT: Record<string, string> = { turn: 'una volta per turno',
 /** I momenti (oltre alle reazioni) che possono avere «una volta per turno / per partita». */
 export const LIMIT_MOMENTS = ['endTurn', 'startTurn'];
 
+/** I turni di «Ritardo (N)» di un effetto: 0 se scatta subito. */
+export const specDelay = (spec: EffectSpec): number => spec.delay ?? (spec.on === 'delay' ? 1 : 0);
+export const MAX_DELAY = 5;
+/** Chi può avere «Ritardo (N)»: l'effetto che conta dall'arrivo, le reazioni e «Attiva». */
+export const canDelay = (on?: string): boolean => on === 'delay' || on === 'activate' || TRIGGERS.some((t) => t.v === on);
+export const delayLabel = (n: number): string => `Ritardo (${n})`;
+
 export const LINKS: { v: 'then' | 'else' | 'or' | 'rand' | 'turn'; label: string; prefix: string }[] = [
   { v: 'then', label: "Se lo fai: solo se l'effetto prima ha fatto qualcosa", prefix: 'Se lo fai, ' },
   { v: 'else', label: "Altrimenti: solo se l'effetto prima non ha fatto niente", prefix: 'Altrimenti, ' },
@@ -87,14 +94,18 @@ export function specLabel(spec: EffectSpec): string {
   const t = TEMPLATES[spec.template];
   if (!t) return '?';
   if (t.act && spec.on && spec.on !== 'arrive') {
+    const wait = specDelay(spec);
+    if (spec.on === 'delay') return delayLabel(wait);
+    // «Quando perde Influenza · Ritardo (1)»: l'innesco, poi quanto si aspetta.
+    const tail = wait ? ` · ${delayLabel(wait)}` : '';
     if (spec.on === 'activate') {
       const cost = spec.onCost ?? 0;
       const parts = [cost > 0 ? `${cost} ${cost === 1 ? W.die : W.dice}` : 'gratis', spec.onEach ? 'ogni turno' : 'una volta'];
-      return `Attiva (${parts.join(', ')})`;
+      return `Attiva (${parts.join(', ')})${tail}`;
     }
     if (TRIGGERS.some((t) => t.v === spec.on)) {
       const extra = [spec.limit ? LIMIT_TEXT[spec.limit] : '', spec.grow ? `migliora di 1 ogni ${spec.grow === 1 ? 'volta' : `${spec.grow} volte`}` : ''].filter(Boolean);
-      return triggerLabel(spec.on, efKey(spec), spec.en) + (extra.length ? ` (${extra.join('; ')})` : '');
+      return triggerLabel(spec.on, efKey(spec), spec.en) + (extra.length ? ` (${extra.join('; ')})` : '') + tail;
     }
     const lim = spec.limit && LIMIT_MOMENTS.includes(spec.on) ? ` (${LIMIT_TEXT[spec.limit]})` : '';
     return (ON_MOMENTS.find((m) => m.v === spec.on)?.label ?? spec.on) + lim;
@@ -118,7 +129,7 @@ export function specText(spec: EffectSpec): SpecText {
   if (!t) return { moment: 'none', label: '?', color: MOMENTS.none.color, body: `Modello sconosciuto: ${spec.template}`, after: false };
   let body = t.text(withDefaults(t, spec.params));
   // «Alla fine del prossimo turno: se hai giocato qui in quel turno…»
-  if (moment === 'nextEnd') body = body.replace(/in questo turno/g, 'in quel turno');
+  if (moment === 'nextEnd' || (t.act && specDelay(spec))) body = body.replace(/in questo turno/g, 'in quel turno');
   const link = LINKS.find((l) => l.v === spec.link);
   return {
     moment,
@@ -217,6 +228,11 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     if (!TRIGGERS.some((tr) => tr.v === spec.on)) return '«Migliora ogni N volte» vale solo per le reazioni («Quando…»).';
     if (!amountKey(t)) return `${t.label}: non ha un numero che possa migliorare.`;
   }
+  if (spec.delay !== undefined) {
+    if (typeof spec.delay !== 'number' || !Number.isInteger(spec.delay) || spec.delay < 1 || spec.delay > MAX_DELAY) return `«Ritardo (N)» va da 1 a ${MAX_DELAY}.`;
+    if (!t.act || !canDelay(spec.on)) return '«Ritardo (N)» vale da solo (conta dall\'arrivo), per le reazioni («Quando…») e per «Attiva».';
+    if (spec.grow !== undefined) return '«Migliora ogni N volte» non vale con «Ritardo (N)».';
+  }
   if (spec.on !== undefined && spec.on !== 'arrive') {
     if (!t.act) return `${t.label}: solo i modelli «All'arrivo» possono scattare in altri momenti.`;
     if (!ON_MOMENTS.some((m) => m.v === spec.on)) return `Momento sconosciuto: ${spec.on}.`;
@@ -298,6 +314,7 @@ export function sameMoment(a: EffectSpec, b: EffectSpec): boolean {
     (a.ec ?? '') === (b.ec ?? '') &&
     (a.onCost ?? 0) === (b.onCost ?? 0) &&
     !!a.onEach === !!b.onEach &&
+    specDelay(a) === specDelay(b) &&
     // A fine turno e a inizio turno ogni effetto legato può avere il suo «una volta per partita».
     ((a.limit ?? '') === (b.limit ?? '') || LIMIT_MOMENTS.includes(a.on ?? '')) &&
     a.after === b.after
@@ -354,7 +371,8 @@ function stepText(group: EffectSpec[]): () => StepText {
   };
 }
 
-function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepText): ZoneEffect {
+/** dk: il nome dell'effetto per i conteggi «Ritardo (N)», uguale anche quando il testo si unisce a quello di altre carte. */
+function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepText, dk = key): ZoneEffect {
   const t = TEMPLATES[spec.template];
   const p = withDefaults(t, spec.params);
   if (t.act) {
@@ -363,7 +381,33 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepTe
       txt ? (g, u, ev) => (g.rt.frames ? fxStep(g, u, { ...txt(), always }, () => f(g, u, ev)) : f(g, u, ev)) : f;
     const plain = groupAct ?? limitWrap(spec, t.act(p), key);
     const on = spec.on ?? 'arrive';
-    const act = shown(on === 'arrive' || on === 'activate', plain);
+    const wait = specDelay(spec);
+    // «Ritardo (N)»: quando il conteggio finisce l'effetto si mostra sempre, anche se non trova niente da fare.
+    const due = shown(true, plain);
+    const delayed = wait
+      ? [
+          {
+            k: dk,
+            n: wait,
+            auto: on === 'delay',
+            body: () => txt?.().body ?? '',
+            // Chi aspetta un lancio di dado usa quel risultato, anche turni dopo.
+            run: (g: G, u: Unit, ev?: Ev) => (ROLL_TRIGGERS.includes(on) ? withRoll(g, ev?.amount, () => due(g, u, ev)) : due(g, u, ev)),
+          },
+        ]
+      : undefined;
+    if (delayed && on === 'delay') return { delayed };
+    /** Una reazione o un'«Attiva» con Ritardo: adesso parte solo il conteggio. */
+    const start: ActFn = (g, u, ev) => {
+      const at = g.s.turn + wait;
+      const run = () => {
+        startDelay(g, u, dk, wait, ev);
+        log(g, `{0}: parte ${delayLabel(wait)}, scatterà alla fine del turno ${at}.`, [u]);
+      };
+      if (txt && g.rt.frames) fxStep(g, u, { label: txt().label, moment: 'delay', body: `Parte il conteggio: l'effetto scatterà alla fine del turno ${at}.`, always: false }, run);
+      else run();
+    };
+    const act = wait ? start : shown(on === 'arrive' || on === 'activate', plain);
     switch (on) {
       case 'arrive':
         return { arrive: (g, u) => act(g, u) };
@@ -413,8 +457,10 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepTe
         };
       case 'activate': {
         // Con una condizione si può attivare solo quando è vera (niente Dadi spesi a vuoto).
-        const k = t.params.some((d) => d.key === 'cond') ? condKey(p) : '';
+        // Con Ritardo la condizione si guarda quando l'effetto scatta.
+        const k = !wait && t.params.some((d) => d.key === 'cond') ? condKey(p) : '';
         return {
+          ...(delayed ? { delayed } : {}),
           activate: (g, u) => act(g, u),
           activateCost: spec.onCost ?? 0,
           activateEachTurn: !!spec.onEach,
@@ -448,7 +494,7 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepTe
           act(g, u, ev);
         };
         // Chi reagisce a un lancio usa quel risultato, anche se nel frattempo un'altra carta ha lanciato un dado.
-        return { react: ROLL_TRIGGERS.includes(on) ? (g, u, ev) => withRoll(g, ev.amount, () => react(g, u, ev)) : react };
+        return { ...(delayed ? { delayed } : {}), react: ROLL_TRIGGERS.includes(on) ? (g, u, ev) => withRoll(g, ev.amount, () => react(g, u, ev)) : react };
       }
     }
   }
@@ -487,6 +533,8 @@ function gate(part: ZoneEffect): ZoneEffect {
     const f = part.canActivate;
     out.canActivate = (g, u) => ok(g, u) && f(g, u);
   } else if (part.activate) out.canActivate = (g, u) => ok(g, u);
+  // «Ritardo (N)» dopo l'obiettivo: si comincia a contare da quando è compiuto.
+  if (part.delayed) out.delayed = part.delayed.map((d) => ({ ...d, ready: ok }));
   if (part.arrive) {
     const f = part.arrive;
     out.onObjective = (g, u) => f(g, u);
@@ -544,6 +592,8 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
     fx.activateEachTurn = act.activateEachTurn;
     fx.canActivate = act.canActivate;
   }
+  const delayed = all('delayed');
+  if (delayed.length) fx.delayed = delayed.flat();
   const obj = parts.find((p) => p.objective);
   if (obj) fx.objective = obj.objective;
   const borrows = all('borrows');
@@ -682,7 +732,7 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
 /** Lo stato che conta per capire se un effetto «ha fatto qualcosa» (senza registro e sorte). */
 function signature(g: G): string {
   const s = g.s;
-  return JSON.stringify([s.units, s.sides, s.marks, s.zones, s.threats, s.lastTurn, s.revealed, s.peeked]);
+  return JSON.stringify([s.units, s.sides, s.marks, s.zones, s.threats, s.lastTurn, s.revealed, s.peeked, s.delays]);
 }
 
 /** Esegue un'azione e dice se ha cambiato qualcosa e quali carte ha colpito (questa esclusa). */
@@ -825,7 +875,7 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
 }
 
 /** Le parti di una carta: gli effetti legati si compilano insieme a quello prima. */
-function compileParts(effects: EffectSpec[], prefix = ''): ZoneEffect[] {
+function compileParts(effects: EffectSpec[], prefix = '', code = prefix): ZoneEffect[] {
   const list = effects.filter((e) => TEMPLATES[e.template]);
   const parts: ZoneEffect[] = [];
   let i = 0;
@@ -835,7 +885,7 @@ function compileParts(effects: EffectSpec[], prefix = ''): ZoneEffect[] {
     while (j < list.length && isActionTemplate(list[i].template) && linkable(j)) j++;
     const group = list.slice(i, j);
     const txt = stepText(group);
-    const part = group.length > 1 ? partOf(group[0], groupAct(group, `${prefix}${i}`), `${prefix}${i}`, txt) : partOf(group[0], undefined, `${prefix}${i}`, txt);
+    const part = partOf(group[0], group.length > 1 ? groupAct(group, `${prefix}${i}`) : undefined, `${prefix}${i}`, txt, `${code}:${i}`);
     // «Più forte di questa»: con l'Influenza che aveva all'inizio del suo momento.
     if (group.some((e) => Object.values(e.params ?? {}).some((v) => v === 'foe_played_stronger' || v === 'foe_new_stronger'))) part.snap = true;
     parts.push(group[0].after === 'objective' ? gate(part) : part);
@@ -844,8 +894,8 @@ function compileParts(effects: EffectSpec[], prefix = ''): ZoneEffect[] {
   return parts;
 }
 
-export function compileEffects(effects: EffectSpec[]): ZoneEffect {
-  return merge(compileParts(effects));
+export function compileEffects(effects: EffectSpec[], code = ''): ZoneEffect {
+  return merge(compileParts(effects, '', code));
 }
 
 /** Il database di una partita: catalogo (copiato) + effetti compilati. */
@@ -861,7 +911,7 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
   const fx: Record<string, ZoneEffect> = {};
   for (const c of list) {
     map[c.code] = c;
-    fx[c.code] = compileEffects(c.effects);
+    fx[c.code] = compileEffects(c.effects, c.code);
   }
   // Carte con un testo copiato: il loro testo più quello delle altre (gli «Attiva» e gli Obiettivi restano quelli della prima).
   // Ogni carta tiene i suoi legami: l'effetto copiato non si lega all'ultimo effetto della carta che copia.

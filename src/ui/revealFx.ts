@@ -276,6 +276,8 @@ function deckTouched(ps: State, ns: State, side: Side): boolean {
 function laterSig(s: State): string {
   return JSON.stringify([
     s.marks,
+    // Un conteggio «Ritardo (N)» appena partito (quelli che finiscono spariscono, e non sono «per dopo»).
+    (s.delays ?? []).filter((d) => d.at > s.turn).length,
     s.lastTurn,
     s.sides.map((sd) => [sd.chargeNext, sd.chargePerm, sd.endTwice, sd.cancelBonus, sd.pinned, sd.heraldFor, sd.tags, sd.hand.map((h) => h.tmpCost)]),
   ]);

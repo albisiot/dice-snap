@@ -94,6 +94,11 @@ in corso restano salvati sul dispositivo (localStorage).
   della carta che fa scattare l'effetto, delle carte eliminate o scartate dall'effetto prima («Se lo fai»), o quella
   scritta di tutte le carte eliminate, anche con un massimo. «Toglie Influenza» può colpire anche questa carta. Nuovi
   conteggi: Influenza scritta delle carte eliminate e dei tuoi scarti.
+- **Ritardo (N)**: l'effetto scatta alla fine del turno in cui si completano N turni interi (da 1 a 5), cominciati e finiti
+  con la carta in gioco: Ritardo (1) giocata al turno 1 scatta alla fine del turno 2. Si conta dall'arrivo, da una reazione
+  («Quando perde Influenza · Ritardo (1)») o da un'«Attiva»; ogni avvio fa partire un conteggio suo. Se la carta perde il
+  testo o lascia il gioco il conteggio si annulla, tranne quello partito proprio dalla sua uscita. «La prossima carta» può
+  avere l'«All'arrivo» rimandato (o ripetuto) con Ritardo, e «Ripete l'«All'arrivo»» può farlo con Ritardo.
 - **Effetti a tempo e Spostabile data**: il momento «Alla fine del prossimo turno» (una volta, con le condizioni «se hai
   giocato / non hai giocato un'altra carta qui»); Costi cambiati solo nel prossimo turno o in questo, per le carte in mano
   o per tutte le carte giocate (anche «al massimo N»); «Spostabile» data a questa o ad altre carte, per un turno o per

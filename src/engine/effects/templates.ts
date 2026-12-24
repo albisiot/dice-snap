@@ -70,6 +70,7 @@ import {
   handFx,
   boostHand,
   cloneG,
+  delayArrive,
 } from '../core';
 import { CARDS } from '../../data/cards';
 import { THREATS } from '../../data/threats';
@@ -132,6 +133,7 @@ export type MomentKey =
   | 'ongoing'
   | 'endTurn'
   | 'nextEnd'
+  | 'delay'
   | 'startTurn'
   | 'react'
   | 'activate'
@@ -149,6 +151,7 @@ export const MOMENTS: Record<MomentKey, { label: string; color: string; help: st
   ongoing: { label: 'Sempre', color: '#36cfe0', help: 'Finché è in gioco; ricalcolato di continuo.' },
   endTurn: { label: 'A fine turno', color: '#ff9640', help: 'Alla fine di ogni turno, mentre è in gioco.' },
   nextEnd: { label: 'Alla fine del prossimo turno', color: '#ffc27a', help: "Una volta, alla fine del turno dopo il suo arrivo, mentre è in gioco." },
+  delay: { label: 'Ritardo (N)', color: '#c9e04a', help: "Una volta, dopo N turni interi passati in gioco: con Ritardo (1) alla fine del turno dopo il suo arrivo, con Ritardo (2) un turno più tardi." },
   startTurn: { label: 'A inizio turno', color: '#5bd46b', help: "All'inizio di ogni turno dopo il suo arrivo." },
   react: { label: 'Quando…', color: '#e455c9', help: 'Quando succede un fatto preciso.' },
   activate: { label: 'Attiva', color: '#9d6bff', help: "La usi tu, dal turno dopo l'arrivo; si risolve prima delle tue giocate." },
@@ -1933,7 +1936,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: 'Cambia la prossima carta (o il prossimo turno)',
     params: [
-      en('who', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"]])),
+      en('who', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"], ['any', 'di chiunque']])),
       en(
         'mode',
         'Che cosa',
@@ -1943,6 +1946,8 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['eliminate', "eliminata dopo l'arrivo"],
           ['bounce', "rimandata in mano dopo l'arrivo"],
           ['silence_arrive', "senza «All'arrivo»"],
+          ['delay_arrive', "«All'arrivo» rimandato: Ritardo (N)"],
+          ['delay_again', "«All'arrivo» subito e di nuovo con Ritardo (N)"],
           ['silence', 'senza effetto'],
           ['move_left', 'spostata nel rione a sinistra'],
           ['move_right', 'spostata nel rione a destra'],
@@ -1955,6 +1960,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         ]),
       ),
       int('amount', 'N (per +N)', 1, 6, 2),
+      { ...int('wait', 'Ritardo: turni interi', 1, 5, 1), showIf: (p) => ['delay_arrive', 'delay_again'].includes(str(p, 'mode')) },
       en('scope', 'Dove', o([['here', 'qui'], ['anywhere', 'ovunque']])),
       en(
         'span',
@@ -1969,22 +1975,25 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       { ...int('nn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'nf')) },
     ],
     text: (p) => {
-      const who = str(p, 'who') === 'foe' ? "l'avversario gioca" : 'giochi';
       const where = str(p, 'scope') === 'here' ? ' qui' : '';
       const pl = str(p, 'span') !== 'next';
+      const who = str(p, 'who') === 'foe' ? "l'avversario gioca" : 'giochi';
+      const played = str(p, 'who') === 'any' ? ` ${pl ? 'giocate' : 'giocata'}${where} da chiunque` : ` che ${who}${where}`;
       const nf = str(p, 'nf');
       const f = nf && nf !== 'none' ? ` ${filterPhrase(nf, num(p, 'nn'), pl)}` : '';
       const subj = !pl
-        ? `La prossima carta${f} che ${who}${where}`
+        ? `La prossima carta${f}${played}`
         : str(p, 'span') === 'now'
-          ? `Le carte${f} che ${who}${where} in questo turno e non sono ancora svelate`
-          : `Nel prossimo turno, le carte${f} che ${who}${where}`;
+          ? `Le carte${f}${played} in questo turno e non sono ancora svelate`
+          : `Nel prossimo turno, le carte${f}${played}`;
       const what = {
         boost: `${pl ? 'hanno' : 'ha'} +${num(p, 'amount')} ${W.pres}`,
         zero: `${pl ? 'hanno' : 'ha'} ${W.pres} scritta 0`,
         eliminate: `${pl ? 'vengono eliminate' : 'viene eliminata'} dopo l'arrivo`,
         bounce: `${pl ? 'tornano' : 'torna'} in mano dopo l'arrivo, lasciando un'Esca da 0`,
         silence_arrive: `non ${pl ? 'attivano' : 'attiva'} l'effetto «All'arrivo»`,
+        delay_arrive: `${pl ? 'fanno il loro' : 'fa il suo'} «All'arrivo» con Ritardo (${num(p, 'wait')}) invece che subito`,
+        delay_again: `${pl ? 'fanno il loro' : 'fa il suo'} «All'arrivo» subito e di nuovo con Ritardo (${num(p, 'wait')})`,
         silence: `${pl ? 'entrano' : 'entra'} senza effetto`,
         move_left: `${pl ? 'vengono spostate' : 'viene spostata'} nel rione alla sua sinistra dopo l'arrivo`,
         move_right: `${pl ? 'vengono spostate' : 'viene spostata'} nel rione alla sua destra dopo l'arrivo`,
@@ -2005,13 +2014,13 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const now = str(p, 'span') === 'now';
       addMark(g, {
         kind: 'next_card',
-        side: str(p, 'who') === 'foe' ? other(self.side) : self.side,
+        side: str(p, 'who') === 'any' ? null : str(p, 'who') === 'foe' ? other(self.side) : self.side,
         zone: str(p, 'scope') === 'here' ? self.zone : undefined,
         from: next || now ? g.s.turn : g.s.turn + 1,
         until: next ? 99 : now ? g.s.turn : g.s.turn + 1,
         uses: next ? 1 : undefined,
         mode: str(p, 'mode'),
-        amount: num(p, 'amount'),
+        amount: str(p, 'mode').startsWith('delay_') ? num(p, 'wait') : num(p, 'amount'),
         source: self.uid,
         ...(str(p, 'nf') && str(p, 'nf') !== 'none' ? { filter: str(p, 'nf'), fn: num(p, 'nn') } : {}),
       });
@@ -5133,8 +5142,8 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     id: 'repeat_arrive',
     moment: 'arrive',
     label: "Ripete l'«All'arrivo» di un'altra carta",
-    params: [en('target', 'Di chi', targetOpts(['own_all_here', 'own_strongest_here', 'own_random_any', 'own_choose_any', 'own_front', 'own_behind', 'event_unit']), 'own_all_here')],
-    text: (p) => `Ripete l'«All'arrivo» ${di(TL(p.target))}.`,
+    params: [en('target', 'Di chi', targetOpts(['own_all_here', 'own_strongest_here', 'own_random_any', 'own_choose_any', 'own_front', 'own_behind', 'event_unit']), 'own_all_here'), int('wait', 'Con Ritardo (0 = subito)', 0, 5, 0)],
+    text: (p) => `Ripete l'«All'arrivo» ${di(TL(p.target))}${num(p, 'wait') > 0 ? `, con Ritardo (${num(p, 'wait')})` : ''}.`,
     act: (p) => (g, self, ev) => {
       if (g.rt.repeating > 0) return;
       forTargets(
@@ -5145,6 +5154,10 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         (g, s, t) => {
           const fx = fxOf(g, t);
           if (t === s || !fx?.arrive) return;
+          if (num(p, 'wait') > 0) {
+            delayArrive(g, t, num(p, 'wait'));
+            return;
+          }
           repeating(g, () => {
             log(g, "{0} ripete l'«All'arrivo» di {1}.", [s, t]);
             fx.arrive!(g, t);
@@ -7496,6 +7509,7 @@ export const ON_MOMENTS: { v: string; label: string; moment: MomentKey }[] = [
   { v: 'arrive', label: "All'arrivo", moment: 'arrive' },
   { v: 'endTurn', label: 'A fine turno', moment: 'endTurn' },
   { v: 'nextEnd', label: 'Alla fine del prossimo turno', moment: 'nextEnd' },
+  { v: 'delay', label: 'Ritardo (N)', moment: 'delay' },
   { v: 'startTurn', label: 'A inizio turno', moment: 'startTurn' },
   { v: 'gameEnd', label: 'A fine partita', moment: 'gameEnd' },
   { v: 'gameStart', label: 'Inizio partita', moment: 'gameStart' },

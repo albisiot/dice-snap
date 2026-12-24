@@ -12,6 +12,7 @@ import {
   type Chain,
   type Decider,
   type DeckMod,
+  type Delay,
   type Ev,
   type Family,
   type FrameFx,
@@ -159,7 +160,7 @@ const UNSEEN_EVS = new Set<Ev['type']>(['threat_revealed', 'arrived', 'event_pla
 /** Tutto lo stato che un effetto può cambiare (per dire se ha fatto qualcosa, anche un segno che non si vede). */
 function fullSig(g: G): string {
   const s = g.s;
-  return JSON.stringify([s.units, s.sides, s.zones, s.threats, s.revealed, s.marks, s.lastTurn]);
+  return JSON.stringify([s.units, s.sides, s.zones, s.threats, s.revealed, s.marks, s.lastTurn, s.delays]);
 }
 
 /** Solo quello che si vede sul tabellone e nelle mani (per non ripetere fotogrammi uguali). */
@@ -180,6 +181,7 @@ function hintSig(g: G): string {
   const s = g.s;
   return JSON.stringify([
     s.marks,
+    s.delays,
     s.peeked,
     s.sides.map((sd) => [sd.deck, sd.deckMods, sd.createdDeck, sd.seen, sd.chargeNext, sd.endTwice, sd.cancelBonus, sd.pinned, sd.heraldFor, sd.tags]),
   ]);
@@ -1184,6 +1186,115 @@ export function fuseGone(g: G, into: Unit, part: Unit, gain: number, withText: b
   if (gain > 0) changePresence(g, into, gain, into.side);
   if ((into.extra ?? []).length !== textsBefore) textChanged(g, into, into.side);
   return true;
+}
+
+// ---------- «Ritardo (N)» ----------
+
+/** Il testo che la carta ha come suo (quello di un'altra carta, se è stato sostituito). */
+const ownText = (u: Unit) => u.text ?? u.code;
+
+/** L'evento con le carte com'erano adesso: il conteggio finisce turni dopo, e intanto possono cambiare o uscire dal gioco. */
+function frozenEv(ev: Ev): Ev {
+  return { ...ev, ...(ev.unit ? { unit: structuredClone(ev.unit) } : {}), ...(ev.other ? { other: structuredClone(ev.other) } : {}) };
+}
+
+/** Fa partire un conteggio: l'effetto `k` di questa carta scatterà dopo n turni interi da questo. */
+export function startDelay(g: G, u: Unit, k: string, n: number, ev?: Ev) {
+  (g.s.delays ??= []).push({
+    uid: u.uid,
+    k,
+    n,
+    at: g.s.turn + n,
+    ...(ev ? { ev: frozenEv(ev) } : {}),
+    ...(inPlay(g, u) ? {} : { gone: structuredClone(u) }),
+  });
+}
+
+/** Rimanda l'«All'arrivo» di una carta in gioco: scatterà (anche di nuovo) dopo n turni interi. */
+export function delayArrive(g: G, u: Unit, n: number): boolean {
+  if (!inPlay(g, u) || !fxOf(g, u)?.arrive) return false;
+  startDelay(g, u, `@arrive:${ownText(u)}`, n);
+  log(g, `L'«All'arrivo» di {0} scatterà alla fine del turno ${g.s.turn + n} (Ritardo ${n}).`, [u]);
+  return true;
+}
+
+/** Che cosa farà un conteggio, se vale ancora: la carta dev'essere in gioco (se lo era) e avere ancora quel testo. */
+function delayRun(g: G, d: Delay): (() => void) | null {
+  const u = d.gone ?? findUnit(g, d.uid);
+  if (!u) return null;
+  const fx = fxOf(g, u);
+  if (d.k.startsWith('@arrive:')) {
+    if (!fx?.arrive || d.k !== `@arrive:${ownText(u)}`) return null;
+    return () => {
+      log(g, "Finisce il Ritardo di {0}: scatta il suo «All'arrivo».", [u]);
+      triggerArrive(g, u);
+    };
+  }
+  const part = fx?.delayed?.find((p) => p.k === d.k);
+  if (!part) return null;
+  return () => {
+    const live = (x?: Unit) => (!x ? undefined : x.uid === u.uid ? u : (findUnit(g, x.uid) ?? x));
+    log(g, '{0}: finisce il suo Ritardo.', [u]);
+    part.run(g, u, d.ev ? { ...d.ev, ...(d.ev.unit ? { unit: live(d.ev.unit) } : {}), ...(d.ev.other ? { other: live(d.ev.other) } : {}) } : undefined);
+  };
+}
+
+/**
+ * Toglie i conteggi che non valgono più (testo perso o carta uscita dal gioco) e fa partire quelli delle carte in
+ * gioco con un «Ritardo (N)» che non ha ancora cominciato a contare: arrivate, trasformate o con un testo nuovo.
+ */
+export function armDelays(g: G) {
+  const s = g.s;
+  if (s.delays?.length) s.delays = s.delays.filter((d) => delayRun(g, d));
+  for (const u of s.units) {
+    const parts = fxOf(g, u)?.delayed?.filter((p) => p.auto) ?? [];
+    // «dl:…» ricorda gli effetti già partiti: ognuno conta una volta sola, finché la carta ha quel testo.
+    if (u.data.dl) {
+      for (const k of Object.keys(u.data)) if (k.startsWith('dl:') && !parts.some((p) => `dl:${p.k}` === k)) delete u.data[k];
+    }
+    const seen = new Map<string, number>();
+    for (const p of parts) {
+      if (p.ready && !p.ready(g, u)) continue;
+      // Lo stesso testo due volte (una fusione): due conteggi.
+      const i = (seen.get(p.k) ?? 0) + 1;
+      seen.set(p.k, i);
+      if ((u.data[`dl:${p.k}`] ?? 0) >= i) continue;
+      u.data[`dl:${p.k}`] = i;
+      u.data.dl = 1;
+      startDelay(g, u, p.k, p.n);
+    }
+  }
+}
+
+/** Alla fine del turno: scattano i conteggi finiti, dal primo partito. Quelli rimasti a fine partita non scattano. */
+export function runDelays(g: G) {
+  const due = (g.s.delays ?? []).filter((d) => d.at <= g.s.turn);
+  for (const d of due) {
+    g.s.delays = g.s.delays!.filter((x) => x !== d);
+    delayRun(g, d)?.();
+  }
+}
+
+/** I conteggi di una carta in gioco, per i giocatori: turni interi che mancano, il turno in cui scatta, che cosa fa. */
+export function delaysOf(g: G, u: Unit): { left: number; at: number; body: string }[] {
+  return (g.s.delays ?? [])
+    .filter((d) => d.uid === u.uid && !d.gone && delayRun(g, d))
+    .map((d) => ({
+      left: Math.min(d.n, d.at - g.s.turn + 1),
+      at: d.at,
+      body: fxOf(g, u)?.delayed?.find((p) => p.k === d.k)?.body() ?? "Scatta il suo «All'arrivo».",
+    }))
+    .sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Solo per le prove del bot, su una copia: fa scattare subito i conteggi che finiranno prima della fine della partita,
+ * così una carta o un'«Attiva» con Ritardo non gli sembra inutile.
+ */
+export function foreseeDelays(g: G) {
+  armDelays(g);
+  const soon = (g.s.delays ?? []).filter((d) => d.at <= g.s.lastTurn);
+  for (const d of soon) delayRun(g, d)?.();
 }
 
 export function silence(g: G, u: Unit, by: Side | null) {

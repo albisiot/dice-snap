@@ -8,7 +8,7 @@ import { FAMILIES, FAMILY_ABILITIES, type Rarity } from '../engine/types';
 import { Die, RARITY_COLOR } from './common';
 import { FX_SIGNS } from './revealFx';
 
-const ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'nextEnd', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'discard', 'hand', 'draw', 'gameEnd'];
+const ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'nextEnd', 'delay', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'discard', 'hand', 'draw', 'gameEnd'];
 
 /** Una sezione della Guida: si apre e si chiude con un tocco, così non si scorre tutto per trovare una regola. */
 function Sec({ title, open, children }: { title: ReactNode; open?: boolean; children: ReactNode }) {
@@ -270,6 +270,15 @@ export function Guide({ compact }: { compact?: boolean }) {
             La reazione scatta solo la prima volta in quel turno (o in tutta la partita) mentre la carta è in gioco; le altre volte non fa
             niente.
           </span>
+          <b>Ritardo (N)</b>
+          <span>
+            L'effetto non scatta subito: aspetta N turni interi, cominciati e finiti con la carta in gioco. Una carta con Ritardo (1) giocata
+            al turno 1 fa il suo effetto alla fine del turno 2. Il Ritardo può partire dall'arrivo, da un evento («Quando perde{' '}
+            {W.pres} · Ritardo (1)») o da un'«Attiva»; ogni volta che parte comincia un conteggio nuovo, senza fermare quelli già cominciati.
+            Se la carta lascia il gioco o perde il suo testo, il conteggio si annulla; quelli non finiti a fine partita non scattano.
+            Fa eccezione chi comincia a contare proprio uscendo dal gioco («Quando viene eliminata · Ritardo (1)»). Il segno ⏳ sulla carta dice quanti turni
+            mancano; tocca la carta per leggere che cosa farà.
+          </span>
           <b>Bloccata</b>
           <span>Una carta in mano con ⛔ non si può giocare in quel turno; dal turno dopo torna libera.</span>
           <b>Coperta fino alla fine</b>
@@ -342,7 +351,9 @@ export function Guide({ compact }: { compact?: boolean }) {
           </li>
           <li>
             <b>Effetti a tempo</b>: «Alla fine del prossimo turno» scatta una volta sola, alla fine del turno dopo l'arrivo («Se hai giocato
-            un'altra carta qui in quel turno, +4 {W.pres}»). I Costi possono cambiare solo nel prossimo turno: quelli delle carte nella tua mano,
+            un'altra carta qui in quel turno, +4 {W.pres}»). Con «Ritardo (N)» si aspettano da 1 a 5 turni interi, contati dall'arrivo, da un
+            evento o da un'«Attiva»; altre carte possono rimandare l'«All'arrivo» della prossima carta giocata, o farlo rifare con Ritardo
+            a una carta in gioco. I Costi possono cambiare solo nel prossimo turno: quelli delle carte nella tua mano,
             o quelli di tutte le carte giocate in quel turno, anche con un Costo massimo.
           </li>
           <li>

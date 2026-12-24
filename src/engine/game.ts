@@ -18,6 +18,7 @@ import {
   freshRuntime,
   frame,
   frameIfChanged,
+  fxStep,
   inPlay,
   isEventCode,
   resolveEvent,
@@ -39,6 +40,9 @@ import {
   moveUnit,
   threatFx,
   triggerArrive,
+  armDelays,
+  delayArrive,
+  runDelays,
 } from './core';
 import { botDecider } from './deciders';
 import { cardTexts } from './effects/compile';
@@ -169,6 +173,8 @@ export function startTurn(g: G) {
   const s = g.s;
   if (s.phase === 'over') return;
   g.rt.resolving = false;
+  // I «Ritardo (N)» delle carte arrivate nel turno appena finito cominciano a contare da quello.
+  armDelays(g);
   s.turn++;
   s.firstThisTurn = null;
   log(g, `— Turno ${s.turn} —`);
@@ -214,6 +220,8 @@ export function startTurn(g: G) {
   }
   // Le carte in mano e nel mazzo con un effetto «A inizio turno».
   deliverHidden(g, { type: 'turn_start' });
+  // Una carta arrivata a inizio turno non fa in tempo a cominciarlo in gioco: conta dal prossimo.
+  armDelays(g);
   frameIfChanged(g, `Turno ${s.turn}`);
 }
 
@@ -776,6 +784,9 @@ function revealCard(g: G, side: Side, pend: Pending) {
 
   const posts: { mode: string; m: (typeof s.marks)[number] }[] = [];
   let silenceArrive = false;
+  /** «All'arrivo» con Ritardo: i turni di ogni conteggio, e se quello di adesso è rimandato. */
+  const waits: number[] = [];
+  let postponed = false;
   for (const m of s.marks) {
     if (m.kind !== 'next_card' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
@@ -794,6 +805,13 @@ function revealCard(g: G, side: Side, pend: Pending) {
         break;
       case 'silence_arrive':
         silenceArrive = true;
+        break;
+      case 'delay_arrive':
+        postponed = true;
+        waits.push(m.amount ?? 1);
+        break;
+      case 'delay_again':
+        waits.push(m.amount ?? 1);
         break;
       case 'cover':
         u.data.covered = 1;
@@ -832,7 +850,11 @@ function revealCard(g: G, side: Side, pend: Pending) {
   emit(g, { type: 'arrived', unit: u, zone: u.zone, side, played: true });
   frameIfChanged(g, here);
   if (pend.hc.brandBy?.length) brandTriggered(g, u, pend.hc.brandBy);
-  if (!silenceArrive && inPlay(g, u)) triggerArrive(g, u);
+  if (!silenceArrive) {
+    if (!postponed && inPlay(g, u)) triggerArrive(g, u);
+    for (const n of waits)
+      fxStep(g, u, { label: `All'arrivo · Ritardo (${n})`, moment: 'delay', body: `${postponed ? 'Rimandato: scatterà' : 'Scatterà di nuovo'} alla fine del turno ${s.turn + n}.`, always: false }, () => delayArrive(g, u, n));
+  }
   emit(g, { type: 'arrive_effect', unit: u, zone: u.zone, side });
   // Le azioni legate alla carta nel mazzo («quando la giochi, ripete questo effetto»).
   for (const ch of pend.hc.chain ?? []) if (inPlay(g, u)) g.db.run?.(g, u, ch);
@@ -1017,6 +1039,8 @@ export function resolveTurn(
     // «In questo turno i tuoi effetti A fine turno scattano due volte».
     if (inPlay(g, u) && s.sides[u.side].endTwice === s.turn) fxOf(g, u)?.endTurn?.(g, u);
   }
+  // Poi i «Ritardo (N)» che finiscono in questo turno.
+  runDelays(g);
   for (let z = 0; z < CONFIG.zones; z++) {
     threatFx(g, z)?.endTurn?.(g, z);
     frameIfChanged(g, `${W.threat} nel ${zoneName(z)}: ${s.threats[z].name}`);

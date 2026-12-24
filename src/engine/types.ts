@@ -51,6 +51,11 @@ export interface EffectSpec {
   limit?: 'turn' | 'game';
   /** Per le reazioni: ogni N volte che scatta, il suo numero principale cresce di 1 («dopo N volte migliora»). */
   grow?: number;
+  /**
+   * «Ritardo (N)»: l'effetto scatta alla fine del turno in cui si completano N turni interi. Con on = 'delay' si conta
+   * dall'arrivo della carta; con una reazione o con «Attiva» si conta da quando scatta quella.
+   */
+  delay?: number;
 }
 
 export interface CardDef {
@@ -171,6 +176,20 @@ export interface HandCard {
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
+/** Un conteggio «Ritardo (N)» in corso: alla fine del turno `at` scatta l'effetto. Ogni avvio ne crea uno suo. */
+export interface Delay {
+  /** La carta in gioco che lo aspetta. */
+  uid: number;
+  /** Quale effetto: «codice:indice» nel testo della carta, oppure «@arrive:codice» (il suo «All'arrivo», rimandato da un'altra carta). */
+  k: string;
+  n: number;
+  /** Il turno alla cui fine scatta. */
+  at: number;
+  /** Il fatto che l'ha fatto partire (la carta, quanta Influenza…), con le carte com'erano. */
+  ev?: Ev;
+  /** La carta com'era, se quando è partito aveva già lasciato il gioco («Quando viene eliminata»). */
+  gone?: Unit;
+}
 /** Una carta giocata prima nello stesso turno: il suo codice e il rione. */
 export interface PlanStep {
   code: string;
@@ -362,6 +381,8 @@ export interface State {
   units: Unit[];
   sides: [SideState, SideState];
   marks: Mark[];
+  /** I conteggi «Ritardo (N)» in corso, dal primo partito. */
+  delays?: Delay[];
   rng: number;
   nextId: number;
   /** Influenza tolta in tutto alle carte in gioco, tue e avversarie. */
@@ -450,6 +471,19 @@ export interface Ev {
 
 // ---------- Effetti compilati ----------
 
+/** Un effetto con «Ritardo (N)» di una carta. */
+export interface DelayPart {
+  k: string;
+  n: number;
+  /** Il conteggio parte da solo quando la carta è in gioco (altrimenti lo avvia una reazione o l'«Attiva»). */
+  auto: boolean;
+  /** Che cosa farà, per i giocatori. */
+  body(): string;
+  /** Con «solo dopo l'obiettivo»: il conteggio può partire? */
+  ready?(g: G, self: Unit): boolean;
+  run(g: G, self: Unit, ev?: Ev): void;
+}
+
 export type GuardAction = 'eliminate' | 'exile' | 'move' | 'control' | 'silence';
 
 export interface ZoneEffect {
@@ -464,6 +498,8 @@ export interface ZoneEffect {
   activateCost?: number;
   activateEachTurn?: boolean;
   react?(g: G, self: Unit, ev: Ev): void;
+  /** Gli effetti con «Ritardo (N)». */
+  delayed?: DelayPart[];
   gameStart?(g: G, side: Side, code: string): void;
   drawn?(g: G, side: Side, hc: HandCard): void;
   /** «Dalla mano o dal mazzo»: la carta sente gli eventi mentre è in mano (hc) o nel mazzo (index). */

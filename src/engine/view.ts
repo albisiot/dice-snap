@@ -1,7 +1,7 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { abilityMod, card, computeBoard, findUnit, fxOf, handBonus, isFrontLine, other } from './core';
+import { abilityMod, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other } from './core';
 import { isHiddenFor } from './deciders';
 import { canActivateNow, canMoveNow, activationCost, forcedModes, forcedZone, handCostAnywhere, seesFirst, zoneClosing } from './game';
 import { ABILITIES, type Ability, type ForceMode, type G, type LogLine, type Move, type Play, type Result, type Seen, type Side, type Threat, type Unit } from './types';
@@ -32,6 +32,8 @@ export interface UnitView {
   textOf: string | null;
   /** Carta creata durante la partita. */
   created: boolean;
+  /** I «Ritardo (N)» che contano: turni interi che mancano, il turno alla cui fine scattano, che cosa faranno. */
+  delays: { left: number; at: number; body: string }[];
   /** Le abilità cambiate dagli effetti: di quanto. */
   abil: Partial<Record<Ability, number>>;
 }
@@ -179,6 +181,7 @@ export function buildView(g: G, viewer: Side): SideView {
         extra: hidden ? [] : extraNames(g, u.extra ?? []),
         textOf: hidden || !u.text ? null : card(g, u.text).name,
         created: !hidden && !!u.data.created,
+        delays: hidden ? [] : delaysOf(g, u),
         abil: hidden || !u.code ? {} : Object.fromEntries(ABILITIES.flatMap((a) => (abilityMod(u, a) ? [[a, abilityMod(u, a)]] : []))),
       });
     }
@@ -270,7 +273,7 @@ export interface PeekView {
 function wouldBeCovered(g: G, foe: Side, zone: number, code: string): boolean {
   const t = g.s.turn;
   const cover = g.s.marks.some(
-    (m) => m.kind === 'next_card' && m.mode === 'cover' && m.side === foe && m.from <= t && t <= m.until && (m.zone === undefined || m.zone === zone),
+    (m) => m.kind === 'next_card' && m.mode === 'cover' && (m.side === foe || m.side === null) && m.from <= t && t <= m.until && (m.zone === undefined || m.zone === zone),
   );
   if (cover) return true;
   const probe: Unit = { uid: -1, code, name: '', owner: foe, side: foe, zone, base: 0, bonus: 0, order: Infinity, arrivedTurn: t, silenced: false, costMod: 0, data: {} };

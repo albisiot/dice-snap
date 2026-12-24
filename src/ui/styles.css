@@ -917,6 +917,23 @@ h4 {
   color: #9ff1fb;
 }
 
+/* «Ritardo (N)»: i turni interi che mancano (sotto il segno «doppio», se c'è). */
+.ucard .wait {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  font: 600 8px/11px var(--mono);
+  letter-spacing: -1px;
+  padding: 0 3px 0 1px;
+  background: #3a4210;
+  color: #e6f28a;
+}
+
+.ucard .wait.low {
+  top: 14px;
+}
+
 .forced-note {
   border-color: var(--warn);
   font-size: 13px;

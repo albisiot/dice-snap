@@ -967,6 +967,12 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                   {detailUnit.silenced && <div className="error">Ha perso l'effetto.</div>}
                   {detailUnit.doubled && <div style={{ color: '#9ff1fb' }}>Segno «doppio»: i suoi «Sempre» contano doppio.</div>}
                   <div className="muted">{detailUnit.front ? 'In prima linea.' : 'In seconda linea.'}</div>
+                  {detailUnit.delays.map((d, i) => (
+                    <div key={i} style={{ color: '#dcea8a' }}>
+                      ⏳ {d.at === view.turn ? 'Scatta alla fine di questo turno' : `Scatta alla fine del turno ${d.at}`}
+                      {d.at > view.lastTurn ? ' (la partita finisce prima)' : ''}: {d.body}
+                    </div>
+                  ))}
                   {detailUnit.created && <div className="muted">Carta creata durante la partita.</div>}
                   {detailUnit.textOf && (
                     <div style={{ color: '#ffd98a' }}>

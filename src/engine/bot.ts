@@ -1,7 +1,7 @@
 // Il bot (sezione 10). «Goloso»: prova ogni carta in ogni rione su una copia della partita,
 // tiene la giocata che migliora di più il punteggio e ripete finché ci sono Dadi.
 import { CONFIG } from './config';
-import { canMoveInto, card, cloneG, computeBoard, other } from './core';
+import { canMoveInto, card, cloneG, computeBoard, foreseeDelays, other } from './core';
 import { ALL_FACES, botDecider, overDice, scoreFor, TWO_FACES } from './deciders';
 import { canActivateNow, canMoveNow, playTurn, resolveTurn, seesFirst, validatePlays } from './game';
 import { hashSeed, makeRng } from './rng';
@@ -66,6 +66,7 @@ function simulateOnce(g: G, side: Side, plays: Play[], acts: number[], foe: FoeP
   const bothMoves: [Move[], Move[]] = side === 0 ? [moves, fm] : [fm, moves];
   try {
     resolveTurn(g2, both, bothActs, bothMoves);
+    foreseeDelays(g2);
   } catch {
     return -Infinity;
   }

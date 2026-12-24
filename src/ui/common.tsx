@@ -327,6 +327,15 @@ export function UnitCard({
           ×2
         </span>
       )}
+      {(u?.delays.length ?? 0) > 0 && (
+        <span
+          className={`wait ${u!.doubled ? 'low' : ''}`}
+          title={u!.delays.map((d) => `Ritardo: scatta alla fine del turno ${d.at}`).join('\n')}
+        >
+          ⏳{u!.delays[0].left}
+          {u!.delays.length > 1 ? '+' : ''}
+        </span>
+      )}
       {move !== undefined && move !== null && (
         <span className={`mv ${move === 'can' ? '' : 'on'}`} title={move === 'can' ? 'Spostabile: puoi spostarla' : `La sposti nel ${W.zone} ${move + 1}`}>
           {move === 'can' ? '⇄' : `→${move + 1}`}

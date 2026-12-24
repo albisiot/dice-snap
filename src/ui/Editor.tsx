@@ -6,7 +6,7 @@ import { useMemo, useRef, useState } from 'react';
 import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type CardOverride, type Overrides } from '../data/catalog';
 import { CUSTOM_LIMITS, MAX_CUSTOM, blankCard, checkCustomCard, cleanIncoming, customFor, customRefs, nextCustomCode, uniqueName, usersOf, type MergeResult } from '../data/custom';
 import { CONFIG } from '../engine/config';
-import { EVENT_ARRIVE, EVENT_MOMENTS, LIMIT_MOMENTS, LINKS, eventWording, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
+import { EVENT_ARRIVE, EVENT_MOMENTS, LIMIT_MOMENTS, LINKS, MAX_DELAY, canDelay, delayLabel, eventWording, specDelay, specMoment, specText, validateCardNumbers, validateEffects, withDefaults } from '../engine/effects/compile';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
 import { DRAW_ACTIONS, GS_ACTIONS, GS_PLACE, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
@@ -36,10 +36,12 @@ interface EditEffect {
   limit: string;
   /** Per le reazioni: 0, oppure ogni quante volte il numero principale cresce di 1. */
   grow: number;
+  /** «Ritardo (N)»: i turni interi da aspettare; 0 = subito (reazioni e «Attiva»). */
+  delay: number;
 }
 
-const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'nextEnd', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'hidden', 'gameEnd'];
-const ACTION_MOMENTS: MomentKey[] = ['arrive', 'endTurn', 'nextEnd', 'startTurn', 'gameEnd', 'activate', 'react'];
+const MOMENT_ORDER: MomentKey[] = ['arrive', 'ongoing', 'endTurn', 'nextEnd', 'delay', 'startTurn', 'react', 'activate', 'objective', 'gameStart', 'hand', 'discard', 'draw', 'hidden', 'gameEnd'];
+const ACTION_MOMENTS: MomentKey[] = ['arrive', 'endTurn', 'nextEnd', 'delay', 'startTurn', 'gameEnd', 'activate', 'react'];
 
 const BANDS: Record<Rarity, { cost: string; table: string; note: string }> = {
   1: { cost: '1–3', table: '1→2, 2→3, 3→5', note: "effetto semplice, ~+1/+2; mai eliminare, copiare, silenziare o creare pedine" },
@@ -80,6 +82,7 @@ function fromSpec(spec: EffectSpec): EditEffect {
     link: spec.link ?? 'none',
     limit: spec.limit ?? 'none',
     grow: spec.grow ?? 0,
+    delay: specDelay(spec),
   };
 }
 
@@ -96,7 +99,9 @@ function toSpec(ed: EditEffect): EffectSpec {
       if (CARD_FILTERS.includes(ed.ef)) spec.ec = ed.ec;
     }
     if ((ed.moment === 'react' || LIMIT_MOMENTS.includes(ed.moment)) && (ed.limit === 'turn' || ed.limit === 'game')) spec.limit = ed.limit;
-    if (ed.moment === 'react' && ed.grow > 0 && t && amountKey(t)) spec.grow = ed.grow;
+    if (ed.moment === 'delay') spec.delay = Math.max(1, ed.delay);
+    else if (canDelay(spec.on) && ed.delay > 0) spec.delay = ed.delay;
+    if (ed.moment === 'react' && ed.grow > 0 && !spec.delay && t && amountKey(t)) spec.grow = ed.grow;
     if (ed.moment === 'activate') {
       spec.onCost = ed.onCost;
       if (ed.onEach) spec.onEach = true;
@@ -106,6 +111,9 @@ function toSpec(ed: EditEffect): EffectSpec {
   return spec;
 }
 
+/** I campi che dicono quando scatta un effetto: chi è legato li prende da quello prima. */
+const MOMENT_KEYS = ['on', 'ef', 'en', 'ec', 'onCost', 'onEach', 'after', 'limit', 'delay'] as const;
+
 /** Un effetto legato scatta con quello prima: ne copia momento, innesco, filtro e costo di attivazione. */
 function toSpecs(effects: EditEffect[]): EffectSpec[] {
   const out: EffectSpec[] = [];
@@ -113,9 +121,9 @@ function toSpecs(effects: EditEffect[]): EffectSpec[] {
     const spec = toSpec(ed);
     const prev = out[i - 1];
     if (i > 0 && ed.link !== 'none' && prev && TEMPLATES[ed.template]?.act) {
-      for (const k of ['on', 'ef', 'en', 'ec', 'onCost', 'onEach', 'after', 'limit'] as const) delete spec[k];
+      for (const k of MOMENT_KEYS) delete spec[k];
       delete spec.grow;
-      for (const k of ['on', 'ef', 'en', 'ec', 'onCost', 'onEach', 'after', 'limit'] as const) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
+      for (const k of MOMENT_KEYS) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
       // A fine turno e a inizio turno ogni effetto legato ha il suo «Quante volte».
       if (LIMIT_MOMENTS.includes(prev.on ?? '')) {
         if (ed.limit === 'turn' || ed.limit === 'game') spec.limit = ed.limit;
@@ -132,7 +140,7 @@ const isLinked = (effects: EditEffect[], i: number) => i > 0 && effects[i].link 
 
 function newEffect(): EditEffect {
   const t = TEMPLATES.give;
-  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, ec: CARDS[0].code, link: 'none', limit: 'none', grow: 0 };
+  return { moment: 'arrive', template: 'give', params: withDefaults(t, {}), trigger: TRIGGERS[0].v, onCost: 0, onEach: false, after: false, ef: 'none', en: 3, ec: CARDS[0].code, link: 'none', limit: 'none', grow: 0, delay: 0 };
 }
 
 export function Editor({
@@ -826,7 +834,20 @@ function CardForm({
                   </select>
                 </label>
               )}
-              {!linked && ed.moment === 'react' && TEMPLATES[ed.template]?.act && amountKey(TEMPLATES[ed.template]) && (
+              {!linked && ['delay', 'react', 'activate'].includes(ed.moment) && TEMPLATES[ed.template]?.act && (
+                <label className="field">
+                  <span>{ed.moment === 'delay' ? 'Ritardo: turni interi dopo l’arrivo' : 'Ritardo: turni interi da aspettare'}</span>
+                  <select value={ed.moment === 'delay' ? Math.max(1, ed.delay) : ed.delay} onChange={(e) => update(i, { delay: Number(e.target.value) })}>
+                    {ed.moment !== 'delay' && <option value={0}>Nessuno: scatta subito</option>}
+                    {Array.from({ length: MAX_DELAY }, (_, n) => (
+                      <option key={n + 1} value={n + 1}>
+                        {delayLabel(n + 1)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {!linked && ed.moment === 'react' && ed.delay === 0 && TEMPLATES[ed.template]?.act && amountKey(TEMPLATES[ed.template]) && (
                 <label className="field">
                   <span>Migliora col tempo</span>
                   <select value={ed.grow} onChange={(e) => update(i, { grow: Number(e.target.value) })}>
