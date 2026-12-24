@@ -917,6 +917,41 @@ h4 {
   color: #9ff1fb;
 }
 
+/* Contrassegnata: un cerchio a destra, sotto il segno «Attiva» e lontano dal nome. */
+.ucard .tagd {
+  position: absolute;
+  top: 15px;
+  right: 2px;
+  z-index: 1;
+  font: 700 10px/11px var(--mono);
+  padding: 0 2px;
+  background: #6a2c8f;
+  color: #f3dcff;
+}
+
+.ucard.fx-tag {
+  animation: fxhmark calc(0.8s * var(--fxs)) ease-out;
+}
+
+/* Il compito di una carta esiliata a inizio partita: sotto il numero del mazzo, senza allargare la riga. */
+.deck-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.deck-col > .muted.small {
+  font: 500 12.5px var(--mono);
+}
+
+.btn.quest-chip {
+  min-height: 24px;
+  font: 600 12px var(--mono);
+  padding: 2px 6px;
+}
+
 /* «Ritardo (N)»: i turni interi che mancano (sotto il segno «doppio», se c'è). */
 .ucard .wait {
   position: absolute;
@@ -2712,6 +2747,10 @@ h4 {
 
 .fxb-mute {
   background: #4a4f5a;
+}
+
+.fxb-tag {
+  background: #6a2c8f;
 }
 
 .fxb-swap {

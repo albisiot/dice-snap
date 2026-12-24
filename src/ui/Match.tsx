@@ -12,7 +12,7 @@ import { buildView, forViewer, peekPlan, renderLog, type Closing, type HandView,
 import { MOMENTS } from '../engine/effects/templates';
 import { frameMs, revealFx } from './revealFx';
 import { askBot, prepareBot } from './botClient';
-import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, UnitCard, handMarkLines } from './common';
+import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, UnitCard, handMarkLines, questText } from './common';
 import { Guide } from './later';
 import { saveMatch } from './store';
 
@@ -795,10 +795,17 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                 )}
                 <span className="muted small">{W.dice}</span>
               </div>
-              <span key={`dk${frameIdx}`} className={`muted small grow ${fx?.deck ? 'fx-cnt touch' : ''}`} style={{ textAlign: 'right' }}>
-                Mazzo {view.deckCount}
-                {fx?.deck && <b className="fx-delta">🃏</b>}
-              </span>
+              <div className="deck-col grow">
+                <span key={`dk${frameIdx}`} className={`muted small ${fx?.deck ? 'fx-cnt touch' : ''}`}>
+                  Mazzo {view.deckCount}
+                  {fx?.deck && <b className="fx-delta">🃏</b>}
+                </span>
+                {view.quests.map((q) => (
+                  <button key={q.code} className="btn small quest-chip" title={questText(q, card)} aria-label={questText(q, card)} onClick={() => setPanel('seen')}>
+                    🎯 {q.n + (q.done ? 1 : 0)}/{q.need + 1}
+                  </button>
+                ))}
+              </div>
               {phase === 'over' ? (
                 <button className="btn primary" onClick={() => setShowResult(true)}>
                   Esito
@@ -984,7 +991,12 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     {detailUnit.bonus ? `, bonus ${detailUnit.bonus > 0 ? '+' : ''}${detailUnit.bonus}` : ''}
                     {liveUnit && phase !== 'reveal' && affinityOf(g, liveUnit) ? `, affinità +${affinityOf(g, liveUnit)}` : ''})
                   </div>
-                  {detailUnit.silenced && <div className="error">Ha perso l'effetto.</div>}
+                  {detailUnit.silenced && (
+                    <div className="error">
+                      Ha perso l'effetto{detailUnit.mutedUntil !== null ? ` fino alla fine ${detailUnit.mutedUntil === view.turn ? 'di questo turno' : `del turno ${detailUnit.mutedUntil}`}` : ''}.
+                    </div>
+                  )}
+                  {detailUnit.tagged && <div style={{ color: '#e9c4ff' }}>◎ Contrassegnata: resta così finché è in gioco.</div>}
                   {detailUnit.doubled && <div style={{ color: '#9ff1fb' }}>Segno «doppio»: i suoi «Sempre» contano doppio.</div>}
                   {detailUnit.twice && <div style={{ color: '#9ff1fb' }}>Effetto raddoppiato: lo fa due volte.</div>}
                   <div className="muted">
@@ -1055,6 +1067,11 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
       {panel === 'seen' && (
         <Modal onClose={() => setPanel(null)} title="Visti">
           <div className="loglist">
+            {view.quests.map((q) => (
+              <div key={q.code} className="panel see-note" style={{ marginBottom: 6 }}>
+                🎯 {questText(q, card)}
+              </div>
+            ))}
             {view.seen.length === 0 && <p className="muted">Gli effetti d'informazione ti fanno vedere carte e {W.threats}: li trovi qui.</p>}
             {view.seen.map((s, i) => (
               <div key={i}>
@@ -1078,6 +1095,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
             </button>
             <button
               className="btn danger"
+              disabled={!!view.noQuit}
               onClick={() => {
                 if (confirm('Abbandonare la partita? Conterà come una sconfitta e non si potrà riprendere.')) {
                   saveMatch(null);
@@ -1087,6 +1105,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
             >
               Abbandona la partita
             </button>
+            {view.noQuit && <p className="error small">{view.noQuit}: da questo turno nessuno può abbandonare la partita.</p>}
           </div>
         </Modal>
       )}

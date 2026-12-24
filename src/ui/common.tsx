@@ -4,7 +4,7 @@ import { familyOf } from '../engine/core';
 import { cardTexts } from '../engine/effects/compile';
 import { PART_OF, cardName } from '../engine/effects/templates';
 import { ABILITY_NAMES, FACTION_ONE, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
-import { FAMILY_ABILITIES, FAMILIES, type Ability, type CardDef, type Faction, type Rarity, type Threat } from '../engine/types';
+import { FAMILY_ABILITIES, FAMILIES, type Ability, type CardDef, type Faction, type Quest, type Rarity, type Threat } from '../engine/types';
 import type { ExtraView, UnitView } from '../engine/view';
 import type { CardFx } from './revealFx';
 
@@ -269,6 +269,17 @@ export function handMarkLines(h: {
   return out;
 }
 
+/** Il compito di una carta esiliata a inizio partita, detto per intero. */
+export function questText(q: Quest, card: (code: string) => CardDef): string {
+  const left = q.need - q.n;
+  const todo = [
+    ...(q.done ? [] : [`«${card(q.key).name}» (l'ha messa nel tuo mazzo)`]),
+    ...(left > 0 ? [left === 1 ? "un'altra carta creata" : `altre ${left} carte create`] : []),
+  ];
+  const back = `${card(q.code).name} è in esilio`;
+  return todo.length ? `${back}: torna in gioco quando hai giocato ${todo.join(' e ')}.` : `${back} e ha finito il suo compito: torna in gioco appena c'è posto.`;
+}
+
 export function UnitCard({
   u,
   card,
@@ -335,6 +346,11 @@ export function UnitCard({
       {(u?.doubled || u?.twice) && (
         <span className="dbl" title={u.twice ? 'Effetto raddoppiato: lo fa due volte' : 'Doppio: i suoi «Sempre» contano doppio'}>
           ×2
+        </span>
+      )}
+      {u?.tagged && (
+        <span className="tagd" title="Contrassegnata: alcuni effetti colpiscono o contano le carte con questo segno">
+          ◎
         </span>
       )}
       {(u?.delays.length ?? 0) > 0 && (

@@ -227,6 +227,14 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
     build: () => ({ pins: true }),
   },
   {
+    id: 't_no_quit',
+    label: 'Non si può abbandonare la partita',
+    group: 'Sempre',
+    params: [int('turn', 'Dopo il turno (1–5)', 1, 5, 5)],
+    text: (p) => `Dopo il turno ${num(p, 'turn')} nessuno può abbandonare la partita.`,
+    build: (p) => ({ noQuit: num(p, 'turn') }),
+  },
+  {
     id: 't_cost',
     label: 'Giocare qui costa di più o di meno',
     group: 'Giocare qui',
@@ -538,5 +546,7 @@ export function compileThreat(t: Pick<Threat, 'effects'>): ThreatFx | null {
   const mult = parts.find((x) => x.affinityMult !== undefined)?.affinityMult;
   if (mult !== undefined) out.affinityMult = mult;
   if (parts.some((x) => x.pins)) out.pins = true;
+  const quit = parts.flatMap((x) => (x.noQuit === undefined ? [] : [x.noQuit]));
+  if (quit.length) out.noQuit = Math.min(...quit);
   return out;
 }

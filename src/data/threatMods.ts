@@ -14,9 +14,12 @@ export const MAX_THREAT_ABILITIES = 3;
 const IDS = new Set(THREATS.map((t) => t.id));
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 
-export function validateAbilities(a: unknown): string | null {
+/** Quante abilità chiede come minimo: nessuna, se è uno di quelli speciali. */
+export const minAbilities = (id: string): number => (THREATS.find((t) => t.id === id)?.special ? 0 : 1);
+
+export function validateAbilities(a: unknown, min = 1): string | null {
   if (!Array.isArray(a)) return 'Le abilità devono essere una lista.';
-  if (a.length < 1 || a.length > MAX_THREAT_ABILITIES) return `Un Imprevisto chiede da 1 a ${MAX_THREAT_ABILITIES} abilità.`;
+  if (a.length < min || a.length > MAX_THREAT_ABILITIES) return `Un Imprevisto chiede da ${min} a ${MAX_THREAT_ABILITIES} abilità.`;
   if (!a.every((x) => typeof x === 'string' && (ABILITIES as readonly string[]).includes(x))) return 'Abilità sconosciuta.';
   if (new Set(a).size !== a.length) return 'Ogni abilità una volta sola.';
   return null;
@@ -51,7 +54,7 @@ export function threatsWith(local: unknown = {}): { threats: Threat[]; errors: s
     }
     const out: Threat = structuredClone(t);
     if (o.abilities) {
-      const err = validateAbilities(o.abilities);
+      const err = validateAbilities(o.abilities, minAbilities(t.id));
       if (err) errors.push(`${t.name}: ${err}`);
       else out.abilities = o.abilities;
     }
@@ -78,7 +81,7 @@ export function cleanThreatMods(raw: unknown): { mods: ThreatOverrides; discarde
       continue;
     }
     const ov = pickThreatOverride(o);
-    const err = !ov ? 'modifica non valida.' : (ov.abilities && validateAbilities(ov.abilities)) || (ov.effects && validateThreatEffects(ov.effects));
+    const err = !ov ? 'modifica non valida.' : (ov.abilities && validateAbilities(ov.abilities, minAbilities(id))) || (ov.effects && validateThreatEffects(ov.effects));
     if (err) discarded.push(`${THREATS.find((t) => t.id === id)!.name}: ${err}`);
     else mods[id] = ov!;
   }

@@ -1,4 +1,5 @@
-// Le 21 carte personalizzate che prima l'EDITOR sapeva fare solo in forma semplificata, scritte con i suoi effetti.
+// Le carte personalizzate che prima l'EDITOR sapeva fare solo in forma semplificata (X01–X21, con X22 che serve a X16)
+// o non sapeva fare affatto (X23–X31), scritte con i suoi effetti.
 // Il commento sopra ogni carta è quello che deve fare, parola per parola.
 import type { CardDef, EffectSpec } from '../src/engine/types';
 import { mk } from './helpers';
@@ -82,4 +83,28 @@ export const EXACT: CardDef[] = [
   ]),
   // Il testo che X16 dà alla carta a cui si unisce. Obiettivo: questa carta ha almeno 5 Influenza → la raddoppia.
   mk('X22', 1, 1, [e('objective', { goal: 'self_pres_n', n: 5, reward: 'self_double' })]),
+  // A inizio turno: aggiunge X24 alla tua mano. Obiettivo: 3 carte avversarie contrassegnate → aggiunge X25 qui.
+  mk('X23', 2, 3, [
+    e('create', { n: 1, to: 'own', filter: 'card', code: 'X24' }, { on: 'startTurn' }),
+    e('objective', { goal: 'marked_n', n: 3, reward: 'add_here', code: 'X25' }),
+  ]),
+  // Evento: contrassegna la carta avversaria più economica qui. Una carta non si contrassegna due volte.
+  event('X24', 0, [e('mark_card', { target: 'foe_cheapest_here' })]),
+  // Evento: toglie il testo a tutte le carte contrassegnate fino al turno successivo.
+  event('X25', 0, [e('silence', { target: 'all_any', tf: 'marked', span: 'next' })]),
+  // All'arrivo: sostituisce l'Imprevisto di questo rione con il Vesuvio.
+  mk('X26', 5, 8, [e('threat_change', { mode: 'pick', tid: 'T19', where: 'here' })]),
+  // Attiva: nei turni dispari il rione di sinistra diventa Rovine; nei turni pari lo diventa quello di destra.
+  mk('X27', 4, 7, [
+    e('threat_change', { mode: 'pick', tid: 'T20', where: 'zone0', cond: 'turn_odd' }, act),
+    e('threat_change', { mode: 'pick', tid: 'T20', where: 'zone2', cond: 'turn_even' }, { ...act, link: 'else' }),
+  ]),
+  // Se un'altra tua carta qui sta per essere eliminata, elimina questa al suo posto. Quando viene eliminata torna in mano (una volta sola).
+  mk('X28', 1, 3, [e('stand_in', { scope: 'here' }), e('self_to_hand', { pm: 'card' }, { on: 'self_eliminated', limit: 'game' })]),
+  // Sempre: +3 per ogni «Attiva» usato in questa partita.
+  mk('X29', 6, 8, [e('o_per', { count: 'acts_all', amount: 3 })]),
+  // Inizio partita: si esilia e mette nel tuo mazzo una carta a caso. Giocate quella e altre 3 carte create, torna in gioco in un rione a caso.
+  mk('X30', 2, 8, [e('gs_quest', { rs: 'all', n: 3 })]),
+  // Dà Ritardo (2) alla prossima carta con un «All'arrivo» che viene giocata.
+  mk('X31', 1, 4, [e('next_card', { who: 'any', mode: 'delay_arrive', wait: 2, scope: 'anywhere', span: 'next', nf: 'arrive' })]),
 ];

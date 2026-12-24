@@ -242,7 +242,15 @@ in corso restano salvati sul dispositivo (localStorage).
   inizio partita, in mano o nel mazzo; «Scegli una carta» per gli effetti legati; il legame «E anche»; l'innesco «Quando
   metti in gioco una carta creata»; la meta «hai riempito un rione N volte»; il filtro «create» per i Costi; lo spostamento
   nel rione col totale più basso; quantità pari all'Influenza persa o a quella di una carta precisa; unirsi in un'altra
-  carta dandole il testo di una carta precisa. In `tests/exact-cards.data.ts` ci sono 21 carte che li usano.
+  carta dandole il testo di una carta precisa.
+- **Contrassegni, sacrifici, compiti, Imprevisti speciali**: «Contrassegna carte in gioco» (il segno ◎ non si mette due volte)
+  con il filtro «contrassegnate» per ogni effetto; «perde l'effetto» per sempre o fino alla fine di questo turno o del
+  prossimo; «Si fa eliminare al posto delle tue altre carte»; le reazioni «una volta per partita» restano usate anche se la
+  carta torna in mano o si rigenera; conteggio degli effetti «Attiva» usati nella partita; meta «N carte avversarie
+  contrassegnate» e ricompensa «aggiunge qui una carta precisa»; «Lascia il mazzo e torna in gioco dopo un compito»;
+  «Cambia un Imprevisto» del rione a sinistra, al centro o a destra. Due Imprevisti speciali, Vesuvio (dopo il turno 5
+  non si può abbandonare) e Rovine (nessuna regola né abilità), non escono mai a caso: li porta solo l'effetto di una carta.
+  In `tests/exact-cards.data.ts` ci sono 30 carte personalizzate che usano gli effetti di questi due punti.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,
@@ -253,7 +261,7 @@ in corso restano salvati sul dispositivo (localStorage).
 - **Regole degli Imprevisti**: quasi ogni Imprevisto ha una regola per il suo rione, uguale per i due giocatori
   e attiva da quando si scopre (es. «Qui le carte con Costo 2 o meno hanno +1 Influenza», «Quando si scopre, ogni
   giocatore pesca una carta», «Le carte qui non possono essere spostate»). Nella scheda «Imprevisti» dell'EDITOR si
-  cambiano le abilità richieste (1–3) e le regole (fino a 2, fra 14 modelli in `src/engine/effects/threats.ts`); le
+  cambiano le abilità richieste (1–3) e le regole (fino a 2, fra 15 modelli in `src/engine/effects/threats.ts`); le
   modifiche si salvano nel browser (`alea.threats.v1`), si esportano in JSON (`alea-imprevisti.json`) e viaggiano nei link.
 - **Vedere prima e ultimo turno per giocare**: «Vedi la giocata avversaria prima della tua» (nel prossimo turno o in
   ogni turno successivo): le carte che l'avversario giocherà compaiono già sul tabellone, tratteggiate, e il bot che ha

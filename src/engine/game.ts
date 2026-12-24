@@ -48,6 +48,9 @@ import {
   armDelays,
   delayArrive,
   runDelays,
+  endMutes,
+  questPlayed,
+  questsReady,
 } from './core';
 import { botDecider } from './deciders';
 import { cardTexts } from './effects/compile';
@@ -105,7 +108,8 @@ function pickThreats(g: G, ids?: string[]): { threats: Threat[]; reserve: Threat
     });
     return { threats: list.slice(0, CONFIG.zones), reserve: list.slice(CONFIG.zones) };
   }
-  const shuffled = shuffleInPlace(g, all.slice());
+  // Gli Imprevisti speciali arrivano solo con l'effetto di una carta.
+  const shuffled = shuffleInPlace(g, all.filter((t) => !t.special));
   const chosen: Threat[] = [];
   const places = new Set<string>();
   for (const t of shuffled) {
@@ -770,6 +774,8 @@ function revealCard(g: G, side: Side, pend: Pending) {
     const eu = resolveEvent(g, side, pend.zone, code, { cost: pend.cost, created: pend.hc.created, muted: pend.hc.muted, text: pend.hc.textOf, extra: pend.hc.extra });
     if (eu && pend.hc.brandBy?.length) brandTriggered(g, eu, pend.hc.brandBy);
     sd.lastPlayed = code;
+    questPlayed(g, side, pend.hc);
+    frameIfChanged(g, `${sideName(side)}: Evento ${c.name} nel ${zoneName(pend.zone)}`);
     return;
   }
   // L'Influenza in più che aveva in mano (effetti «Sempre») resta.
@@ -777,6 +783,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   u.costMod = pend.hc.costMod;
   u.data.drawnTurn = pend.hc.drawnTurn;
   if (pend.hc.lateDraw) u.data.lateDraw = 1;
+  if (pend.hc.lim) Object.assign(u.data, pend.hc.lim);
   u.data.playN = playN;
   u.data.cost = pend.cost;
   u.data.played = s.turn;
@@ -890,14 +897,15 @@ function revealCard(g: G, side: Side, pend: Pending) {
       if (now > 0) changePresence(g, u, now, src?.side ?? side);
     } else if (mode === 'devour' && srcIn) {
       const gain = Math.max(0, presenceOf(g, u));
-      eliminate(g, u, src!.side);
-      if (gain > 0 && inPlay(g, src!)) changePresence(g, src!, gain, src!.side);
+      const gone = eliminate(g, u, src!.side);
+      if (gone && gain > 0 && inPlay(g, src!)) changePresence(g, src!, gain, src!.side);
     } else if (mode === 'give_source' && srcIn) changePresence(g, src!, m.amount ?? 0, src!.side);
     else if (mode === 'deck_swap') swapWithDeck(g, u.side, u, 'random');
   }
   if (!unseen) sd.lastPlayed = code;
   // «I primi N personaggi che peschi»: quando li hai giocati tutti si uniscono.
   if (pend.hc.tag) tagPlayed(g, side, pend.hc.tag, u);
+  if (!unseen) questPlayed(g, side, pend.hc);
   frameIfChanged(g, here);
 }
 
@@ -919,6 +927,7 @@ function activateUnit(g: G, side: Side, uid: number) {
   const fx = fxOf(g, u)!;
   if (fx.activateEachTurn) u.data.actTurn = g.s.turn;
   else u.data.actUsed = 1;
+  if (!isUntouchable(g, u)) g.s.sides[side].actsUsed = (g.s.sides[side].actsUsed ?? 0) + 1;
   log(g, `${sideName(side)} attiva {0}.`, [u], side);
   frame(g, `${sideName(side)} attiva ${u.name}`);
   fx.activate!(g, u);
@@ -1083,6 +1092,8 @@ export function resolveTurn(
 
   handMarks(g);
   for (const side of [0, 1] as Side[]) {
+    // Chi aveva finito il suo compito ma non trovava posto ci riprova.
+    questsReady(g, side);
     const sd = s.sides[side];
     sd.leftoverStreak = sd.leftover > 0 ? (sd.leftoverStreak ?? 0) + 1 : 0;
     if (sd.charge > 0 && sd.leftover === 0) {
@@ -1104,7 +1115,7 @@ export function resolveTurn(
     s.phase = 'over';
     const r = s.result;
     log(g, r.winner === null ? 'La partita finisce in parità.' : `Vince ${sideName(r.winner)}!`);
-  }
+  } else endMutes(g);
 
   s.marks = s.marks.filter((m) => m.until > s.turn);
   g.rt.resolving = false;

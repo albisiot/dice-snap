@@ -1,7 +1,7 @@
 // EDITOR degli Imprevisti: le abilità che chiedono (affinità) e fino a 2 regole per il loro rione.
 // Nome e luogo restano quelli ufficiali. Le modifiche si ricontrollano sempre (threatsWith).
 import { useState } from 'react';
-import { MAX_THREAT_ABILITIES, validateAbilities, type ThreatOverride, type ThreatOverrides } from '../data/threatMods';
+import { MAX_THREAT_ABILITIES, minAbilities, validateAbilities, type ThreatOverride, type ThreatOverrides } from '../data/threatMods';
 import { THREATS } from '../data/threats';
 import { CONFIG } from '../engine/config';
 import { MAX_THREAT_EFFECTS, THREAT_TEMPLATES, THREAT_TEMPLATE_MAP, threatEffectText, threatWithDefaults, validateThreatEffects } from '../engine/effects/threats';
@@ -55,13 +55,13 @@ export function ThreatEditor({
             >
               <div className="grow">
                 <div>
-                  {t.name} {Object.hasOwn(threatMods, t.id) && <span className="mod">● modificato</span>}
+                  {t.name} {t.special && <span className="muted small">· speciale</span>} {Object.hasOwn(threatMods, t.id) && <span className="mod">● modificato</span>}
                 </div>
                 <div className="muted small">
-                  {t.place} · {t.abilities.map((a) => ABILITY_NAMES[a]).join(', ')}
+                  {t.place} · {t.abilities.map((a) => ABILITY_NAMES[a]).join(', ') || 'nessuna abilità'}
                 </div>
                 <div className="small" style={{ color: t.effects?.length ? 'var(--text)' : 'var(--muted)' }}>
-                  {t.effects?.length ? t.effects.map(threatEffectText).join(' ') : 'Nessuna regola: solo affinità.'}
+                  {t.effects?.length ? t.effects.map(threatEffectText).join(' ') : t.abilities.length ? 'Nessuna regola: solo affinità.' : 'Nessuna regola e nessuna affinità.'}
                 </div>
               </div>
             </button>
@@ -108,7 +108,7 @@ function ThreatForm({
   const orig = official(threat.id);
   const [abilities, setAbilities] = useState<Ability[]>(threat.abilities);
   const [effects, setEffects] = useState<ThreatEffectSpec[]>(() => (threat.effects ?? []).map((e) => ({ template: e.template, params: threatWithDefaults(THREAT_TEMPLATE_MAP[e.template], e.params) })));
-  const error = validateAbilities(abilities) ?? validateThreatEffects(effects);
+  const error = validateAbilities(abilities, minAbilities(threat.id)) ?? validateThreatEffects(effects);
   const dirty = !same(abilities, threat.abilities) || !same(effects, threat.effects ?? []);
 
   const toggle = (a: Ability) => setAbilities(abilities.includes(a) ? abilities.filter((x) => x !== a) : [...abilities, a]);
@@ -123,6 +123,9 @@ function ThreatForm({
           <div className="muted small">
             {threat.place} · {threat.id}
           </div>
+          {threat.special && (
+            <div className="small">Speciale: non esce mai a caso. Lo porta in gioco solo l'effetto di una carta («Cambia un {W.threat}» → un {W.threat} preciso).</div>
+          )}
         </div>
         <button className="btn small" disabled={!modified} onClick={onShare} title={modified ? 'Manda questo Imprevisto modificato con un link' : 'Non è modificato'}>
           Condividi
@@ -140,7 +143,7 @@ function ThreatForm({
       <div>
         <b>Abilità richieste</b>{' '}
         <span className="muted small">
-          (da 1 a {MAX_THREAT_ABILITIES}: ogni carta con {CONFIG.affinity.min} o più in una di queste prende +{CONFIG.affinity.perAbility}, fino a +{CONFIG.affinity.max})
+          (da {minAbilities(threat.id)} a {MAX_THREAT_ABILITIES}: ogni carta con {CONFIG.affinity.min} o più in una di queste prende +{CONFIG.affinity.perAbility}, fino a +{CONFIG.affinity.max})
         </span>
         <div className="stats-edit" style={{ marginTop: 6 }}>
           {FAMILIES.map((f) => (
@@ -232,11 +235,11 @@ function ThreatForm({
           + Aggiungi una regola
         </button>
       )}
-      {effects.length === 0 && <div className="muted small">Senza regole l'{W.threat} conta solo per l'affinità.</div>}
+      {effects.length === 0 && <div className="muted small">{abilities.length ? `Senza regole l'${W.threat} conta solo per l'affinità.` : `Senza regole né abilità questo ${W.threat} non fa niente.`}</div>}
       {error && <div className="error">{error}</div>}
       {modified && (
         <div className="muted small">
-          Originale: {orig.abilities.map((a) => ABILITY_NAMES[a]).join(', ')}.{' '}
+          Originale: {orig.abilities.map((a) => ABILITY_NAMES[a]).join(', ') || 'nessuna abilità'}.{' '}
           {orig.effects?.length ? orig.effects.map(threatEffectText).join(' ') : 'Nessuna regola.'}
         </div>
       )}

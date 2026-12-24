@@ -45,6 +45,10 @@ import {
   takeCreated,
   growLarge,
   sizeOfCode,
+  shielded,
+  startQuest,
+  usedLimits,
+  canSilence,
   isUntouchable,
   handUntouchable,
   triggerArrive,
@@ -86,7 +90,7 @@ import {
 import { CARDS } from '../../data/cards';
 import { THREATS } from '../../data/threats';
 import { ABILITY_NAMES, W } from '../theme';
-import { ABILITIES, type Ability, type Db, type EffectSpec, type Ev, type ForceMode, type G, type HandCard, type Side, type Unit, type ZoneEffect } from '../types';
+import { ABILITIES, type Ability, type Db, type EffectSpec, type Ev, type ForceMode, type G, type HandCard, type Side, type Threat, type Unit, type ZoneEffect } from '../types';
 import {
   ACT_COUNTS,
   CARD_FILTERS,
@@ -112,8 +116,11 @@ import {
   TARGETS_DOUBLE,
   TARGETS_FOE,
   TARGETS_FOE_ONE,
+  T_ANY,
   T_FOE_GROUP,
   T_FOE_ONE,
+  T_OWN_GROUP,
+  T_OWN_ONE,
   TARGETS_OWN,
   TARGETS_SILENCE,
   ZONE_SCOPES,
@@ -1560,11 +1567,20 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'silence',
     moment: 'arrive',
     label: "Toglie l'effetto",
-    params: [en('target', 'A chi', [...TARGETS_SILENCE, ...targetOpts(['foe_all', 'any_strongest_here'])], 'foe_strongest_here'), COND()],
-    text: (p) => `${condPrefix(str(p, 'cond'))}${condPrefix(str(p, 'cond')) ? TL(p.target) : cap1(TL(p.target))} perde l'effetto${str(p, 'target').includes('all') ? ' (tutte)' : ''}.`,
+    params: [
+      en('target', 'A chi', [...TARGETS_SILENCE, ...targetOpts(['foe_all', 'any_strongest_here', 'all_any'])], 'foe_strongest_here'),
+      en('span', 'Per quanto', o([['ever', 'per sempre'], ['turn', 'fino alla fine di questo turno'], ['next', 'fino alla fine del prossimo turno']])),
+      COND(),
+    ],
+    text: (p) => {
+      const t = TL(p.target);
+      const span = { turn: ' fino alla fine di questo turno', next: ' fino alla fine del prossimo turno' }[str(p, 'span')] ?? '';
+      return `${condPrefix(str(p, 'cond'))}${condPrefix(str(p, 'cond')) ? t : cap1(t)} ${/^(le|tutte) /.test(t) ? 'perdono' : 'perde'} l'effetto${span}.`;
+    },
     act: (p) => (g, self, ev) => {
       if (!cond(g, self, str(p, 'cond'))) return;
-      forTargets(g, self, str(p, 'target'), ev, (g, s, t) => silence(g, t, s.side), "a quale carta togliere l'effetto?", (u) => !!u.code && !u.silenced);
+      const until = { turn: g.s.turn, next: g.s.turn + 1 }[str(p, 'span')];
+      forTargets(g, self, str(p, 'target'), ev, (g, s, t) => silence(g, t, s.side, until), "a quale carta togliere l'effetto?", (u) => canSilence(u, until));
     },
   },
   {
@@ -2534,6 +2550,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           delete t.text;
           delete t.extra;
           t.silenced = false;
+          delete t.data.muteEnd;
           log(g, '{0} ha di nuovo il suo testo.', [t]);
           noteTouched(g, t.side, t.code);
         },
@@ -3394,6 +3411,11 @@ export const GOALS: Goal[] = [
     done: (g, side, _c, _u, n) => (g.s.sides[side].fills ?? 0) >= n,
   },
   {
+    v: 'marked_n',
+    label: (n) => (n === 1 ? 'avere in gioco una carta avversaria contrassegnata' : `avere in gioco almeno ${n} carte avversarie contrassegnate`),
+    done: (g, side, _c, _u, n) => unitsOf(g, other(side)).filter((u) => u.data.tagged).length >= n,
+  },
+  {
     v: 'elim_zones_n',
     label: (n) => (n === 1 ? 'avere una tua carta eliminata' : `avere tue carte eliminate in almeno ${n} rioni diversi`),
     done: (g, side, _c, _u, n) => (g.s.sides[side].elimZones ?? []).length >= n,
@@ -3402,8 +3424,13 @@ export const GOALS: Goal[] = [
 
 interface Reward {
   v: string;
-  label: (n: number) => string;
-  give: (g: G, side: Side, code: string, unit: Unit | null, n: number) => void;
+  /** p: i parametri dell'obiettivo; senza, l'etichetta dell'elenco. */
+  label: (n: number, p?: P) => string;
+  give: (g: G, side: Side, code: string, unit: Unit | null, n: number, p: P) => void;
+  /** Vale solo con la carta in gioco: finché è in mano l'obiettivo aspetta. */
+  inPlay?: boolean;
+  /** Non usa «Quantità della ricompensa». */
+  fixed?: boolean;
 }
 
 function selfHandEntries(g: G, side: Side, code: string) {
@@ -3465,6 +3492,7 @@ export const REWARDS: Reward[] = [
   },
   {
     v: 'self_double',
+    fixed: true,
     label: () => `questa carta raddoppia la sua ${W.pres}`,
     give: (g, side, code, u) => {
       if (u) changePresence(g, u, presenceOf(g, u), side);
@@ -3511,6 +3539,7 @@ export const REWARDS: Reward[] = [
   },
   {
     v: 'self_next',
+    fixed: true,
     label: () => 'questa carta si trasforma nella sua forma successiva (anche se è in mano)',
     give: (g, side, code, u) => {
       const nx = card(g, code).next;
@@ -3528,7 +3557,17 @@ export const REWARDS: Reward[] = [
     },
   },
   { v: 'horde', label: (n) => `Orda +${n}`, give: (g, side, _c, u, n) => hordeGive(g, side, u ? u.zone : -1, n) },
-  { v: 'none', label: () => "ricompensa negli effetti «Dopo l'obiettivo»", give: () => {} },
+  {
+    v: 'add_here',
+    fixed: true,
+    inPlay: true,
+    label: (_n, p) => (p ? `aggiunge qui ${cardName(str(p, 'code'))}, che fa subito il suo effetto` : 'aggiunge qui una carta precisa, che fa subito il suo effetto (scegli sotto)'),
+    give: (g, side, _c, u, _n, p) => {
+      const code = str(p, 'code');
+      if (u && g.db.cards[code]) putIntoPlay(g, side, u.zone, code, true, { created: true, by: u.uid });
+    },
+  },
+  { v: 'none', fixed: true, label: () => "ricompensa negli effetti «Dopo l'obiettivo»", give: () => {} },
 ];
 
 const HAND_COUNTS = COUNTS.filter((c) =>
@@ -3689,20 +3728,21 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       { ...en('gf', 'Quali carte', TARGET_FILTERS.filter((f) => f.v !== 'none'), 'cost_ge'), showIf: (p) => str(p, 'goal') === 'filtered_n' },
       { ...int('gn', 'N del filtro', 0, 12, 4), showIf: (p) => str(p, 'goal') === 'filtered_n' && FILTER_N.includes(str(p, 'gf')) },
       en('reward', 'Ricompensa', REWARDS.map((x) => ({ v: x.v, label: x.label(0).replace(/\b0\b/g, 'N') }))),
-      { ...int('amount', 'Quantità della ricompensa', 1, 5, 1), showIf: (p) => !['none', 'self_next', 'self_double'].includes(str(p, 'reward')) },
+      { ...int('amount', 'Quantità della ricompensa', 1, 5, 1), showIf: (p) => !REWARDS.find((x) => x.v === str(p, 'reward'))?.fixed },
+      cardParam((p) => str(p, 'reward') === 'add_here'),
     ],
     text: (p) => {
       const goal = GOALS.find((x) => x.v === str(p, 'goal'))!;
       const rew = REWARDS.find((x) => x.v === str(p, 'reward'))!;
-      return `${cap1(goal.label(num(p, 'n'), p))} → ${rew.label(num(p, 'amount'))}.`;
+      return `${cap1(goal.label(num(p, 'n'), p))} → ${rew.label(num(p, 'amount'), p)}.`;
     },
     build: (p) => {
       const goal = GOALS.find((x) => x.v === str(p, 'goal'))!;
       const rew = REWARDS.find((x) => x.v === str(p, 'reward'))!;
       return {
         objective: {
-          done: (g, side, code, unit) => goal.done(g, side, code, unit, num(p, 'n'), p),
-          reward: (g, side, code, unit) => rew.give(g, side, code, unit, num(p, 'amount')),
+          done: (g, side, code, unit) => (!rew.inPlay || !!unit) && goal.done(g, side, code, unit, num(p, 'n'), p),
+          reward: (g, side, code, unit) => rew.give(g, side, code, unit, num(p, 'amount'), p),
         },
       };
     },
@@ -5015,13 +5055,26 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         ]),
       ),
       { ...en('tid', `Quale ${W.threat}`, o(THREATS.map((t) => [t.id, `${t.name} (${t.place})`] as [string, string]))), showIf: (p) => str(p, 'mode') === 'pick' },
-      { ...en('where', 'Quale', o([['here', 'di questo rione'], ['other', 'di un altro rione a caso']])), showIf: (p) => str(p, 'mode') !== 'copy' },
+      {
+        ...en(
+          'where',
+          'Quale',
+          o([
+            ['here', 'di questo rione'],
+            ['other', 'di un altro rione a caso'],
+            ['zone0', 'del primo rione (quello a sinistra)'],
+            ['zone1', 'del rione centrale'],
+            ['zone2', 'del terzo rione (quello a destra)'],
+          ]),
+        ),
+        showIf: (p) => str(p, 'mode') !== 'copy',
+      },
       COND(),
     ],
     text: (p) => {
       const pre = condPrefix(str(p, 'cond'));
       const cap = (x: string) => (pre ? x : x.charAt(0).toUpperCase() + x.slice(1));
-      const wh = str(p, 'where') === 'here' ? 'di questo rione' : 'di un altro rione a caso';
+      const wh = { here: 'di questo rione', zone0: 'del primo rione', zone1: 'del rione centrale', zone2: 'del terzo rione' }[str(p, 'where')] ?? 'di un altro rione a caso';
       switch (str(p, 'mode')) {
         case 'swap':
           return pre + cap(`scambia l'${W.threat} ${wh} con quello di un altro rione.`);
@@ -5042,12 +5095,16 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       };
       const say = (zz: number) =>
         log(g, s.revealed[zz] ? `Nel ${zoneName(zz)} ora c'è un altro ${W.threat}: ${s.threats[zz].name}.` : `L'${W.threat} coperto del ${zoneName(zz)} cambia.`);
+      // Un Imprevisto speciale non resta fra quelli di riserva: torna solo con un'altra carta.
+      const retire = (t: Threat) => {
+        if (!t.special) s.reserve.push(t);
+      };
       const mode = str(p, 'mode');
       if (mode === 'copy') {
         if (self.zone < 0 || s.zones[self.zone].destroyed) return;
         for (const z of alive) {
           if (z === self.zone) continue;
-          s.reserve.push(s.threats[z]);
+          retire(s.threats[z]);
           s.threats[z] = s.threats[self.zone];
           s.revealed[z] = s.revealed[self.zone];
           forget(z);
@@ -5055,14 +5112,15 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         }
         return;
       }
-      const z = str(p, 'where') === 'here' ? self.zone : atRandom(g, alive.filter((x) => x !== self.zone));
+      const where = str(p, 'where');
+      const z = where === 'here' ? self.zone : where.startsWith('zone') ? Number(where.slice(4)) : atRandom(g, alive.filter((x) => x !== self.zone));
       if (z === undefined || z < 0 || s.zones[z].destroyed) return;
       if (mode === 'pick') {
         const nt = g.db.threats.find((t) => t.id === str(p, 'tid'));
         if (!nt || s.threats[z].id === nt.id) return;
         const ri = s.reserve.findIndex((t) => t.id === nt.id);
         if (ri >= 0) s.reserve.splice(ri, 1);
-        s.reserve.push(s.threats[z]);
+        retire(s.threats[z]);
         s.threats[z] = nt;
         forget(z);
         say(z);
@@ -5080,7 +5138,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       }
       const nt = s.reserve.shift();
       if (!nt) return;
-      s.reserve.push(s.threats[z]);
+      retire(s.threats[z]);
       s.threats[z] = nt;
       forget(z);
       say(z);
@@ -7223,7 +7281,7 @@ const NEW_TEMPLATES: TemplateDef[] = [
       // Unita, eliminata, esiliata o scartata: si riprende da dov'è finita (se non l'ha già presa qualcun altro).
       const back = fromPiles(g, self.owner, code, ['exiled', 'eliminated', 'discard']);
       if (!back) return;
-      if (addToHand(g, self.owner, code, { costMod: self.costMod + num(p, 'costMod'), presMod, created: !!self.data.created })) log(g, '{0} torna in mano.', [self]);
+      if (addToHand(g, self.owner, code, { costMod: self.costMod + num(p, 'costMod'), presMod, created: !!self.data.created, ...usedLimits(self) })) log(g, '{0} torna in mano.', [self]);
       else back();
     },
   },
@@ -7279,6 +7337,7 @@ const NEW_TEMPLATES: TemplateDef[] = [
       try {
         const u = putIntoPlay(g, self.side, z, code, false, { presMod: pres - written, created: !!self.data.created, by: self.data.by });
         if (!u) return back();
+        Object.assign(u.data, usedLimits(self).lim);
         const then = str(p, 'then');
         if (then === 'no' || !inPlay(g, u)) return;
         if (then === 'arrive') return triggerArrive(g, u);
@@ -7443,6 +7502,62 @@ const NEW_TEMPLATES: TemplateDef[] = [
     build: (p) => ({ survive: { n: num(p, 'n'), gain: num(p, 'gain') } }),
   },
   {
+    id: 'stand_in',
+    moment: 'ongoing',
+    label: 'Si fa eliminare al posto delle tue altre carte',
+    params: [en('scope', 'Quali carte salva', o([['here', 'le tue altre carte qui'], ['any', 'le tue altre carte ovunque']]))],
+    text: (p) => `Se un'altra tua carta${str(p, 'scope') === 'any' ? '' : ' qui'} sta per essere eliminata, viene eliminata questa al suo posto.`,
+    build: (p) => ({ standIn: str(p, 'scope') === 'any' ? 'any' : 'here' }),
+  },
+  {
+    id: 'mark_card',
+    moment: 'arrive',
+    label: 'Contrassegna carte in gioco',
+    params: [en('target', 'Quali', targetOpts([...T_FOE_ONE, ...T_FOE_GROUP, ...T_OWN_ONE, ...T_OWN_GROUP, ...T_ANY, 'event_unit']), 'foe_cheapest_here')],
+    text: (p) => `Contrassegna ${TL(p.target)}, fra quelle non ancora contrassegnate.`,
+    act: (p) => (g, self, ev) => {
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, _s, t) => {
+          if (t.data.tagged || shielded(g, t)) return;
+          t.data.tagged = 1;
+          log(g, '{0} è contrassegnata.', [t]);
+          noteTouched(g, t.side, t.code ?? '', t);
+        },
+        'quale carta contrassegnare?',
+        (u) => !u.data.tagged,
+      );
+    },
+  },
+  {
+    id: 'gs_quest',
+    moment: 'gameStart',
+    label: 'Lascia il mazzo e torna in gioco dopo un compito',
+    params: [
+      en('rs', 'La carta a caso che mette nel tuo mazzo', RANDOM_SOURCES),
+      int('n', 'Altre carte create da giocare', 0, 6, 3),
+      en('arrive', "Quando torna: «All'arrivo»", ARRIVE_OPTS),
+    ],
+    text: (p) => {
+      const n = num(p, 'n');
+      const more = n === 0 ? '' : n === 1 ? " e un'altra carta creata" : ` e altre ${n} carte create`;
+      return `Si esilia e mette nel tuo mazzo una carta a caso ${str(p, 'rs') === 'all' ? 'del catalogo' : 'della riserva'}. Quando hai giocato quella carta${more}, torna in gioco in un rione a caso, ${arriveText(p, false)}.`;
+    },
+    build: (p) => ({
+      gameStart: (g, side, code) => {
+        const deck = g.s.sides[side].deck;
+        const list = randomBase(g, p).filter((c) => c !== code && !deck.includes(c) && !g.db.untouchable?.has(c));
+        const key = atRandom(g, list);
+        if (!key) return;
+        startQuest(g, side, code, key, num(p, 'n'), str(p, 'arrive') === 'yes');
+        seen(g, side, `${card(g, code).name} è in esilio: tornerà dopo il suo compito. Nel tuo mazzo ora c'è ${card(g, key).name}.`, [key]);
+      },
+    }),
+  },
+  {
     id: 'large',
     moment: 'ongoing',
     label: 'GIGANTE (occupa due posti)',
@@ -7465,7 +7580,7 @@ export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION
 // ---------- Filtri e condizione per tutti i modelli ----------
 
 /** Modelli fatti solo di regole fisse (niente da accendere o spegnere con una condizione). */
-const FLAG_ONLY = new Set(['o_nullify', 'o_cap', 'o_double_ongoing', 'o_double_arrive', 'movable', 'survive', 'large', 'untouchable']);
+const FLAG_ONLY = new Set(['o_nullify', 'o_cap', 'o_double_ongoing', 'o_double_arrive', 'movable', 'survive', 'stand_in', 'large', 'untouchable']);
 /** Parole che restano maiuscole anche dopo «Se …,». */
 const KEEP_CAPS = [W.pres, W.dice, W.die, W.threat, 'Orda'];
 

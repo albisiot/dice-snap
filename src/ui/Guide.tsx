@@ -279,6 +279,16 @@ export function Guide({ compact }: { compact?: boolean }) {
             Fa eccezione chi comincia a contare proprio uscendo dal gioco («Quando viene eliminata · Ritardo (1)»). Il segno ⏳ sulla carta dice quanti turni
             mancano; tocca la carta per leggere che cosa farà.
           </span>
+          <b>Senza effetto</b>
+          <span>
+            La carta perde il suo testo: per sempre, oppure fino alla fine di questo turno o del prossimo. Quando lo riprende, il suo «All'arrivo» non
+            si ripete; un conteggio di Ritardo intanto va avanti, ma se finisce mentre è senza effetto non scatta.
+          </span>
+          <b>Contrassegnata (◎)</b>
+          <span>
+            Il segno resta finché la carta è in gioco e non si mette due volte: chi «contrassegna la carta più economica» sceglie fra quelle che non
+            ce l'hanno. Da solo non fa niente: altri effetti colpiscono o contano le carte contrassegnate.
+          </span>
           <b>GIGANTE</b>
           <span>
             La carta occupa due posti, cioè una linea intera: si può giocare, spostare o mettere in gioco solo dove ce ne sono due liberi. Una
@@ -294,6 +304,16 @@ export function Guide({ compact }: { compact?: boolean }) {
           <span>
             Quando sta per essere eliminata resta in gioco, tante volte quante dice il testo. Per chi voleva eliminarla è come non averlo
             fatto. Non vale per l'esilio né se il {W.zone} viene distrutto.
+          </span>
+          <b>Prende il posto di un'altra</b>
+          <span>
+            Quando una tua carta sta per essere eliminata, viene eliminata questa al suo posto. Non vale per l'esilio né se il {W.zone} viene
+            distrutto; se la carta colpita resiste da sola, questa non si sacrifica.
+          </span>
+          <b>Compito (🎯)</b>
+          <span>
+            Una carta può lasciare il mazzo a inizio partita e tornare in gioco da sola quando hai giocato la carta a caso messa al suo posto e
+            altre carte create. Il numero accanto a 🎯 dice a che punto sei. Se quando hai finito non c'è posto, torna appena se ne libera uno.
           </span>
           <b>Intoccabile</b>
           <span>

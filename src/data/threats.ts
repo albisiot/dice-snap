@@ -124,4 +124,14 @@ export const THREATS: Threat[] = [
     effects: [{ template: 't_arrive', params: { what: 'draw' } }],
   },
   { id: 'T18', name: 'Eclissi sulla Piazza', place: 'Piazza dei Dadi', abilities: ['mag', 'psy', 'int'] },
+  // Speciali: non escono mai a caso, li porta in gioco solo l'effetto di una carta («Cambia un Imprevisto»).
+  {
+    id: 'T19',
+    name: 'Vesuvio',
+    place: 'Vulcano',
+    abilities: ['res'],
+    effects: [{ template: 't_no_quit', params: { turn: 5 } }],
+    special: true,
+  },
+  { id: 'T20', name: 'Rovine', place: 'Macerie', abilities: [], special: true },
 ];

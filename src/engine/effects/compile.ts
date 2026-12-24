@@ -589,7 +589,7 @@ function gate(part: ZoneEffect): ZoneEffect {
     const f = part.hidden;
     out.hidden = (g, side, code, where, ev, ref) => (okSide(g, side, code) ? f(g, side, code, where, ev, ref) : undefined);
   }
-  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed || part.splitTotal || part.amplify || part.handLock || part.survive || part.untouchable) out.flagsAfter = true;
+  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed || part.splitTotal || part.amplify || part.handLock || part.survive || part.standIn || part.untouchable) out.flagsAfter = true;
   return out;
 }
 
@@ -776,6 +776,7 @@ function merge(parts: Part[]): ZoneEffect {
     if (p.amplify) fx.amplify = p.amplify;
     if (p.large) fx.large = true;
     if (p.untouchable) fx.untouchable = true;
+    if (p.standIn) fx.standIn = fx.standIn === 'any' ? 'any' : p.standIn;
     if (p.survive) fx.survive = { n: (fx.survive?.n ?? 0) + p.survive.n, gain: Math.max(fx.survive?.gain ?? 0, p.survive.gain) };
     if ((p as { flagsAfter?: boolean }).flagsAfter) fx.flagsAfter = true;
   }
@@ -980,6 +981,11 @@ function compileParts(effects: EffectSpec[], prefix = '', code = prefix): ZoneEf
     const part = partOf(group[0], group.length > 1 ? groupAct(group, `${prefix}${i}`) : undefined, `${prefix}${i}`, txt, `${code}:${i}`);
     // «Più forte di questa»: con l'Influenza che aveva all'inizio del suo momento.
     if (group.some((e) => Object.values(e.params ?? {}).some((v) => v === 'foe_played_stronger' || v === 'foe_new_stronger'))) part.snap = true;
+    if (part.canActivate) {
+      // «Attiva: nei turni dispari… Altrimenti, nei turni pari…»: si può usare anche quando vale solo il secondo pezzo.
+      const keys = [group[0], ...group.slice(1, 1 + [...group.slice(1), { link: 'then' }].findIndex((e) => e.link !== 'else' && e.link !== 'also'))].map((e) => condKey(withDefaults(TEMPLATES[e.template], e.params)));
+      if (keys.length > 1) part.canActivate = (g, u) => keys.some((k) => !k || k === 'always' || cond(g, u, k));
+    }
     parts.push(withActor(group[0].after === 'objective' ? gate(part) : part));
     i = j;
   }

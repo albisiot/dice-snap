@@ -924,7 +924,8 @@ export function noteSteal(g: G, u: Unit) {
   if (!list.includes(key)) list.push(key);
 }
 
-export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolean {
+/** direct: nessun'altra carta può prendere il suo posto (serve a chi il posto l'ha già preso). */
+export function eliminate(g: G, u: Unit, by: Side | null, force = false, direct = false): boolean {
   if (!inPlay(g, u) || (!force && shielded(g, u))) return false;
   if (!force && isGuarded(g, 'eliminate', u, by)) {
     log(g, '{0} è protetta e non viene eliminata.', [u]);
@@ -932,6 +933,12 @@ export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolea
   }
   if (!force && anchored(g, u)) return false;
   if (!force && survives(g, u)) return false;
+  const sub = force || direct ? null : standIn(g, u, by);
+  if (sub) {
+    log(g, '{0} prende il posto di {1}.', [sub, u]);
+    eliminate(g, sub, by, false, true);
+    return false;
+  }
   const pres = presenceOf(g, u);
   removeUnit(g, u);
   if (u.code) {
@@ -950,6 +957,19 @@ export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolea
 
 /** La carta che ha causato un evento, se è stata una carta. */
 const srcOf = (g: G): { src?: Actor } => (actorUid(g) === undefined ? {} : { src: { uid: g.rt.actor!.uid, code: g.rt.actor!.code } });
+
+/** «Se un'altra tua carta sta per essere eliminata, elimina questa al suo posto»: chi lo fa adesso, se c'è (la prima arrivata). */
+function standIn(g: G, u: Unit, by: Side | null): Unit | null {
+  // Una carta intoccabile non la vede nessuno, nemmeno per salvarla.
+  if (isUntouchable(g, u)) return null;
+  for (const p of g.s.units) {
+    if (p === u || p.side !== u.side) continue;
+    const fx = fxOf(g, p);
+    if (!fx?.standIn || !flagsOn(g, p, fx) || (fx.standIn === 'here' && p.zone !== u.zone)) continue;
+    if (!shielded(g, p) && !isGuarded(g, 'eliminate', p, by)) return p;
+  }
+  return null;
+}
 
 /** «La prima volta che sta per essere eliminata, resta in gioco e ottiene +N»: si è salvata? */
 function survives(g: G, u: Unit): boolean {
@@ -1071,6 +1091,12 @@ export function zoneName(z: number): string {
   return ['rione 1', 'rione 2', 'rione 3'][z] ?? `rione ${z + 1}`;
 }
 
+/** Gli effetti «una volta per partita» già usati seguono la carta anche se torna in mano o si rigenera. */
+export function usedLimits(u: Unit): { lim?: Record<string, number> } {
+  const list = Object.entries(u.data).filter(([k]) => k.startsWith('lim'));
+  return list.length ? { lim: Object.fromEntries(list) } : {};
+}
+
 export function returnToHand(g: G, u: Unit, by: Side | null, mods: { costMod?: number; presMod?: number } = {}): boolean {
   if (!inPlay(g, u) || shielded(g, u)) return false;
   if (anchored(g, u)) return false;
@@ -1097,6 +1123,7 @@ export function returnToHand(g: G, u: Unit, by: Side | null, mods: { costMod?: n
     costMod: u.costMod + (mods.costMod ?? 0),
     presMod: mods.presMod ?? 0,
     drawnTurn: -1,
+    ...usedLimits(u),
   };
   sd.hand.push(hc);
   sd.returned++;
@@ -1477,8 +1504,10 @@ function delayRun(g: G, d: Delay): (() => void) | null {
  */
 export function armDelays(g: G) {
   const s = g.s;
-  if (s.delays?.length) s.delays = s.delays.filter((d) => delayRun(g, d));
+  // Una carta senza effetto solo per un po' non perde i suoi conteggi: vanno avanti, ma finché è così non scattano.
+  if (s.delays?.length) s.delays = s.delays.filter((d) => delayRun(g, d) || s.units.some((u) => u.uid === d.uid && mutedForNow(u)));
   for (const u of s.units) {
+    if (mutedForNow(u)) continue;
     const parts = fxOf(g, u)?.delayed?.filter((p) => p.auto) ?? [];
     // «dl:…» ricorda gli effetti già partiti: ognuno conta una volta sola, finché la carta ha quel testo.
     if (u.data.dl) {
@@ -1529,16 +1558,86 @@ export function foreseeDelays(g: G) {
   for (const d of soon) delayRun(g, d)?.();
 }
 
-export function silence(g: G, u: Unit, by: Side | null) {
-  if (!inPlay(g, u) || u.silenced || !u.code || shielded(g, u)) return;
+/** Perdere l'effetto (fino a quel turno, o per sempre) le cambierebbe qualcosa? */
+export const canSilence = (u: Unit, until?: number): boolean =>
+  !!u.code && (!u.silenced || (u.data.muteEnd !== undefined && (until === undefined || until > u.data.muteEnd)));
+
+/** Ha perso l'effetto solo per un po': poi lo riprende. */
+const mutedForNow = (u: Unit) => u.silenced && u.data.muteEnd !== undefined;
+
+/** Toglie l'effetto a una carta: per sempre, oppure fino alla fine del turno `until`. */
+export function silence(g: G, u: Unit, by: Side | null, until?: number) {
+  if (!inPlay(g, u) || !canSilence(u, until) || shielded(g, u)) return;
   if (isGuarded(g, 'silence', u, by)) {
     log(g, '{0} non può perdere l\'effetto.', [u]);
     return;
   }
+  if (until === undefined) delete u.data.muteEnd;
+  else u.data.muteEnd = until;
+  if (u.silenced) {
+    log(g, until === undefined ? '{0} non riprenderà più il suo effetto.' : `{0} resta senza effetto fino alla fine del turno ${until}.`, [u]);
+    return;
+  }
   u.silenced = true;
-  log(g, '{0} perde l\'effetto.', [u]);
+  log(g, `{0} perde l'effetto${until === undefined ? '' : ` fino alla fine del turno ${until}`}.`, [u]);
   emit(g, { type: 'silenced', unit: u, zone: u.zone, side: u.side, by });
   textChanged(g, u, by);
+}
+
+/** A fine turno: le carte che avevano perso l'effetto solo per un po' lo riprendono (l'«All'arrivo» non si rifà). */
+export function endMutes(g: G) {
+  for (const u of g.s.units) {
+    if (u.data.muteEnd === undefined || u.data.muteEnd > g.s.turn) continue;
+    delete u.data.muteEnd;
+    if (!u.silenced) continue;
+    u.silenced = false;
+    log(g, '{0} riprende il suo effetto.', [u]);
+  }
+}
+
+// ---------- Compiti delle carte esiliate a inizio partita ----------
+
+/** Il segno della carta a caso messa nel mazzo per un compito. */
+const questKey = (code: string) => `Q:${code}`;
+
+/** Inizio partita: la carta `code` lascia il mazzo (esiliata) e al suo posto ci va `key`; tornerà a compito finito. */
+export function startQuest(g: G, side: Side, code: string, key: string, need: number, arrive: boolean) {
+  const sd = g.s.sides[side];
+  const i = sd.deck.indexOf(code);
+  if (i < 0) return;
+  takeFromDeck(g, side, i);
+  sd.exiled.push(code);
+  const at = randInt(g, sd.deck.length + 1);
+  insertDeckAt(g, side, at, key);
+  noteCreated(g, side, key);
+  markDeckCard(g, side, at, questKey(code));
+  (sd.quests ??= []).push({ code, key, done: false, need, n: 0, ...(arrive ? { arrive } : {}) });
+}
+
+/** Una carta giocata dalla mano: fa avanzare i compiti (la carta di quel compito, oppure un'altra carta creata). */
+export function questPlayed(g: G, side: Side, hc: HandCard) {
+  for (const q of g.s.sides[side].quests ?? []) {
+    if (!q.done && hc.mk?.includes(questKey(q.code))) q.done = true;
+    else if (hc.created && q.n < q.need) q.n++;
+  }
+  questsReady(g, side);
+}
+
+/** I compiti finiti: la carta torna in gioco in un rione a caso. Se non c'è posto da nessuna parte, aspetta. */
+export function questsReady(g: G, side: Side) {
+  const sd = g.s.sides[side];
+  for (const q of sd.quests?.slice() ?? []) {
+    if (!q.done || q.n < q.need) continue;
+    const i = sd.exiled.lastIndexOf(q.code);
+    const size = sizeOfCode(g, q.code);
+    const free = [0, 1, 2].filter((z) => !g.s.zones[z].destroyed && freeSlots(g, side, z) >= size && !enterBlocked(g, side, z));
+    if (i >= 0 && !free.length) continue;
+    sd.quests = sd.quests!.filter((x) => x !== q);
+    if (i < 0) continue;
+    sd.exiled.splice(i, 1);
+    log(g, `${card(g, q.code).name} ha finito il suo compito e torna in gioco.`, undefined, side);
+    putIntoPlay(g, side, free[randInt(g, free.length)], q.code, !!q.arrive);
+  }
 }
 
 /**
@@ -1794,7 +1893,7 @@ export function addToHand(
   g: G,
   side: Side,
   code: string,
-  mods: { costMod?: number; presMod?: number; created?: boolean; temp?: boolean } = {},
+  mods: { costMod?: number; presMod?: number; created?: boolean; temp?: boolean; lim?: Record<string, number> } = {},
 ): HandCard | null {
   const sd = g.s.sides[side];
   if (sd.hand.length >= CONFIG.handLimit) return null;
@@ -1815,6 +1914,7 @@ export function addToHand(
     if (by !== undefined) hc.by = by;
   }
   if (g.rt.resolving) hc.lateDraw = true;
+  if (mods.lim) hc.lim = mods.lim;
   // Temporanea: va giocata nel primo turno in cui si può (questo, o il prossimo se il turno si sta già risolvendo).
   if (mods.temp) hc.tempTurn = g.rt.resolving ? g.s.turn + 1 : g.s.turn;
   sd.hand.push(hc);

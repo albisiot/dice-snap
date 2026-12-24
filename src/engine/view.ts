@@ -1,11 +1,11 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { abilityMod, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other, sizeOf } from './core';
+import { abilityMod, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other, sizeOf, threatFx } from './core';
 import { isHiddenFor } from './deciders';
 import { PART_NAMES } from './effects/templates';
 import { canActivateNow, canMoveNow, activationCost, forcedModes, forcedZone, handCostAnywhere, seesFirst, zoneClosing } from './game';
-import { ABILITIES, type Ability, type ForceMode, type G, type LogLine, type Move, type Play, type Result, type Seen, type Side, type Threat, type Unit } from './types';
+import { ABILITIES, type Ability, type ForceMode, type G, type LogLine, type Move, type Play, type Quest, type Result, type Seen, type Side, type Threat, type Unit } from './types';
 
 /** Un testo che una carta ha in più, preso da un'altra: tutto, o solo la parte di un momento («All'arrivo», «Sempre»…). */
 export interface ExtraView {
@@ -27,6 +27,10 @@ export interface UnitView {
   bonus: number;
   hidden: boolean;
   silenced: boolean;
+  /** Senza effetto solo per un po': il turno alla cui fine lo riprende. */
+  mutedUntil: number | null;
+  /** Contrassegnata dall'effetto di una carta. */
+  tagged: boolean;
   token: boolean;
   canActivate: boolean;
   activateCost: number;
@@ -133,6 +137,10 @@ export interface SideView {
   seeFirst: boolean;
   /** In questo turno l'avversario vede la giocata di chi guarda prima di scegliere la sua. */
   foeSeesFirst: boolean;
+  /** L'Imprevisto che adesso vieta di abbandonare la partita. */
+  noQuit: string | null;
+  /** I compiti delle tue carte esiliate a inizio partita. */
+  quests: Quest[];
 }
 
 /** Le carte avversarie ancora in gioco che hanno marchiato una carta della mano (coperte se l'avversario le copre). */
@@ -192,6 +200,8 @@ export function buildView(g: G, viewer: Side): SideView {
         bonus: hidden ? 0 : u.bonus,
         hidden,
         silenced: !hidden && (u.silenced || s.zones[z].silenced),
+        mutedUntil: !hidden && u.silenced && u.data.muteEnd !== undefined ? u.data.muteEnd : null,
+        tagged: !!u.data.tagged,
         token: !hidden && !u.code,
         canActivate: u.side === viewer && s.phase === 'plan' && canActivateNow(g, u),
         activateCost: u.side === viewer && fxOf(g, u)?.activate ? activationCost(g, u) : 0,
@@ -271,6 +281,8 @@ export function buildView(g: G, viewer: Side): SideView {
     foeForcedZone: s.phase === 'plan' ? forcedZone(g, foe) : undefined,
     seeFirst: seesFirst(g, viewer),
     foeSeesFirst: seesFirst(g, foe),
+    noQuit: s.phase === 'plan' ? (s.threats.find((_t, z) => s.turn > (threatFx(g, z)?.noQuit ?? Infinity))?.name ?? null) : null,
+    quests: (sd.quests ?? []).map((q) => ({ ...q })),
   };
 }
 

@@ -87,6 +87,8 @@ export interface Threat {
   abilities: Ability[];
   /** Regole del rione, attive da quando l'Imprevisto si scopre (vedi effects/threats.ts). */
   effects?: ThreatEffectSpec[];
+  /** Speciale: non esce mai a caso, arriva solo con l'effetto di una carta. */
+  special?: boolean;
 }
 
 /** Un effetto di un Imprevisto come lo salva l'EDITOR: modello + parametri. */
@@ -111,6 +113,8 @@ export interface ThreatFx {
   blocked?(g: G, zone: number, side: Side, code: string): boolean;
   /** Le carte qui non si spostano, né entrano spostate. */
   pins?: boolean;
+  /** Dopo questo turno nessuno può abbandonare la partita. */
+  noQuit?: number;
   /** Quando si scopre (al suo turno). */
   revealed?(g: G, zone: number): void;
   endTurn?(g: G, zone: number): void;
@@ -184,6 +188,8 @@ export interface HandCard {
   extra?: string[];
   /** La carta in gioco (uid) che l'ha creata. */
   by?: number;
+  /** Gli effetti «una volta per partita» che aveva già usato quando era in gioco. */
+  lim?: Record<string, number>;
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
@@ -249,7 +255,25 @@ export interface DrawTag {
   uids: number[];
 }
 
+/** «Quando hai giocato quella carta e altre N carte create, torna in gioco»: il compito di una carta esiliata a inizio partita. */
+export interface Quest {
+  /** La carta esiliata che aspetta. */
+  code: string;
+  /** La carta a caso che ha messo nel mazzo, e se l'hai già giocata. */
+  key: string;
+  done: boolean;
+  /** Altre carte create da giocare, e quante ne hai giocate. */
+  need: number;
+  n: number;
+  /** Quando torna fa scattare il suo «All'arrivo». */
+  arrive?: boolean;
+}
+
 export interface SideState {
+  /** Quante volte ha usato un effetto «Attiva» in questa partita. */
+  actsUsed?: number;
+  /** I compiti delle sue carte esiliate a inizio partita. */
+  quests?: Quest[];
   /** Le carte già svelate in questo turno (per «la N-esima carta che giochi»). */
   revealN?: number;
   /** «In questo turno i tuoi effetti A fine turno scattano due volte»: il turno. */
@@ -602,6 +626,8 @@ export interface ZoneEffect {
   amplify?: 'self_gain' | 'own_gain' | 'foe_loss';
   /** Le prime `n` volte che sta per essere eliminata resta in gioco e ottiene `gain` Influenza. */
   survive?: { n: number; gain: number };
+  /** Se un'altra tua carta (qui o ovunque) sta per essere eliminata, viene eliminata questa al suo posto. */
+  standIn?: 'here' | 'any';
   /** GIGANTE: occupa due posti (la dimensione segue la carta scritta, non il suo effetto). */
   large?: boolean;
   /** Gli effetti delle altre carte e degli Imprevisti non la vedono, non la scelgono e non la cambiano. */

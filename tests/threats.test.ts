@@ -229,7 +229,7 @@ describe('Imprevisti: controlli, modifiche, condivisione', () => {
 
   it('gli Imprevisti ufficiali hanno regole valide, e una partita resta ripetibile', () => {
     for (const t of THREATS) expect(validateThreatEffects(t.effects ?? [])).toBeNull();
-    expect(THREATS.filter((t) => t.effects?.length).length).toBe(17);
+    expect(THREATS.filter((t) => t.effects?.length).length).toBe(18);
     const db = buildDb(catalogWith().cards, THREATS);
     const codes = Object.keys(db.cards);
     const decks: [string[], string[]] = [codes.slice(0, 12), codes.slice(12, 24)];

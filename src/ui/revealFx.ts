@@ -15,6 +15,7 @@ export type FxKind =
   | 'new'
   | 'played'
   | 'mute'
+  | 'tag'
   | 'swap'
   | 'morph'
   | 'die'
@@ -146,6 +147,12 @@ export const FX_SIGNS: {
     help: 'la carta perde i colori e riceve il timbro ⊘',
   },
   {
+    k: 'tag',
+    icon: '◎',
+    name: 'Contrassegnata',
+    help: 'la carta si scuote e riceve il segno ◎, che resta finché è in gioco',
+  },
+  {
     k: 'swap',
     icon: '⇅',
     name: 'Cambia lato',
@@ -252,6 +259,8 @@ const NO_UNIT: UnitView = {
   bonus: 0,
   hidden: false,
   silenced: false,
+  mutedUntil: null,
+  tagged: false,
   token: false,
   canActivate: false,
   activateCost: 0,
@@ -361,6 +370,15 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
         kinds.push('mute');
         f.badges.push({ k: 'mute', t: '⊘ Senza effetto' });
       }
+      // Lo aveva perso solo per un po': è finita.
+      if (p.mutedUntil !== null && !u.silenced && !u.hidden) {
+        kinds.push('morph');
+        f.badges.push({ k: 'morph', t: '✧ Effetto tornato' });
+      }
+      if (u.tagged && !p.tagged) {
+        kinds.push('tag');
+        f.badges.push({ k: 'tag', t: '◎ Segnata' });
+      }
       if (p.pres !== null && u.pres !== null && p.pres !== u.pres && !u.hidden) {
         const d = u.pres - p.pres;
         kinds.push(d > 0 ? 'up' : 'down');
@@ -381,7 +399,7 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
       f.badges.unshift({ k: 'die', t: `🎲 ${die}` });
     }
     // Una sola animazione per carta: la più importante.
-    const order: FxKind[] = ['move', 'swap', 'morph', 'new', 'played', 'mute', 'down', 'up', 'die'];
+    const order: FxKind[] = ['move', 'swap', 'morph', 'new', 'played', 'mute', 'down', 'up', 'tag', 'die'];
     f.main = order.find((k) => kinds.includes(k)) ?? null;
   }
 

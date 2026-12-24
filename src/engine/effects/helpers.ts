@@ -579,6 +579,7 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'moved_turn', label: 'spostate in questo turno' },
   { v: 'play_nth', label: 'giocata per N-esima in questo turno (N = 1 è la prima)' },
   { v: 'discounted', label: 'giocate pagando meno del loro Costo scritto' },
+  { v: 'marked', label: 'contrassegnate' },
   { v: 'affine', label: `con affinità (con l'${W.threat} del loro rione)` },
   { v: 'plain', label: `senza affinità (con l'${W.threat} del loro rione)` },
   { v: 'named', label: 'con il nome di una carta precisa (scegli sotto)' },
@@ -665,6 +666,8 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return plural ? `giocate per ${ordinalF(n)} in questo turno` : `che è la ${ordinalF(n)} giocata in questo turno`;
     case 'discounted':
       return plural ? 'pagate meno del loro Costo scritto' : 'pagata meno del suo Costo scritto';
+    case 'marked':
+      return plural ? 'contrassegnate' : 'contrassegnata';
     case 'affine':
       return 'con affinità';
     case 'plain':
@@ -740,6 +743,7 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
     fx.affinity ||
     fx.fixed ||
     fx.survive ||
+    fx.standIn ||
     fx.large ||
     fx.untouchable
   );
@@ -789,6 +793,8 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
     case 'discounted':
       // Pagata meno del Costo scritto (anche gli Eventi ricordano quanto sono costati).
       return !!u.code && u.data.cost !== undefined && u.data.cost < card(g, u.code).cost;
+    case 'marked':
+      return !!u.data.tagged;
     case 'affine':
       return affinityOf(g, u) > 0;
     case 'plain':
@@ -1416,6 +1422,8 @@ export const COUNTS: Opt[] = [
   { v: 'discard_pres', label: `punto di ${W.pres} scritta delle carte nei tuoi scarti` },
   { v: 'deck_top_cost', label: 'punto di Costo della carta in cima al tuo mazzo' },
   { v: 'movable_played', label: 'carta Spostabile che hai giocato in questa partita' },
+  { v: 'acts_all', label: "effetto «Attiva» usato in questa partita, da te o dall'avversario" },
+  { v: 'acts_own', label: 'effetto «Attiva» che hai usato in questa partita' },
   { v: 'cost_any', label: 'punto di Costo delle altre tue carte in gioco' },
   { v: 'affinity_self', label: 'punto di affinità di questa carta' },
   { v: 'pick', label: 'carta scelta da te (di chi, dove e con quale filtro: scegli sotto)' },
@@ -1541,6 +1549,10 @@ export function count(g: G, self: Unit, key: string): number {
       return inZone ? unitsIn(see, z, mine).filter((u) => u !== self).length : 0;
     case 'text_changed':
       return s.units.filter((u) => !!u.code && (!!u.text || !!u.extra?.length || u.silenced)).length;
+    case 'acts_all':
+      return (s.sides[mine].actsUsed ?? 0) + (s.sides[foe].actsUsed ?? 0);
+    case 'acts_own':
+      return s.sides[mine].actsUsed ?? 0;
     case 'cost_any':
       return s.units.filter((u) => u.side === mine && u !== self && u.code).reduce((a, u) => a + card(g, u.code!).cost, 0);
     case 'prev_cost':
