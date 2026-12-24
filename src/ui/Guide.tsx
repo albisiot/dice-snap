@@ -40,7 +40,7 @@ export function Guide({ compact }: { compact?: boolean }) {
             spesi si perdono.
           </li>
           <li>
-            Ogni {W.zone} ha <b>{CONFIG.slots} posti</b> per parte. Se allo svelamento una carta non trova più posto, torna in mano.
+            Ogni {W.zone} ha <b>{CONFIG.slots} posti</b> per parte (una carta GIGANTE ne occupa 2). Se allo svelamento una carta non trova più posto, torna in mano.
           </li>
           <li>
             Sul tabellone le carte dell'avversario sono <b>color corallo</b> (sopra), le tue <b>gialle</b> (sotto). Al centro di ogni {W.zone} ci
@@ -279,6 +279,32 @@ export function Guide({ compact }: { compact?: boolean }) {
             Fa eccezione chi comincia a contare proprio uscendo dal gioco («Quando viene eliminata · Ritardo (1)»). Il segno ⏳ sulla carta dice quanti turni
             mancano; tocca la carta per leggere che cosa farà.
           </span>
+          <b>GIGANTE</b>
+          <span>
+            La carta occupa due posti, cioè una linea intera: si può giocare, spostare o mettere in gioco solo dove ce ne sono due liberi. Una
+            carta già in gioco può diventare GIGANTE se accanto c'è ancora un posto. Con «effetto raddoppiato» (segno ×2) da lì in poi fa il suo
+            effetto due volte.
+          </span>
+          <b>Non ancora svelata</b>
+          <span>
+            Una carta giocata in questo turno che deve ancora girarsi. Se viene eliminata prima, non entra in gioco e il suo effetto non scatta.
+            Chi si svela per primo ne trova di più.
+          </span>
+          <b>Resiste</b>
+          <span>
+            Quando sta per essere eliminata resta in gioco, tante volte quante dice il testo. Per chi voleva eliminarla è come non averlo
+            fatto. Non vale per l'esilio né se il {W.zone} viene distrutto.
+          </span>
+          <b>Intoccabile</b>
+          <span>
+            Gli effetti delle altre carte e degli {W.threats} non la vedono: non possono sceglierla, colpirla, rinforzarla né contarla. La sua{' '}
+            {W.pres} vale comunque nel totale del {W.zone}.
+          </span>
+          <b>Ottiene un'abilità</b>
+          <span>
+            Prende un solo effetto di un'altra carta (il «Sempre», l'«All'arrivo», l'«Attiva»…) e lo tiene, anche in mano: tocca la carta per
+            leggerlo. Ne può avere fino a 8.
+          </span>
           <b>Bloccata</b>
           <span>Una carta in mano con ⛔ non si può giocare in quel turno; dal turno dopo torna libera.</span>
           <b>Coperta fino alla fine</b>
@@ -417,7 +443,8 @@ export function Guide({ compact }: { compact?: boolean }) {
             giochi. «Ha i «Sempre» o gli «A fine turno» di altre carte» usa come suoi i «Sempre» sull'{W.pres} delle carte scelte, finché è in gioco. «Copia
             l'effetto di un'altra carta» prende anche una carta a caso del tuo mazzo o fino a 3 carte a caso del catalogo, con un filtro il cui
             N può crescere (per esempio «Costo N, 1 per ogni {W.die} avanzato»). Due effetti legati possono essere anche «Oppure, a caso» (se
-            ne fa uno solo, a caso) o «A giro» (ogni turno uno diverso, in ordine).
+            ne fa uno solo, a caso) o «A giro» (ogni turno uno diverso, in ordine). «E anche» lega un effetto che si fa in ogni caso,
+            insieme a quello prima: serve per più effetti dopo lo stesso «Se lo fai» o «Altrimenti».
           </li>
           <li>
             <b>Obiettivi</b>: oltre alla ricompensa della lista, ogni effetto con «Solo dopo l'obiettivo» fa da ricompensa: se la carta è in

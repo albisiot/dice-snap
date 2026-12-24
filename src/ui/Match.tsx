@@ -1,7 +1,7 @@
 // La partita contro il bot: tabellone a tre colonne, mano in basso, svelamento animato, scelte dentro gli effetti.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { BOT_LEVELS, type BotPlan } from '../engine/bot';
-import { affinityOf, findUnit, freshRuntime, zoneName } from '../engine/core';
+import { affinityOf, findUnit, freshRuntime, packSlots, sizeOfCode, zoneName } from '../engine/core';
 import { activationCost, nextCostAnywhere, planCosts, seesFirst, validatePlays } from '../engine/game';
 import { BOT, HUMAN, replay, tryResolve, trySetup, type MatchRecord } from '../engine/match';
 import { CONFIG } from '../engine/config';
@@ -449,7 +449,8 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     // Telefono in orizzontale (vedi styles.css): scorre la pagina, quindi posti piccoli ma non al minimo.
     const pageScroll = getComputedStyle(board).overflowY === 'visible';
     const target = Math.floor(pageScroll ? Math.min(natural, SLOT_MIN + 10) : Math.max(SLOT_MIN, Math.min(natural, cur + spare / 4)));
-    if (Math.abs(target - cur) >= 1) board.style.setProperty('--slot-h', `${target}px`);
+    // L'altezza misurata può essere qualche centesimo sotto quella chiesta: con «>= 1» restava una barra di scorrimento per un pixel.
+    if (Math.abs(target - cur) >= 0.9) board.style.setProperty('--slot-h', `${target}px`);
     board.classList.toggle('compact', target < 68);
   };
   useLayoutEffect(() => {
@@ -476,60 +477,69 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     const zv = view.zones[z];
     const units = zv.units[side];
     const extra = side === HUMAN && phase !== 'reveal' ? pendingByZone(z).filter((p) => !isEventHid(p.hid)) : [];
-    const cells: ReactNode[] = [];
+    // Una carta GIGANTE prende una linea intera: i posti si riempiono come nel motore.
+    const cells: { node: ReactNode; large: boolean }[] = [];
+    const put = (key: string, node: ReactNode, large: boolean, ghost = false) =>
+      cells.push({
+        node: (
+          <div className={`slot ${large ? 'large' : ''} ${ghost ? 'ghost' : ''}`} key={key} style={{ border: 0, background: 'transparent' }} aria-hidden={ghost || undefined}>
+            {node}
+          </div>
+        ),
+        large,
+      });
+    const isLarge = (code: string | null) => !!code && sizeOfCode(g, code) > 1;
     for (const u of units) {
       const c = u.code ? card(u.code) : undefined;
       const act = side === HUMAN && phase === 'plan' && (u.canActivate || acts.includes(u.uid)) ? (acts.includes(u.uid) ? 'on' : 'can') : null;
       const planned = moves.find((m) => m.uid === u.uid);
       const move = side === HUMAN && phase === 'plan' ? (planned ? planned.zone : u.canMove ? 'can' : null) : null;
-      cells.push(
-        <div className="slot" key={u.uid} style={{ border: 0, background: 'transparent' }}>
-          <UnitCard
-            u={u}
-            card={c}
-            act={act}
-            move={move}
-            flash={fx?.units.get(u.uid)?.main === 'played'}
-            fx={fx?.units.get(u.uid)}
-            fxColor={fxColor}
-            onClick={() => sel === null && moveSel === null && setDetail({ kind: 'unit', uid: u.uid })}
-          />
-        </div>,
+      put(
+        `u${u.uid}`,
+        <UnitCard
+          u={u}
+          card={c}
+          act={act}
+          move={move}
+          flash={fx?.units.get(u.uid)?.main === 'played'}
+          fx={fx?.units.get(u.uid)}
+          fxColor={fxColor}
+          onClick={() => sel === null && moveSel === null && setDetail({ kind: 'unit', uid: u.uid })}
+        />,
+        u.large,
       );
     }
     for (const p of extra) {
       const h = handById.get(p.hid);
       if (!h) continue;
-      cells.push(
-        <div className="slot" key={`p${p.hid}`} style={{ border: 0, background: 'transparent' }}>
-          <UnitCard card={card(h.code)} pending onClick={() => phase === 'plan' && sel === null && setPending(pending.filter((x) => x.hid !== p.hid))} />
-        </div>,
+      put(
+        `p${p.hid}`,
+        <UnitCard card={card(h.code)} pending onClick={() => phase === 'plan' && sel === null && setPending(pending.filter((x) => x.hid !== p.hid))} />,
+        isLarge(h.code),
       );
     }
     if (side === BOT && peek)
       for (const pc of peek.cards.filter((x) => !x.event && x.zone === z))
-        cells.push(
-          <div className="slot" key={`k${pc.hid}`} style={{ border: 0, background: 'transparent' }}>
-            {pc.code ? (
-              <UnitCard card={card(pc.code)} peek onClick={() => sel === null && moveSel === null && setDetail({ kind: 'peek', code: pc.code!, zone: z })} />
-            ) : (
-              <div className="card ucard hidden pending" title="L'avversario giocherà qui una carta che resterà coperta">
-                <span className="q">?</span>
-              </div>
-            )}
-          </div>,
+        put(
+          `k${pc.hid}`,
+          pc.code ? (
+            <UnitCard card={card(pc.code)} peek onClick={() => sel === null && moveSel === null && setDetail({ kind: 'peek', code: pc.code!, zone: z })} />
+          ) : (
+            <div className="card ucard hidden pending" title="L'avversario giocherà qui una carta che resterà coperta">
+              <span className="q">?</span>
+            </div>
+          ),
+          isLarge(pc.code),
         );
     // Le carte appena uscite restano un attimo al loro posto, per far vedere che cosa è successo.
     for (const gh of fx?.ghosts ?? [])
-      if (gh.u.zone === z && gh.u.side === side && cells.length < 4)
-        cells.push(
-          <div className="slot ghost" key={`g${gh.u.uid}`} style={{ border: 0, background: 'transparent' }} aria-hidden>
-            <UnitCard u={gh.u} card={gh.u.code ? card(gh.u.code) : undefined} fx={gh.fx} fxColor={fxColor} />
-          </div>,
-        );
-    while (cells.length < 4) cells.push(<div className="slot" key={`e${cells.length}`} />);
+      if (gh.u.zone === z && gh.u.side === side)
+        put(`g${gh.u.uid}`, <UnitCard u={gh.u} card={gh.u.code ? card(gh.u.code) : undefined} fx={gh.fx} fxColor={fxColor} />, gh.u.large, true);
+    // Chi non trova più posto (solo i «fantasmi» di un rione pieno) non si vede.
+    const slots = packSlots(cells, (c) => c.large);
+    const line = (i: number) => (slots[i]?.large ? [slots[i].node] : [i, i + 1].map((k) => slots[k]?.node ?? <div className="slot" key={`e${k}`} />));
     // L'avversario riempie dall'alto verso il centro, tu dal centro verso il basso.
-    const ordered = side === HUMAN ? cells : [cells[2], cells[3], cells[0], cells[1]];
+    const ordered = side === HUMAN ? [...line(0), ...line(2)] : [...line(2), ...line(0)];
     return <div className={`slots ${side === HUMAN ? 'side-me' : 'side-foe'}`}>{ordered}</div>;
   };
 
@@ -822,6 +832,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                       lockedTurn={h.lockedTurn}
                       muted={h.muted}
                       textOf={h.textOf}
+                      extra={h.extra}
                       fx={gh.fx}
                       onClick={() => undefined}
                     />
@@ -845,6 +856,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     lockedTurn={h.lockedTurn}
                     muted={h.muted}
                     textOf={h.textOf}
+                    extra={h.extra}
                     fx={fx?.hand.get(h.hid)}
                     selected={sel === h.hid}
                     dim={phase === 'plan' && (cost > left || autoplay)}
@@ -878,6 +890,14 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                         {t}
                       </div>
                     ))}
+                    {view.hand
+                      .find((v) => v.hid === hc.hid)
+                      ?.extra.map((x) => (
+                        <div key={x.label} className="small" style={{ marginTop: 4, color: '#ffd98a' }}>
+                          <b>{x.label}</b>
+                          <EffectLines card={card(x.code)} part={x.part} />
+                        </div>
+                      ))}
                   </>
                 }
               />
@@ -966,7 +986,11 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                   </div>
                   {detailUnit.silenced && <div className="error">Ha perso l'effetto.</div>}
                   {detailUnit.doubled && <div style={{ color: '#9ff1fb' }}>Segno «doppio»: i suoi «Sempre» contano doppio.</div>}
-                  <div className="muted">{detailUnit.front ? 'In prima linea.' : 'In seconda linea.'}</div>
+                  {detailUnit.twice && <div style={{ color: '#9ff1fb' }}>Effetto raddoppiato: lo fa due volte.</div>}
+                  <div className="muted">
+                    {detailUnit.large ? 'GIGANTE: occupa tutta la ' : 'In '}
+                    {detailUnit.front ? 'prima linea.' : 'seconda linea.'}
+                  </div>
                   {detailUnit.delays.map((d, i) => (
                     <div key={i} style={{ color: '#dcea8a' }}>
                       ⏳ {d.at === view.turn ? 'Scatta alla fine di questo turno' : `Scatta alla fine del turno ${d.at}`}
@@ -990,16 +1014,13 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                   )}
                   {detailUnit.extra.length > 0 && (
                     <div style={{ color: '#ffd98a' }}>
-                      Ha anche il testo di: {detailUnit.extra.join(', ')}.
-                      {detailUnit.extra.map((name) => {
-                        const c = Object.values(cards).find((x) => x.name === name.replace(/ \(×\d+\)$/, '').replace(/ \(solo «Sempre»\)$/, ''));
-                        return c ? (
-                          <div key={name} style={{ marginTop: 4 }}>
-                            <b>{name}</b>
-                            <EffectLines card={c} />
-                          </div>
-                        ) : null;
-                      })}
+                      Ha anche il testo di: {detailUnit.extra.map((x) => x.label).join(', ')}.
+                      {detailUnit.extra.map((x) => (
+                        <div key={x.label} style={{ marginTop: 4 }}>
+                          <b>{x.label}</b>
+                          <EffectLines card={card(x.code)} part={x.part} />
+                        </div>
+                      ))}
                     </div>
                   )}
                   {detailUnit.side === HUMAN && phase === 'plan' && (detailUnit.canMove || moves.some((m) => m.uid === detailUnit.uid)) && (

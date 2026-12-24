@@ -12,6 +12,9 @@ import {
   freeSlots,
   fxOf,
   isFrontLine,
+  isUntouchable,
+  seenBy,
+  handUntouchable,
   lineNeighbor,
   neighbors,
   objDone,
@@ -103,6 +106,15 @@ export const TARGET_LABELS: Record<string, string> = {
   own_last_played: "l'ultima altra carta che hai giocato",
   foe_last_played: "l'ultima carta giocata dall'avversario",
   own_last_moved: "l'ultima tua carta spostata",
+  any_choose_any: 'una carta in gioco a tua scelta (tua o avversaria)',
+  any_choose_here: 'una carta qui a tua scelta (tua o avversaria)',
+  any_random_here: "un'altra carta a caso qui (di chiunque)",
+  all_here_self: 'tutte le carte qui (anche questa)',
+  foe_random_back: 'una carta avversaria a caso nel rione da cui questa si è spostata',
+  foe_strongest_back: 'la carta avversaria più forte nel rione da cui questa si è spostata',
+  foe_weakest_back: 'la carta avversaria più debole nel rione da cui questa si è spostata',
+  foe_all_back: 'le carte avversarie nel rione da cui questa si è spostata',
+  event_creator: 'la carta che ha creato quella carta',
   event_unit: 'quella carta',
   prev_unit: 'la stessa carta',
 };
@@ -166,17 +178,20 @@ export const T_FOE_ONE = [
   'foe_weakest_else',
   'foe_choose_here',
   'foe_choose_any',
+  'foe_random_back',
+  'foe_strongest_back',
+  'foe_weakest_back',
 ];
-export const T_FOE_GROUP = ['foe_all_here', 'foe_all', 'foe_neighbors', 'foe_all_others', 'foe_all_left', 'foe_all_right', 'foe_weakest_each', 'foe_strongest_each'];
+export const T_FOE_GROUP = ['foe_all_here', 'foe_all', 'foe_neighbors', 'foe_all_others', 'foe_all_left', 'foe_all_right', 'foe_weakest_each', 'foe_strongest_each', 'foe_all_back'];
 /** Bersagli di entrambe le parti. */
-export const T_ANY = ['all_here', 'all_any', 'any_strongest_here', 'any_weakest_here'];
+export const T_ANY = ['all_here', 'all_here_self', 'all_any', 'any_strongest_here', 'any_weakest_here', 'any_random_here', 'any_choose_here', 'any_choose_any'];
 
-export const TARGETS_OWN = opts([...T_OWN_ONE, ...T_OWN_GROUP, 'event_unit']);
+export const TARGETS_OWN = opts([...T_OWN_ONE, ...T_OWN_GROUP, 'event_unit', 'event_creator']);
 export const TARGETS_FOE = opts([...T_FOE_ONE, ...T_FOE_GROUP, 'event_unit']);
 export const TARGETS_FOE_ONE = opts([...T_FOE_ONE, 'event_unit']);
-export const TARGETS_ANY_ONE = opts([...T_FOE_ONE, 'own_weakest_here', 'own_random_any', 'own_choose_any', 'event_unit']);
+export const TARGETS_ANY_ONE = opts([...T_FOE_ONE, 'own_weakest_here', 'own_random_any', 'own_choose_any', 'any_random_here', 'any_choose_here', 'any_choose_any', 'event_unit']);
 export const TARGETS_SILENCE = opts([...T_FOE_ONE, 'foe_all_here', 'all_here', 'event_unit']);
-export const TARGETS_DOUBLE = opts(['self', 'own_strongest_here', 'own_weakest_here', 'own_choose_any', 'own_front', 'own_behind', ...T_FOE_ONE, 'event_unit']);
+export const TARGETS_DOUBLE = opts(['self', 'own_strongest_here', 'own_weakest_here', 'own_choose_any', 'own_front', 'own_behind', ...T_FOE_ONE, 'own_all_here', 'foe_all_here', 'all_here', 'all_here_self', 'event_unit']);
 /** Un elenco di bersagli a scelta, per i modelli che ne usano solo alcuni. */
 export const targetOpts = opts;
 
@@ -194,13 +209,15 @@ export function withFilter(key: string, kind: string, n: number): string {
 function candidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
   const [base, f] = key.split('|');
   const ex = g.rt.exclude;
-  const list = ex ? baseCandidates(g, self, base, ev).filter((u) => !ex.has(u.uid)) : baseCandidates(g, self, base, ev);
+  let list = ex ? baseCandidates(g, self, base, ev).filter((u) => !ex.has(u.uid)) : baseCandidates(g, self, base, ev);
+  // Le carte intoccabili non si vedono e non si scelgono (tranne questa stessa carta).
+  if (g.db.untouchable?.size) list = list.filter((u) => u.uid === self.uid || !isUntouchable(g, u));
   if (!f || list.length === 0) return list;
   const [kind, n] = f.split(':');
   const board = computeBoard(g);
   const pres = (x: Unit) => board.pres.get(x.uid) ?? 0;
   const out = list.filter((u) => unitPasses(g, u, kind, Number(n), pres, self));
-  return kind === 'top_pres' ? topOnly(out, pres) : out;
+  return kind === 'top_pres' ? topOnly(out, pres) : kind === 'low_pres' ? topOnly(out, (u) => -pres(u)) : out;
 }
 
 /** «con l'Influenza più alta»: solo le carte che hanno il valore più alto del gruppo (anche a pari merito). */
@@ -360,7 +377,23 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
     case 'foe_random_new_here':
       return unitsIn(g, z, foe).filter((u) => u.data.played === s.turn);
     case 'all_any':
+    case 'any_choose_any':
       return s.units.filter((u) => u !== self);
+    case 'any_choose_here':
+    case 'any_random_here':
+      return unitsIn(g, z).filter((u) => u !== self);
+    case 'all_here_self':
+      return unitsIn(g, z);
+    case 'foe_random_back':
+    case 'foe_strongest_back':
+    case 'foe_weakest_back':
+    case 'foe_all_back':
+      return self.data.prevZone === undefined ? [] : unitsIn(g, self.data.prevZone, foe);
+    case 'event_creator': {
+      // Chi ha creato «quella carta», se è ancora in gioco.
+      const by = ev?.unit?.data.by;
+      return by === undefined ? [] : s.units.filter((u) => u.uid === by);
+    }
   }
   return [];
 }
@@ -585,7 +618,7 @@ export const SELF_FILTERS: Opt[] = [
   { v: 'stronger_self', label: `con più ${W.pres} di questa carta` },
 ];
 /** I filtri dei bersagli: anche «con l'Influenza più alta» del gruppo (a pari merito tutte). */
-export const TARGET_FILTERS_REL: Opt[] = [...TARGET_FILTERS, ...SELF_FILTERS, { v: 'top_pres', label: `con l'${W.pres} più alta (anche a pari merito)` }];
+export const TARGET_FILTERS_REL: Opt[] = [...TARGET_FILTERS, ...SELF_FILTERS, { v: 'top_pres', label: `con l'${W.pres} più alta (anche a pari merito)` }, { v: 'low_pres', label: `con l'${W.pres} più bassa (anche a pari merito)` }];
 /** I filtri sulla carta di un innesco («Solo se quella carta è…»). */
 export const EVENT_FILTERS: Opt[] = [...TARGET_FILTERS, ...SELF_FILTERS];
 
@@ -660,6 +693,8 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return `con più ${W.pres} di questa carta`;
     case 'top_pres':
       return `con l'${W.pres} più alta`;
+    case 'low_pres':
+      return `con l'${W.pres} più bassa`;
     case 'named':
       return 'con il nome di una carta precisa';
     case 'team_of':
@@ -703,7 +738,10 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
     fx.freePlay ||
     fx.anchors ||
     fx.affinity ||
-    fx.fixed
+    fx.fixed ||
+    fx.survive ||
+    fx.large ||
+    fx.untouchable
   );
 }
 
@@ -774,6 +812,7 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
     case 'stronger_self':
       return !!self && u !== self && presOf(u) > presOf(self);
     case 'top_pres':
+    case 'low_pres':
       // Si decide sul gruppo intero (topOnly).
       return true;
   }
@@ -1096,7 +1135,9 @@ export function cond(g: G, self: Unit, key: string): boolean {
     const [, a, b] = key.split('~').map(Number);
     return v >= a && v <= b;
   }
-  const s = g.s;
+  // Le carte intoccabili non si contano; i totali e i posti dei rioni restano quelli veri.
+  const see = seenBy(g, self);
+  const s = see.s;
   const mine = self.side;
   const foe = other(mine);
   const z = self.zone;
@@ -1113,15 +1154,15 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return t[mine] < t[foe];
     }
     case 'only_card':
-      return inZone && unitsIn(g, z, mine).filter((u) => u !== self).length === 0;
+      return inZone && unitsIn(see, z, mine).filter((u) => u !== self).length === 0;
     case 'full_here':
       return inZone && freeSlots(g, mine, z) <= 0;
     case 'foe_here':
-      return inZone && unitsIn(g, z, foe).length > 0;
+      return inZone && unitsIn(see, z, foe).length > 0;
     case 'no_foe_here':
-      return inZone && unitsIn(g, z, foe).length === 0;
+      return inZone && unitsIn(see, z, foe).length === 0;
     case 'foe_single':
-      return inZone && unitsIn(g, z, foe).length === 1;
+      return inZone && unitsIn(see, z, foe).length === 1;
     case 'foe_full':
       return inZone && freeSlots(g, foe, z) <= 0;
     case 'foe_played_here':
@@ -1151,7 +1192,7 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.units.includes(self) && self.arrivedTurn === s.turn - 1;
     case 'other_family': {
       const f = unitFamily(g, self);
-      return inZone && unitsIn(g, z, mine).some((u) => u !== self && u.code && unitFamily(g, u) !== f);
+      return inZone && unitsIn(see, z, mine).some((u) => u !== self && u.code && unitFamily(g, u) !== f);
     }
     case 'leading_more':
     case 'trailing': {
@@ -1209,7 +1250,7 @@ export function cond(g: G, self: Unit, key: string): boolean {
     case 'event_turn':
       return s.sides[mine].playedCodes.some((c) => g.db.cards[c]?.kind === 'event');
     case 'empty_zone':
-      return Array.from({ length: CONFIG.zones }, (_, i) => i).some((i) => unitsIn(g, i, mine).length === 0);
+      return Array.from({ length: CONFIG.zones }, (_, i) => i).some((i) => unitsIn(see, i, mine).length === 0);
     case 'both_full':
       return inZone && freeSlots(g, mine, z) <= 0 && freeSlots(g, foe, z) <= 0;
     case 'herald_win': {
@@ -1220,9 +1261,9 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return t[mine] > t[foe];
     }
     case 'foe_more_here':
-      return inZone && unitsIn(g, z, foe).length > unitsIn(g, z, mine).length;
+      return inZone && unitsIn(see, z, foe).length > unitsIn(see, z, mine).length;
     case 'created_here':
-      return inZone && unitsIn(g, z, mine).some((u) => u !== self && (!u.code || !!u.data.created));
+      return inZone && unitsIn(see, z, mine).some((u) => u !== self && (!u.code || !!u.data.created));
     case 'discarded_any':
       return s.sides[mine].discarded > 0;
     case 'own_elim_any':
@@ -1289,7 +1330,7 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.sides[mine].movedByMeTurn === s.turn;
     case 'costs_diff_here': {
       if (!inZone) return false;
-      const costs = unitsIn(g, z, mine).filter((u) => u.code).map((u) => card(g, u.code!).cost);
+      const costs = unitsIn(see, z, mine).filter((u) => u.code).map((u) => card(g, u.code!).cost);
       return costs.length >= 2 && new Set(costs).size === costs.length;
     }
     case 'foe_discarded_any':
@@ -1473,9 +1514,9 @@ function pickCount(g: G, self: Unit, key: string): number {
     return d;
   }
   const pres = (x: Unit) => baseOf(g, x);
-  let c = g.s.units.filter((u) => sides.includes(u.side) && u !== self && zoneOk(u.zone) && unitPasses(g, u, f, n, pres, self)).length;
+  let c = seenBy(g, self).s.units.filter((u) => sides.includes(u.side) && u !== self && zoneOk(u.zone) && unitPasses(g, u, f, n, pres, self)).length;
   if (where === 'hand' || where === 'here_hand' || where === 'any_hand')
-    for (const sd of sides) c += g.s.sides[sd].hand.filter((h) => (f === 'created' ? !!h.created : codePasses(g, h.code, f, n))).length;
+    for (const sd of sides) c += g.s.sides[sd].hand.filter((h) => !handUntouchable(g, sd, h) && (f === 'created' ? !!h.created : codePasses(g, h.code, f, n))).length;
   return c;
 }
 
@@ -1488,7 +1529,8 @@ export function countLabel(key: string): string {
 }
 
 export function count(g: G, self: Unit, key: string): number {
-  const s = g.s;
+  const see = seenBy(g, self);
+  const s = see.s;
   const mine = self.side;
   const foe = other(mine);
   const z = self.zone;
@@ -1496,7 +1538,7 @@ export function count(g: G, self: Unit, key: string): number {
   if (key.startsWith('pick~')) return pickCount(g, self, key);
   switch (key) {
     case 'own_here':
-      return inZone ? unitsIn(g, z, mine).filter((u) => u !== self).length : 0;
+      return inZone ? unitsIn(see, z, mine).filter((u) => u !== self).length : 0;
     case 'text_changed':
       return s.units.filter((u) => !!u.code && (!!u.text || !!u.extra?.length || u.silenced)).length;
     case 'cost_any':
@@ -1507,7 +1549,7 @@ export function count(g: G, self: Unit, key: string): number {
       return cs.length ? Math.max(...cs.map((c) => (key === 'prev_cost' ? c.cost : c.presence))) : 0;
     }
     case 'foe_here':
-      return inZone ? unitsIn(g, z, foe).length : 0;
+      return inZone ? unitsIn(see, z, foe).length : 0;
     case 'own_any':
       return s.units.filter((u) => u.side === mine && u !== self).length;
     case 'foe_any':
@@ -1539,8 +1581,8 @@ export function count(g: G, self: Unit, key: string): number {
       let n = 0;
       for (let i = 0; i < CONFIG.zones; i++) {
         if (s.zones[i].destroyed) continue;
-        const top = (sd: Side) => Math.max(-1, ...unitsIn(g, i, sd).map((u) => costOfUnit(g, u)));
-        if (unitsIn(g, i, mine).length > 0 && top(mine) > top(foe)) n++;
+        const top = (sd: Side) => Math.max(-1, ...unitsIn(see, i, sd).map((u) => costOfUnit(g, u)));
+        if (unitsIn(see, i, mine).length > 0 && top(mine) > top(foe)) n++;
       }
       return n;
     }
@@ -1563,7 +1605,7 @@ export function count(g: G, self: Unit, key: string): number {
       return s.sides[mine].hand.length;
     case 'cost_here':
       return inZone
-        ? unitsIn(g, z, mine)
+        ? unitsIn(see, z, mine)
             .filter((u) => u !== self && u.code)
             .reduce((a, u) => a + card(g, u.code!).cost, 0)
         : 0;
@@ -1583,7 +1625,7 @@ export function count(g: G, self: Unit, key: string): number {
     }
     case 'families_here': {
       if (!inZone) return 0;
-      const fams = new Set(unitsIn(g, z, mine).filter((u) => u.code).map((u) => unitFamily(g, u)));
+      const fams = new Set(unitsIn(see, z, mine).filter((u) => u.code).map((u) => unitFamily(g, u)));
       return fams.size;
     }
     case 'created_any':
@@ -1610,7 +1652,7 @@ export function count(g: G, self: Unit, key: string): number {
     }
     case 'empty_zones': {
       let n = 0;
-      for (let i = 0; i < CONFIG.zones; i++) if (!g.s.zones[i]?.destroyed && unitsIn(g, i, mine).length === 0) n++;
+      for (let i = 0; i < CONFIG.zones; i++) if (!g.s.zones[i]?.destroyed && unitsIn(see, i, mine).length === 0) n++;
       return n;
     }
     case 'own_ongoing':

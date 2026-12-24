@@ -8,6 +8,7 @@ import {
   FAMILY_ABILITIES,
   ABILITIES,
   type Ability,
+  type Actor,
   type CardDef,
   type Chain,
   type Decider,
@@ -54,6 +55,9 @@ export function cloneG(g: G, opts: { quiet?: boolean; deciders?: [Decider, Decid
   // L'ultimo dado lanciato resta lo stesso; le prove del bot continuano con i loro dadi.
   rt.roll = g.rt.roll;
   if (g.rt.dice) rt.dice = { ...g.rt.dice };
+  // Chi sta agendo e le carte ancora da svelare: una prova a metà del turno deve vederle uguali.
+  rt.actor = g.rt.actor;
+  if (g.rt.pending) rt.pending = structuredClone(g.rt.pending);
   return { s, db: g.db, decide: opts.deciders ?? g.decide, rt };
 }
 
@@ -256,6 +260,65 @@ export function fxStep(g: G, u: Unit, info: { label: string; moment?: string; bo
   else if (info.always) frame(g, u.name, { ...me, did: false });
 }
 
+// ---------- Chi agisce ----------
+
+/** Un effetto di un Imprevisto: agisce lui, non una carta. */
+const THREAT_ACTOR: Actor = { uid: -1, code: null };
+
+/** Mentre gira `run` agisce questa carta: gli eventi e le carte create ricordano chi li ha causati. */
+export function asActor<T>(g: G, actor: Actor, run: () => T): T {
+  const old = g.rt.actor;
+  g.rt.actor = actor;
+  try {
+    return run();
+  } finally {
+    g.rt.actor = old;
+  }
+}
+
+/** Un effetto dell'Imprevisto di un rione. */
+export const asThreat = <T>(g: G, run: () => T): T => asActor(g, THREAT_ACTOR, run);
+
+/** L'uid della carta che sta agendo (undefined se agisce una regola o un Imprevisto). */
+export const actorUid = (g: G): number | undefined => (g.rt.actor && g.rt.actor.uid >= 0 ? g.rt.actor.uid : undefined);
+
+// ---------- Carte intoccabili ----------
+
+/**
+ * Gli effetti delle altre carte e degli Imprevisti non vedono questa carta e non la cambiano? Vale anche in un rione
+ * senza effetti (toglierglieli sarebbe un effetto su di lei).
+ */
+export function isUntouchable(g: G, u: Unit): boolean {
+  const set = g.db.untouchable;
+  if (!set?.size || !u.code || u.silenced) return false;
+  const own = u.text ?? u.code;
+  if (!set.has(own) && !u.extra?.some((c) => set.has(c.replace(/^([A-Z]:)+/, '')))) return false;
+  const fx = u.extra?.length && g.db.combo ? comboFx(g, [own, ...u.extra]) : g.db.fx[own];
+  return !!fx?.untouchable && flagsOn(g, u, fx);
+}
+
+/** L'effetto in corso è di un'altra carta (o di un Imprevisto) e questa carta non si tocca. */
+export function shielded(g: G, u: Unit): boolean {
+  return g.rt.actor !== undefined && g.rt.actor.uid !== u.uid && isUntouchable(g, u);
+}
+
+/** Lo stesso per una carta in mano. */
+export function handUntouchable(g: G, side: Side, hc: HandCard): boolean {
+  const code = hc.textOf ?? hc.code;
+  if (!g.db.untouchable?.has(code) || hc.muted) return false;
+  return !(g.db.fx[code] as ZoneEffect & { flagsAfter?: boolean }).flagsAfter || objDone(g, side, hc.code);
+}
+export function shieldedHand(g: G, side: Side, hc: HandCard): boolean {
+  return g.rt.actor !== undefined && g.rt.actor.code !== hc.code && handUntouchable(g, side, hc);
+}
+
+/** La partita come la vede una carta: senza le carte intoccabili (tranne lei). Serve solo per contare e guardare. */
+export function seenBy(g: G, self: Unit): G {
+  if (!g.db.untouchable?.size) return g;
+  const units = g.s.units.filter((u) => u.uid === self.uid || !isUntouchable(g, u));
+  return units.length === g.s.units.length ? g : { ...g, s: { ...g.s, units } };
+}
+
 // ---------- Unità ----------
 
 export function inPlay(g: G, u: Unit): boolean {
@@ -272,18 +335,47 @@ export function unitsIn(g: G, zone: number, side?: Side): Unit[] {
 
 export function freeSlots(g: G, side: Side, zone: number): number {
   if (g.s.zones[zone]?.destroyed) return 0;
-  return CONFIG.slots - unitsIn(g, zone, side).length;
+  let used = 0;
+  for (const u of g.s.units) if (u.zone === zone && u.side === side) used += sizeOf(u);
+  return CONFIG.slots - used;
 }
+
+/** I posti che occupa una carta in gioco: due se è GIGANTE. */
+export const sizeOf = (u: Unit): number => (u.data.large ? 2 : 1);
+
+/** I posti che occuperà una carta quando entra in gioco. */
+export const sizeOfCode = (g: G, code: string): number => (g.db.fx[code]?.large ? 2 : 1);
 
 /** Le carte di un lato in un rione, nell'ordine dei posti: 0 e 1 in prima linea (verso il centro), 2 e 3 in seconda. */
 export function slotsOf(g: G, zone: number, side: Side): Unit[] {
   return unitsIn(g, zone, side).sort((a, b) => a.order - b.order);
 }
 
+/** I quattro posti di un lato in un rione, con la carta che c'è: una carta GIGANTE prende una linea intera. */
+export function slotMap(g: G, zone: number, side: Side): (Unit | undefined)[] {
+  return packSlots(slotsOf(g, zone, side), (u) => sizeOf(u) > 1);
+}
+
+/** Dispone le carte nei posti, nell'ordine d'arrivo: le normali nel primo posto libero, le GIGANTI nella prima linea libera. */
+export function packSlots<T>(list: readonly T[], large: (x: T) => boolean): (T | undefined)[] {
+  const cells: (T | undefined)[] = Array(CONFIG.slots).fill(undefined);
+  for (const x of list) {
+    let i = 0;
+    if (large(x)) {
+      while (i < cells.length && (cells[i] !== undefined || cells[i + 1] !== undefined)) i += 2;
+      if (i < cells.length) cells[i] = cells[i + 1] = x;
+    } else {
+      i = cells.indexOf(undefined);
+      if (i >= 0) cells[i] = x;
+    }
+  }
+  return cells;
+}
+
 /** Il posto di una carta nel suo rione (0–3), o -1 se non è in gioco. */
 export function slotIndex(g: G, u: Unit): number {
   if (!inPlay(g, u)) return -1;
-  return slotsOf(g, u.zone, u.side).indexOf(u);
+  return slotMap(g, u.zone, u.side).indexOf(u);
 }
 
 export function isFrontLine(g: G, u: Unit): boolean {
@@ -295,8 +387,12 @@ export function isFrontLine(g: G, u: Unit): boolean {
 export function lineNeighbor(g: G, u: Unit, where: 'front' | 'behind'): Unit | undefined {
   const i = slotIndex(g, u);
   if (i < 0) return undefined;
-  const j = where === 'front' ? (i >= 2 ? i - 2 : -1) : i < 2 ? i + 2 : -1;
-  return j < 0 ? undefined : slotsOf(g, u.zone, u.side)[j];
+  const row = (i < 2 ? 0 : 1) + (where === 'front' ? -1 : 1);
+  if (row < 0 || row > 1) return undefined;
+  const cells = slotMap(g, u.zone, u.side);
+  // Una carta GIGANTE ha davanti (o dietro) tutte e due le colonne: conta la prima carta che c'è.
+  const cols = sizeOf(u) > 1 ? [0, 1] : [i % 2];
+  return cols.map((c) => cells[row * 2 + c]).find((x) => x !== undefined);
 }
 
 export function neighbors(zone: number): number[] {
@@ -320,7 +416,7 @@ function comboFx(g: G, codes: string[]): ZoneEffect {
 
 export function fxOf(g: G, u: Unit): ZoneEffect | null {
   if (!u.code || u.silenced) return null;
-  if (g.s.zones[u.zone]?.silenced) return null;
+  if (g.s.zones[u.zone]?.silenced && !isUntouchable(g, u)) return null;
   // Testo sostituito: quello di un'altra carta al posto del suo.
   const own = u.text ?? u.code;
   // Testo copiato o preso con una fusione: il suo testo più quello delle altre carte.
@@ -336,7 +432,7 @@ export function fxOf(g: G, u: Unit): ZoneEffect | null {
     borrowDepth--;
   }
   // «S:» solo i «Sempre», «E:» solo gli «A fine turno» (quando chi presta lo dice già).
-  return more.length ? comboFx(g, [...(codes ?? [own]), ...more.map((c) => (/^[SE]:/.test(c) ? c : `S:${c}`))]) : fx;
+  return more.length ? comboFx(g, [...(codes ?? [own]), ...more.map((c) => (/^[A-Z]:/.test(c) ? c : `S:${c}`))]) : fx;
 }
 
 /**
@@ -375,6 +471,7 @@ export function tagPlayed(g: G, side: Side, tag: string, u: Unit) {
 
 /** L'Influenza in più che le carte in gioco danno a una carta in mano (effetti «Sempre»). */
 export function handBonus(g: G, side: Side, hc: HandCard): number {
+  if (handUntouchable(g, side, hc)) return 0;
   let n = 0;
   for (const u of g.s.units) {
     const f = fxOf(g, u)?.handBonus;
@@ -385,7 +482,9 @@ export function handBonus(g: G, side: Side, hc: HandCard): number {
 
 /** L'effetto di una carta in mano: niente se l'ha perso, quello di un'altra carta se il testo è stato sostituito. */
 export function handFx(g: G, hc: HandCard): ZoneEffect | null {
-  return hc.muted ? null : (g.db.fx[hc.textOf ?? hc.code] ?? null);
+  if (hc.muted) return null;
+  const own = hc.textOf ?? hc.code;
+  return hc.extra?.length && g.db.combo ? comboFx(g, [own, ...hc.extra]) : (g.db.fx[own] ?? null);
 }
 
 /** L'effetto di una carta fuori dal tabellone (mano, mazzo, scarti). */
@@ -420,7 +519,7 @@ export function statOf(g: G, u: Unit, a: Ability): number {
 
 /** Cambia un'abilità di una carta in gioco (finché resta in gioco). Restituisce di quanto è cambiata davvero. */
 export function changeAbility(g: G, u: Unit, a: Ability, delta: number): number {
-  if (!u.code || !inPlay(g, u)) return 0;
+  if (!u.code || !inPlay(g, u) || shielded(g, u)) return 0;
   const old = statOf(g, u, a);
   const d = Math.max(1, Math.min(10, old + delta)) - old;
   if (d === 0) return 0;
@@ -445,7 +544,9 @@ function affinityFx(g: G, u: Unit): number {
   affinityDepth++;
   try {
     let m = 1;
+    const alone = isUntouchable(g, u);
     for (const p of g.s.units) {
+      if (alone && p !== u) continue;
       const r = fxOf(g, p)?.affinity?.(g, p, u);
       if (r === 0) return 0;
       if (r === 2) m = 2;
@@ -460,7 +561,7 @@ export function affinityOf(g: G, u: Unit): number {
   if (!u.code || !g.s.revealed[u.zone]) return 0;
   const threat = g.s.threats[u.zone];
   if (!threat || !g.db.cards[u.code]) return 0;
-  const mult = threatFx(g, u.zone)?.affinityMult ?? 1;
+  const mult = isUntouchable(g, u) ? 1 : (threatFx(g, u.zone)?.affinityMult ?? 1);
   if (mult === 0) return 0;
   let n = 0;
   for (const a of threat.abilities) if (statOf(g, u, a) >= CONFIG.affinity.min) n += CONFIG.affinity.perAbility;
@@ -523,7 +624,9 @@ export interface BoardInfo {
 
 export function applyLossGuards(g: G, target: Unit, delta: number, by: Side | null): number {
   let d = delta;
+  const alone = isUntouchable(g, target);
   for (const p of g.s.units) {
+    if (alone && p !== target) continue;
     const fx = fxOf(g, p);
     if (fx?.guardLoss) d = fx.guardLoss(g, p, target, d, by);
     if (d >= 0) return 0;
@@ -533,7 +636,9 @@ export function applyLossGuards(g: G, target: Unit, delta: number, by: Side | nu
 
 /** Una regola «Sempre» trattiene la carta nel suo rione: se ne va solo spostandosi. */
 export function anchored(g: G, u: Unit): boolean {
+  const alone = isUntouchable(g, u);
   for (const p of g.s.units) {
+    if (alone && p !== u) continue;
     if (fxOf(g, p)?.anchors?.(g, p, u)) {
       log(g, `{0} resta nel ${zoneName(u.zone)}: da lì si esce solo spostandosi (${p.name}).`, [u]);
       return true;
@@ -544,6 +649,7 @@ export function anchored(g: G, u: Unit): boolean {
 
 /** La carta che impedisce all'«All'arrivo» di quella carta di scattare, se c'è. */
 export function arriveStopper(g: G, u: Unit): Unit | null {
+  if (isUntouchable(g, u)) return null;
   for (const p of g.s.units) if (p !== u && fxOf(g, p)?.stopsArrive?.(g, p, u)) return p;
   return null;
 }
@@ -551,7 +657,9 @@ export function arriveStopper(g: G, u: Unit): Unit | null {
 /** «Raddoppia»: gli aumenti di quella carta (o delle altre carte di quel lato), o le riduzioni alle carte avversarie, valgono doppio (mai ×4). */
 export function ampFactor(g: G, t: Unit, d: number): number {
   if (d === 0) return 1;
+  const alone = isUntouchable(g, t);
   for (const p of g.s.units) {
+    if (alone && p !== t) continue;
     const fx = fxOf(g, p);
     const a = fx?.amplify;
     if (!a || !flagsOn(g, p, fx)) continue;
@@ -562,7 +670,9 @@ export function ampFactor(g: G, t: Unit, d: number): number {
 }
 
 export function isGuarded(g: G, action: GuardAction, target: Unit, by: Side | null): boolean {
+  const alone = isUntouchable(g, target);
   for (const p of g.s.units) {
+    if (alone && p !== target) continue;
     const fx = fxOf(g, p);
     if (fx?.guard?.(g, p, action, target, by)) return true;
   }
@@ -578,8 +688,9 @@ export function computeBoard(g: G): BoardInfo {
   const contrib = new Map<number, number>();
   // Raddoppiati da una carta vicina con «raddoppia i Sempre», oppure dal segno «doppio» (mai ×4).
   const ongoingMult = (src: Unit) => {
+    const alone = isUntouchable(g, src);
     const doubled = s.units.some((o) => {
-      if (o === src || o.side !== src.side || o.zone !== src.zone) return false;
+      if (alone || o === src || o.side !== src.side || o.zone !== src.zone) return false;
       const ofx = fxOf(g, o);
       return !!ofx?.doublesOngoing && flagsOn(g, o, ofx);
     });
@@ -590,6 +701,7 @@ export function computeBoard(g: G): BoardInfo {
     if (!fx?.ongoing) continue;
     const mult = ongoingMult(src);
     fx.ongoing(g, src, (t, delta) => {
+      if (t !== src && isUntouchable(g, t)) return;
       let d = delta * mult;
       d *= ampFactor(g, t, d);
       if (d < 0) d = applyLossGuards(g, t, d, src.side);
@@ -602,6 +714,7 @@ export function computeBoard(g: G): BoardInfo {
     const tf = threatFx(g, z);
     if (!tf?.pres) continue;
     for (const u of unitsIn(g, z)) {
+      if (isUntouchable(g, u)) continue;
       let d = tf.pres(g, z, u);
       if (d < 0) d = applyLossGuards(g, u, d, null);
       if (d !== 0) contrib.set(u.uid, (contrib.get(u.uid) ?? 0) + d);
@@ -617,11 +730,13 @@ export function computeBoard(g: G): BoardInfo {
     if (!fx || !flagsOn(g, src, fx)) continue;
     if (fx.capOpponents !== undefined) {
       for (const t of unitsIn(g, src.zone, other(src.side))) {
+        if (isUntouchable(g, t)) continue;
         pres.set(t.uid, Math.min(pres.get(t.uid) ?? 0, fx.capOpponents));
       }
     }
     if (fx.nullifies) {
       for (const t of unitsIn(g, src.zone)) {
+        if (t !== src && isUntouchable(g, t)) continue;
         if (fx.nullifies === 'all' || t.side !== src.side) pres.set(t.uid, 0);
       }
     }
@@ -703,6 +818,8 @@ function deliver(g: G, u: Unit, ev: Ev) {
   const fx = fxOf(g, u);
   if (!fx?.react) return;
   if (g.rt.reacting.has(u.uid)) return; // una carta non reagisce dentro la propria reazione
+  // Una carta intoccabile non si vede: quello che le succede lo sente solo lei.
+  if (!canHear(g, u.uid, ev)) return;
   g.rt.reacting.add(u.uid);
   try {
     fx.react(g, u, ev);
@@ -711,8 +828,16 @@ function deliver(g: G, u: Unit, ev: Ev) {
   }
 }
 
+/** Chi ascolta può accorgersi dell'evento? No, se riguarda una carta intoccabile (tranne lei). */
+function canHear(g: G, uid: number, ev: Ev): boolean {
+  if (!g.db.untouchable?.size) return true;
+  return ![ev.unit, ev.other].some((x) => x && x.uid !== uid && isUntouchable(g, x));
+}
+
 export function emit(g: G, ev: Ev) {
   const rt = g.rt;
+  // Una carta che entra può riempire i posti di quel lato: conta per «hai riempito un rione N volte».
+  if ((ev.type === 'arrived' || ev.type === 'moved' || ev.type === 'side_changed') && ev.unit) noteFill(g, ev.unit);
   if (rt.frames && !rt.quiet && !UNSEEN_EVS.has(ev.type))
     (rt.fxEvs ??= []).push({
       type: ev.type,
@@ -721,11 +846,11 @@ export function emit(g: G, ev: Ev) {
       zone: ev.zone ?? ev.unit?.zone,
       from: ev.from,
       to: ev.to,
-      amount: ev.amount,
+      amount: ev.unveiled ? ev.pres : ev.amount,
       played: ev.played,
       hid: ev.hid,
       other: ev.other?.uid,
-      code: ev.type === 'discarded' ? ev.code : undefined,
+      code: ev.type === 'discarded' ? ev.code : ev.unveiled ? (ev.unit?.code ?? undefined) : undefined,
       fromWhere: ev.fromWhere,
     });
   if (rt.trace && rt.depth === rt.traceDepth) rt.trace.push(ev);
@@ -740,7 +865,8 @@ export function emit(g: G, ev: Ev) {
     for (const u of listeners) {
       if (g.s.units.includes(u)) deliver(g, u, ev);
     }
-    if (ev.type === 'arrived' && ev.unit && g.s.units.includes(ev.unit)) threatFx(g, ev.unit.zone)?.arrive?.(g, ev.unit.zone, ev.unit, !!ev.played);
+    const come = ev.type === 'arrived' && ev.unit && g.s.units.includes(ev.unit) && !isUntouchable(g, ev.unit) ? ev.unit : null;
+    if (come) asThreat(g, () => threatFx(g, come.zone)?.arrive?.(g, come.zone, come, !!ev.played));
     const subject = ev.unit;
     if (
       subject &&
@@ -752,7 +878,7 @@ export function emit(g: G, ev: Ev) {
     }
     // La carta che si è unita a un'altra non è più in gioco, ma sente l'unione.
     if (ev.type === 'fused' && ev.other && !g.s.units.includes(ev.other)) deliver(g, ev.other, ev);
-    deliverHidden(g, ev);
+    if (canHear(g, -1, ev)) deliverHidden(g, ev);
   } finally {
     rt.depth--;
     if (isGain) rt.gainDepth--;
@@ -765,13 +891,20 @@ export function newId(g: G): number {
   return g.s.nextId++;
 }
 
+/** Quel lato ha riempito tutti i posti del rione di questa carta: si conta ogni volta che succede. */
+export function noteFill(g: G, u: Unit) {
+  if (!inPlay(g, u) || g.s.zones[u.zone]?.destroyed || freeSlots(g, u.side, u.zone) > 0) return;
+  const sd = g.s.sides[u.side];
+  sd.fills = (sd.fills ?? 0) + 1;
+}
+
 function removeUnit(g: G, u: Unit) {
   const i = g.s.units.indexOf(u);
   if (i >= 0) g.s.units.splice(i, 1);
 }
 
 export function changePresence(g: G, u: Unit, delta: number, by: Side | null): number {
-  if (!inPlay(g, u) || delta === 0) return 0;
+  if (!inPlay(g, u) || delta === 0 || shielded(g, u)) return 0;
   let d = delta * ampFactor(g, u, delta);
   if (d < 0) d = applyLossGuards(g, u, d, by);
   if (d === 0) return 0;
@@ -792,12 +925,13 @@ export function noteSteal(g: G, u: Unit) {
 }
 
 export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolean {
-  if (!inPlay(g, u)) return false;
+  if (!inPlay(g, u) || (!force && shielded(g, u))) return false;
   if (!force && isGuarded(g, 'eliminate', u, by)) {
     log(g, '{0} è protetta e non viene eliminata.', [u]);
     return false;
   }
   if (!force && anchored(g, u)) return false;
+  if (!force && survives(g, u)) return false;
   const pres = presenceOf(g, u);
   removeUnit(g, u);
   if (u.code) {
@@ -809,13 +943,64 @@ export function eliminate(g: G, u: Unit, by: Side | null, force = false): boolea
   }
   if (by !== null && by !== u.side) g.s.sides[by].foesEliminated++;
   log(g, '{0} viene eliminata.', [u]);
-  emit(g, { type: 'eliminated', unit: u, zone: u.zone, side: u.side, by, pres });
+  emit(g, { type: 'eliminated', unit: u, zone: u.zone, side: u.side, by, pres, ...srcOf(g) });
   emit(g, { type: 'left', unit: u, zone: u.zone, side: u.side, by });
   return true;
 }
 
+/** La carta che ha causato un evento, se è stata una carta. */
+const srcOf = (g: G): { src?: Actor } => (actorUid(g) === undefined ? {} : { src: { uid: g.rt.actor!.uid, code: g.rt.actor!.code } });
+
+/** «La prima volta che sta per essere eliminata, resta in gioco e ottiene +N»: si è salvata? */
+function survives(g: G, u: Unit): boolean {
+  const fx = fxOf(g, u);
+  const sv = fx?.survive;
+  if (!sv || !flagsOn(g, u, fx) || (u.data.survived ?? 0) >= sv.n) return false;
+  u.data.survived = (u.data.survived ?? 0) + 1;
+  log(g, '{0} stava per essere eliminata, ma resta in gioco.', [u]);
+  // Per chi voleva eliminarla non è successo niente: «se lo fai» no, «altrimenti» sì.
+  const rt = g.rt;
+  const trace = rt.trace;
+  rt.trace = null;
+  try {
+    changePresence(g, u, sv.gain, u.side);
+  } finally {
+    rt.trace = trace;
+  }
+  rt.spared = true;
+  return true;
+}
+
+/**
+ * Elimina una carta giocata e non ancora svelata: non entra in gioco, il suo «All'arrivo» non scatta. Per chi guarda le
+ * eliminazioni (anche il suo «Quando viene eliminata») è una carta eliminata come le altre, con l'Influenza che avrebbe avuto.
+ */
+export function eliminatePending(g: G, side: Side, i: number, by: Side | null): boolean {
+  const list = g.rt.pending?.[side];
+  const p = list?.[i];
+  if (!list || !p) return false;
+  list.splice(i, 1);
+  const sd = g.s.sides[side];
+  const code = p.hc.code;
+  const c = card(g, code);
+  const u = makeUnit(g, side, p.zone, code, c.name, c.kind === 'event' ? 0 : c.presence + p.hc.presMod);
+  u.costMod = p.hc.costMod;
+  if (p.hc.created) u.data.created = 1;
+  if (p.hc.muted) u.silenced = true;
+  if (p.hc.textOf) u.text = p.hc.textOf;
+  if (p.hc.extra) u.extra = [...p.hc.extra];
+  sd.eliminated.push(code);
+  noteGone(g, side, code);
+  const ez = sd.elimZones ?? (sd.elimZones = []);
+  if (!ez.includes(p.zone)) ez.push(p.zone);
+  if (by !== null && by !== side) g.s.sides[by].foesEliminated++;
+  log(g, `{0} viene eliminata prima di essere svelata nel ${zoneName(p.zone)}.`, [u], side);
+  emit(g, { type: 'eliminated', unit: u, zone: p.zone, side, by, pres: u.base, unveiled: true, ...srcOf(g) });
+  return true;
+}
+
 export function exile(g: G, u: Unit, by: Side | null): boolean {
-  if (!inPlay(g, u)) return false;
+  if (!inPlay(g, u) || shielded(g, u)) return false;
   if (isGuarded(g, 'exile', u, by)) {
     log(g, '{0} è protetta e non viene esiliata.', [u]);
     return false;
@@ -832,9 +1017,9 @@ export function exile(g: G, u: Unit, by: Side | null): boolean {
 export function canMoveInto(g: G, u: Unit, to: number, by: Side | null): boolean {
   if (to === u.zone || to < 0 || to >= CONFIG.zones) return false;
   if (g.s.zones[to].destroyed) return false;
-  if (freeSlots(g, u.side, to) <= 0) return false;
-  // «Si gioca e si sposta ovunque»: contano solo i posti liberi.
-  if (fxOf(g, u)?.freeSelf) return true;
+  if (freeSlots(g, u.side, to) < sizeOf(u)) return false;
+  // «Si gioca e si sposta ovunque»: contano solo i posti liberi. Una carta intoccabile non la ferma nessun effetto.
+  if (fxOf(g, u)?.freeSelf || isUntouchable(g, u)) return true;
   if (threatFx(g, u.zone)?.pins || threatFx(g, to)?.pins) return false;
   for (const p of g.s.units) {
     const fx = fxOf(g, p);
@@ -850,7 +1035,7 @@ export function canMoveInto(g: G, u: Unit, to: number, by: Side | null): boolean
 }
 
 export function moveUnit(g: G, u: Unit, to: number, by: Side | null): boolean {
-  if (!inPlay(g, u) || !canMoveInto(g, u, to, by)) return false;
+  if (!inPlay(g, u) || shielded(g, u) || !canMoveInto(g, u, to, by)) return false;
   if (by !== u.side && isGuarded(g, 'move', u, by)) {
     log(g, '{0} è protetta e non si sposta.', [u]);
     return false;
@@ -887,7 +1072,7 @@ export function zoneName(z: number): string {
 }
 
 export function returnToHand(g: G, u: Unit, by: Side | null, mods: { costMod?: number; presMod?: number } = {}): boolean {
-  if (!inPlay(g, u)) return false;
+  if (!inPlay(g, u) || shielded(g, u)) return false;
   if (anchored(g, u)) return false;
   if (!u.code) {
     removeUnit(g, u);
@@ -922,9 +1107,9 @@ export function returnToHand(g: G, u: Unit, by: Side | null, mods: { costMod?: n
 }
 
 export function changeSide(g: G, u: Unit, by: Side | null): boolean {
-  if (!inPlay(g, u)) return false;
+  if (!inPlay(g, u) || shielded(g, u)) return false;
   const to = other(u.side);
-  if (freeSlots(g, to, u.zone) <= 0) return false;
+  if (freeSlots(g, to, u.zone) < sizeOf(u)) return false;
   if (by !== u.side && isGuarded(g, 'control', u, by)) {
     log(g, '{0} è protetta e non cambia lato.', [u]);
     return false;
@@ -938,14 +1123,25 @@ export function changeSide(g: G, u: Unit, by: Side | null): boolean {
 }
 
 export function transform(g: G, u: Unit, code: string, by: Side | null) {
-  if (!inPlay(g, u)) return;
+  if (!inPlay(g, u) || shielded(g, u)) return;
   const c = card(g, code);
   u.code = code;
   u.name = c.name;
   u.base = c.presence;
+  // Diventa GIGANTE solo se c'è posto anche per la sua seconda metà.
+  if (sizeOfCode(g, code) === 1) delete u.data.large;
+  else growLarge(g, u);
   delete u.text;
   log(g, '{0} si trasforma.', [u]);
   emit(g, { type: 'transformed', unit: u, zone: u.zone, side: u.side, by, code });
+}
+
+/** Una carta in gioco diventa GIGANTE, se ha accanto un altro posto libero. */
+export function growLarge(g: G, u: Unit): boolean {
+  if (!inPlay(g, u) || u.data.large || freeSlots(g, u.side, u.zone) < 1) return false;
+  u.data.large = 1;
+  noteFill(g, u);
+  return true;
 }
 
 export function makeUnit(g: G, side: Side, zone: number, code: string | null, name: string, base: number): Unit {
@@ -962,8 +1158,11 @@ export function makeUnit(g: G, side: Side, zone: number, code: string | null, na
     arrivedTurn: g.s.turn,
     silenced: false,
     costMod: 0,
-    // Una carta con l'Influenza scritta sotto 0 resta sotto 0 anche in gioco.
-    data: code && (g.db.cards[code]?.presence ?? 0) < 0 ? { neg: 1 } : {},
+    data: {
+      // Una carta con l'Influenza scritta sotto 0 resta sotto 0 anche in gioco.
+      ...(code && (g.db.cards[code]?.presence ?? 0) < 0 ? { neg: 1 } : {}),
+      ...(code && sizeOfCode(g, code) > 1 ? { large: 1 } : {}),
+    },
   };
 }
 
@@ -976,6 +1175,8 @@ export function enterBlocked(g: G, side: Side, zone: number): boolean {
 export function addToken(g: G, side: Side, zone: number, name: string, presence: number): Unit | null {
   if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0 || enterBlocked(g, side, zone)) return null;
   const u = makeUnit(g, side, zone, null, name, presence);
+  const by = actorUid(g);
+  if (by !== undefined) u.data.by = by;
   g.s.units.push(u);
   log(g, `Arriva una pedina: {0} (${presence}) nel ${zoneName(zone)}.`, [u], side);
   emit(g, { type: 'arrived', unit: u, zone, side, played: false });
@@ -988,7 +1189,7 @@ export function putIntoPlay(
   zone: number,
   code: string,
   runArrive: boolean,
-  opts: { created?: boolean; presMod?: number; muted?: boolean; text?: string; covered?: boolean } = {},
+  opts: { created?: boolean; by?: number; presMod?: number; muted?: boolean; text?: string; extra?: string[]; covered?: boolean } = {},
 ): Unit | null {
   if (isEventCode(g, code)) {
     // Un Evento non resta in gioco: fa il suo effetto (se l'effetto che lo mette in gioco lo permette) e va negli scarti.
@@ -1000,12 +1201,17 @@ export function putIntoPlay(
     }
     return null;
   }
-  if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) <= 0 || enterBlocked(g, side, zone)) return null;
+  if (zone < 0 || zone >= CONFIG.zones || freeSlots(g, side, zone) < sizeOfCode(g, code) || enterBlocked(g, side, zone)) return null;
   const c = card(g, code);
   const u = makeUnit(g, side, zone, code, c.name, c.presence + (opts.presMod ?? 0));
-  if (opts.created) u.data.created = 1;
+  if (opts.created) {
+    u.data.created = 1;
+    const by = opts.by ?? actorUid(g);
+    if (by !== undefined && by >= 0) u.data.by = by;
+  }
   if (opts.muted) u.silenced = true;
   if (opts.text) u.text = opts.text;
+  if (opts.extra?.length) u.extra = [...opts.extra];
   if (opts.covered) u.data.covered = 1;
   g.s.units.push(u);
   log(g, `{0} entra in gioco nel ${zoneName(zone)}.`, [u], side);
@@ -1019,10 +1225,10 @@ export function putIntoPlay(
 
 /**
  * Fa scattare l'«All'arrivo» di una carta. Se un'altra tua carta nel rione ha «gli All'arrivo qui scattano due volte»,
- * scatta una seconda volta (mai tre, anche con più carte così).
+ * scatta una seconda volta (mai tre, anche con più carte così). `only`: solo questo testo (preso da un'altra carta), non il suo.
  */
-export function triggerArrive(g: G, u: Unit) {
-  const fx = fxOf(g, u);
+export function triggerArrive(g: G, u: Unit, only?: ZoneEffect | null) {
+  const fx = only ?? fxOf(g, u);
   if (!fx?.arrive) return;
   const stop = arriveStopper(g, u);
   if (stop) {
@@ -1034,12 +1240,13 @@ export function triggerArrive(g: G, u: Unit) {
   if (!inPlay(g, u)) return;
   if (arriveTwice(g, u)) {
     log(g, "L'«All'arrivo» di {0} scatta una seconda volta.", [u]);
-    fxOf(g, u)?.arrive?.(g, u);
+    (only ?? fxOf(g, u))?.arrive?.(g, u);
   }
 }
 
 /** Un'altra tua carta nel rione fa scattare due volte gli «All'arrivo» qui? */
 function arriveTwice(g: G, u: Unit): boolean {
+  if (isUntouchable(g, u)) return false;
   return g.s.units.some((o) => {
     if (o === u || o.side !== u.side || o.zone !== u.zone) return false;
     const ofx = fxOf(g, o);
@@ -1059,7 +1266,7 @@ export function resolveEvent(
   side: Side,
   zone: number,
   code: string,
-  opts: { cost?: number; created?: boolean; muted?: boolean; text?: string } = {},
+  opts: { cost?: number; created?: boolean; muted?: boolean; text?: string; extra?: string[] } = {},
 ): Unit | null {
   if ((g.rt.eventDepth ?? 0) >= 3) return null;
   const s = g.s;
@@ -1071,6 +1278,7 @@ export function resolveEvent(
   if (opts.created) u.data.created = 1;
   if (opts.muted) u.silenced = true;
   if (opts.text) u.text = opts.text;
+  if (opts.extra?.length) u.extra = [...opts.extra];
   sd.eventsPlayed = (sd.eventsPlayed ?? 0) + 1;
   log(g, `${sideName(side)}: Evento {0} nel ${zoneName(zone)}.`, [u], side);
   const shownEv = `${sideName(side)}: Evento ${c.name} nel ${zoneName(zone)}`;
@@ -1107,27 +1315,49 @@ export function resolveEvent(
 }
 
 /** Mette carte create nel mazzo: mescolate, in cima o in fondo. */
-export function addToDeck(g: G, side: Side, code: string, where: 'shuffle' | 'top' | 'bottom', created = true) {
+export function addToDeck(g: G, side: Side, code: string, where: 'shuffle' | 'top' | 'bottom', created = true, by = actorUid(g)) {
   const sd = g.s.sides[side];
   if (where === 'top') sd.deck.unshift(code);
   else if (where === 'bottom') sd.deck.push(code);
   else sd.deck.splice(randInt(g, sd.deck.length + 1), 0, code);
-  if (created) sd.createdDeck.push(code);
+  if (created) noteCreated(g, side, code, by);
+}
+
+/** Una carta creata è finita nel mazzo: si ricorda anche chi l'ha creata. */
+export function noteCreated(g: G, side: Side, code: string, by = actorUid(g)) {
+  const sd = g.s.sides[side];
+  sd.createdDeck.push(code);
+  ((sd.createdBy ??= {})[code] ??= []).push(by ?? -1);
+}
+
+/** Una carta esce dal mazzo: se era fra le create la toglie dall'elenco e dice chi l'aveva creata (−1: non si sa), altrimenti null. */
+export function takeCreated(g: G, side: Side, code: string): { by: number } | null {
+  const sd = g.s.sides[side];
+  const i = sd.createdDeck.indexOf(code);
+  if (i < 0) return null;
+  sd.createdDeck.splice(i, 1);
+  const list = sd.createdBy?.[code];
+  const by = list?.shift() ?? -1;
+  if (list && list.length === 0) delete sd.createdBy![code];
+  return { by };
 }
 
 /** Una carta in gioco torna nel mazzo del proprietario, in un punto a caso. Le pedine spariscono. */
 export function returnToDeck(g: G, u: Unit, by: Side | null): boolean {
-  if (!inPlay(g, u)) return false;
+  if (!inPlay(g, u) || shielded(g, u)) return false;
   if (by !== null && by !== u.side && isGuarded(g, 'move', u, by)) {
     log(g, '{0} è protetta e resta in gioco.', [u]);
     return false;
   }
   removeUnit(g, u);
-  if (u.code) addToDeck(g, u.owner, u.code, 'shuffle', !!u.data.created);
+  if (u.code) addToDeck(g, u.owner, u.code, 'shuffle', !!u.data.created, u.data.by);
   log(g, u.code ? '{0} torna nel mazzo.' : '{0} torna indietro e sparisce.', [u]);
   emit(g, { type: 'left', unit: u, zone: u.zone, side: u.side, by });
   return true;
 }
+
+/** I testi in più di una carta, senza il segno dell'effetto raddoppiato («D:…»): quello vale solo per lei e non si copia. */
+export const extraTexts = (u: Unit): string[] => (u.extra ?? []).filter((x) => !x.startsWith('D:'));
 
 /**
  * Fusione: `into` prende l'Influenza di `part` (e, se richiesto, anche il suo testo); `part` esce dal gioco
@@ -1135,7 +1365,7 @@ export function returnToDeck(g: G, u: Unit, by: Side | null): boolean {
  */
 /** withText: 2 = prende il testo due volte (i suoi effetti contano doppio). */
 export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean | 2): boolean {
-  if (!inPlay(g, into) || !inPlay(g, part) || into === part) return false;
+  if (!inPlay(g, into) || !inPlay(g, part) || into === part || shielded(g, into) || shielded(g, part)) return false;
   const gain = Math.max(0, presenceOf(g, part));
   removeUnit(g, part);
   if (part.code) g.s.sides[part.owner].exiled.push(part.code);
@@ -1143,17 +1373,18 @@ export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean | 2): b
   if (withText === 2 && part.code && part.code !== into.code) {
     // Due copie di ogni testo (mai più di due della stessa carta).
     const list = [...(into.extra ?? [])];
-    for (const c of new Set([part.code, ...(part.extra ?? [])])) {
+    for (const c of new Set([part.code, ...extraTexts(part)])) {
       if (c === into.code) continue;
       while (list.filter((x) => x === c).length < 2) list.push(c);
     }
     into.extra = list;
   } else if (withText && part.code && part.code !== into.code) {
-    const add = [part.code, ...(part.extra ?? [])].filter((c) => c !== into.code && !(into.extra ?? []).includes(c));
+    const add = [part.code, ...extraTexts(part)].filter((c) => c !== into.code && !(into.extra ?? []).includes(c));
     if (add.length) into.extra = [...(into.extra ?? []), ...add];
   }
   log(g, '{0} si unisce con {1}.', [part, into]);
-  g.s.sides[into.side].fusedTurn = g.s.turn;
+  // Con una carta avversaria l'unione conta per tutti e due i lati.
+  for (const side of new Set([into.side, part.side])) g.s.sides[side].fusedTurn = g.s.turn;
   emit(g, { type: 'left', unit: part, zone: part.zone, side: part.side, by: into.side });
   emit(g, { type: 'fused', unit: into, other: part, zone: into.zone, side: into.side, by: into.side, code: part.code ?? undefined });
   if (gain > 0) changePresence(g, into, gain, into.side);
@@ -1166,7 +1397,7 @@ export function fuseInto(g: G, into: Unit, part: Unit, withText: boolean | 2): b
  * che aveva e, se serve, il suo testo. Esce dalla partita (dalle eliminate passa alle esiliate).
  */
 export function fuseGone(g: G, into: Unit, part: Unit, gain: number, withText: boolean): boolean {
-  if (!inPlay(g, into) || into === part || g.s.units.includes(part)) return false;
+  if (!inPlay(g, into) || into === part || g.s.units.includes(part) || shielded(g, into)) return false;
   if (part.code) {
     const sd = g.s.sides[part.owner];
     const i = sd.eliminated.lastIndexOf(part.code);
@@ -1177,11 +1408,12 @@ export function fuseGone(g: G, into: Unit, part: Unit, gain: number, withText: b
   }
   const textsBefore = (into.extra ?? []).length;
   if (withText && part.code && part.code !== into.code) {
-    const add = [part.code, ...(part.extra ?? [])].filter((c) => c !== into.code && !(into.extra ?? []).includes(c));
+    const add = [part.code, ...extraTexts(part)].filter((c) => c !== into.code && !(into.extra ?? []).includes(c));
     if (add.length) into.extra = [...(into.extra ?? []), ...add];
   }
   log(g, '{0} si unisce con {1}.', [part, into]);
-  g.s.sides[into.side].fusedTurn = g.s.turn;
+  // Con una carta avversaria l'unione conta per tutti e due i lati.
+  for (const side of new Set([into.side, part.side])) g.s.sides[side].fusedTurn = g.s.turn;
   emit(g, { type: 'fused', unit: into, other: part, zone: into.zone, side: into.side, by: into.side, code: part.code ?? undefined });
   if (gain > 0) changePresence(g, into, gain, into.side);
   if ((into.extra ?? []).length !== textsBefore) textChanged(g, into, into.side);
@@ -1298,7 +1530,7 @@ export function foreseeDelays(g: G) {
 }
 
 export function silence(g: G, u: Unit, by: Side | null) {
-  if (!inPlay(g, u) || u.silenced || !u.code) return;
+  if (!inPlay(g, u) || u.silenced || !u.code || shielded(g, u)) return;
   if (isGuarded(g, 'silence', u, by)) {
     log(g, '{0} non può perdere l\'effetto.', [u]);
     return;
@@ -1373,7 +1605,19 @@ function rankAt(deck: string[], i: number): number {
 export function deckModAt(g: G, side: Side, i: number): DeckMod {
   const sd = g.s.sides[side];
   const m = sd.deckMods?.[sd.deck[i]]?.[rankAt(sd.deck, i)];
-  return m ? { c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}), ...(m.ch ? { ch: m.ch } : {}), ...(m.mk ? { mk: m.mk } : {}) } : { c: 0, p: 0 };
+  return m ? { c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}), ...(m.ch ? { ch: m.ch } : {}), ...(m.mk ? { mk: m.mk } : {}), ...(m.x ? { x: m.x } : {}) } : { c: 0, p: 0 };
+}
+
+/** Dà un testo in più alla carta in posizione i del mazzo: lo avrà quando la peschi e quando entra in gioco. */
+export function addDeckText(g: G, side: Side, i: number, x: string) {
+  const sd = g.s.sides[side];
+  const code = sd.deck[i];
+  if (code === undefined) return;
+  const list = ((sd.deckMods ??= {})[code] ??= []);
+  const k = rankAt(sd.deck, i);
+  while (list.length <= k) list.push({ c: 0, p: 0 });
+  list[k].x = [...(list[k].x ?? []), x];
+  noteTouched(g, side, code);
 }
 
 /** Segna la carta in posizione i del mazzo per la carta `by` (codice): «trasforma le carte segnate». */
@@ -1402,7 +1646,7 @@ export function chainDeckCard(g: G, side: Side, i: number, c: Chain) {
 export function setDeckText(g: G, side: Side, i: number, t: string) {
   const sd = g.s.sides[side];
   const code = sd.deck[i];
-  if (code === undefined) return;
+  if (code === undefined || shieldedDeck(g, side, code)) return;
   const list = ((sd.deckMods ??= {})[code] ??= []);
   const k = rankAt(sd.deck, i);
   while (list.length <= k) list.push({ c: 0, p: 0 });
@@ -1414,7 +1658,7 @@ export function setDeckText(g: G, side: Side, i: number, t: string) {
 export function changeDeckCard(g: G, side: Side, i: number, dc: number, dp: number) {
   const sd = g.s.sides[side];
   const code = sd.deck[i];
-  if (code === undefined) return;
+  if (code === undefined || shieldedDeck(g, side, code)) return;
   const mods = (sd.deckMods ??= {});
   const list = (mods[code] ??= []);
   const k = rankAt(sd.deck, i);
@@ -1427,13 +1671,13 @@ export function changeDeckCard(g: G, side: Side, i: number, dc: number, dp: numb
 
 /** +N a una carta in mano (anche per «quando questa carta guadagna Influenza» mentre è in mano). */
 export function boostHand(g: G, side: Side, hc: HandCard, n: number) {
-  if (n === 0) return;
+  if (n === 0 || shieldedHand(g, side, hc)) return;
   hc.presMod += n;
   if (n > 0) emit(g, { type: 'gained', side, code: hc.code, amount: n, fromWhere: 'hand', hid: hc.hid });
 }
 
 /** Toglie dal mazzo la carta in posizione i e restituisce il codice con la sua modifica. */
-export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: number; p: number; t?: string; ch?: Chain[]; mk?: string[] } {
+export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: number; p: number; t?: string; ch?: Chain[]; mk?: string[]; x?: string[] } {
   const sd = g.s.sides[side];
   const code = sd.deck[i];
   const k = rankAt(sd.deck, i);
@@ -1444,18 +1688,18 @@ export function takeFromDeck(g: G, side: Side, i: number): { code: string; c: nu
     if (list.length === 0) delete sd.deckMods![code];
   }
   sd.deck.splice(i, 1);
-  return { code, c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}), ...(m.ch ? { ch: m.ch } : {}), ...(m.mk ? { mk: m.mk } : {}) };
+  return { code, c: m.c, p: m.p, ...(m.t !== undefined ? { t: m.t } : {}), ...(m.ch ? { ch: m.ch } : {}), ...(m.mk ? { mk: m.mk } : {}), ...(m.x ? { x: m.x } : {}) };
 }
 
 /** Mette `code` nella posizione i del mazzo, con la sua modifica (le copie sotto tengono la loro). */
-export function insertDeckAt(g: G, side: Side, i: number, code: string, dc = 0, dp = 0, dt?: string) {
+export function insertDeckAt(g: G, side: Side, i: number, code: string, dc = 0, dp = 0, dt?: string, dx?: string[]) {
   const sd = g.s.sides[side];
   sd.deck.splice(i, 0, code);
   const k = rankAt(sd.deck, i);
   const list = sd.deckMods?.[code];
-  const m: DeckMod = dt !== undefined ? { c: dc, p: dp, t: dt } : { c: dc, p: dp };
+  const m: DeckMod = { c: dc, p: dp, ...(dt !== undefined ? { t: dt } : {}), ...(dx?.length ? { x: dx } : {}) };
   if (list && list.length > k) list.splice(k, 0, m);
-  else if (dc || dp || dt !== undefined) {
+  else if (dc || dp || dt !== undefined || dx?.length) {
     const l = ((sd.deckMods ??= {})[code] ??= []);
     while (l.length < k) l.push({ c: 0, p: 0 });
     l.push(m);
@@ -1483,21 +1727,23 @@ export function drawCard(g: G, side: Side, start = false): HandCard | null {
  */
 export function swapWithDeck(g: G, side: Side, u: Unit, pick: string): boolean {
   const sd = g.s.sides[side];
-  if (!u.code || !inPlay(g, u)) return false;
+  if (!u.code || !inPlay(g, u) || shielded(g, u)) return false;
   const c0 = card(g, u.code).cost;
-  const idx = sd.deck.map((_, i) => i).filter((i) => pick !== 'ge' || card(g, sd.deck[i]).cost + deckModAt(g, side, i).c >= c0);
+  const room = freeSlots(g, side, u.zone) + (u.side === side ? sizeOf(u) : 0);
+  const idx = sd.deck
+    .map((_, i) => i)
+    .filter((i) => sizeOfCode(g, sd.deck[i]) <= room && (pick !== 'ge' || card(g, sd.deck[i]).cost + deckModAt(g, side, i).c >= c0));
   if (idx.length === 0) return false;
   const i = pick === 'top' ? idx[0] : idx[Math.floor(rand(g) * idx.length)];
   const z = u.zone;
   const t = takeFromDeck(g, side, i);
-  const ci = sd.createdDeck.indexOf(t.code);
-  if (ci >= 0) sd.createdDeck.splice(ci, 1);
+  const made = takeCreated(g, side, t.code);
   if (!returnToDeck(g, u, side)) {
-    insertDeckAt(g, side, i, t.code, t.c, t.p, t.t);
-    if (ci >= 0) sd.createdDeck.push(t.code);
+    insertDeckAt(g, side, i, t.code, t.c, t.p, t.t, t.x);
+    if (made) noteCreated(g, side, t.code, made.by);
     return false;
   }
-  putIntoPlay(g, side, z, t.code, false, { created: ci >= 0, presMod: t.p });
+  putIntoPlay(g, side, z, t.code, false, { created: !!made, by: made?.by, presMod: t.p, extra: t.x });
   return true;
 }
 
@@ -1512,6 +1758,7 @@ export function drawAt(g: G, side: Side, index: number, from: Side = side, start
   if (g.rt.resolving) hc.lateDraw = true;
   if (t.ch) hc.chain = t.ch;
   if (t.mk) hc.mk = t.mk;
+  if (t.x) hc.extra = t.x;
   // «I primi N personaggi che peschi»: questa è una di quelle (solo dal tuo mazzo).
   if (from === side && !isEventCode(g, code)) {
     const tg = sd.tags?.find((x) => x.drawn < x.need && x.code !== code);
@@ -1522,10 +1769,10 @@ export function drawAt(g: G, side: Side, index: number, from: Side = side, start
   }
   if (t.t === '') hc.muted = true;
   else if (t.t) hc.textOf = t.t;
-  const ci = fd.createdDeck.indexOf(code);
-  if (ci >= 0) {
-    fd.createdDeck.splice(ci, 1);
+  const made = takeCreated(g, from, code);
+  if (made) {
     hc.created = true;
+    if (made.by >= 0) hc.by = made.by;
   }
   sd.hand.push(hc);
   if (g.s.turn >= 1) sd.drawn++;
@@ -1562,7 +1809,11 @@ export function addToHand(
     presMod: mods.presMod ?? 0,
     drawnTurn: g.s.turn,
   };
-  if (mods.created) hc.created = true;
+  if (mods.created) {
+    hc.created = true;
+    const by = actorUid(g);
+    if (by !== undefined) hc.by = by;
+  }
   if (g.rt.resolving) hc.lateDraw = true;
   // Temporanea: va giocata nel primo turno in cui si può (questo, o il prossimo se il turno si sta già risolvendo).
   if (mods.temp) hc.tempTurn = g.rt.resolving ? g.s.turn + 1 : g.s.turn;
@@ -1592,7 +1843,7 @@ function noteDiscard(g: G, side: Side) {
 export function discardFromHand(g: G, side: Side, hid: number, by: Side | null): boolean {
   const sd = g.s.sides[side];
   const i = sd.hand.findIndex((h) => h.hid === hid);
-  if (i < 0) return false;
+  if (i < 0 || shieldedHand(g, side, sd.hand[i])) return false;
   const [hc] = sd.hand.splice(i, 1);
   sd.discard.push(hc.code);
   noteGone(g, side, hc.code);
@@ -1603,6 +1854,21 @@ export function discardFromHand(g: G, side: Side, hid: number, by: Side | null):
   return true;
 }
 
+/** Esilia una carta dalla mano: esce dalla partita senza essere scartata. */
+export function exileFromHand(g: G, side: Side, hid: number, by: Side | null): boolean {
+  const sd = g.s.sides[side];
+  const i = sd.hand.findIndex((h) => h.hid === hid);
+  if (i < 0 || shieldedHand(g, side, sd.hand[i])) return false;
+  const [hc] = sd.hand.splice(i, 1);
+  sd.exiled.push(hc.code);
+  log(g, `${sideName(side)}: ${card(g, hc.code).name} viene esiliata dalla mano.`, undefined, side);
+  emit(g, { type: 'exiled', side, code: hc.code, by, fromWhere: 'hand', pres: card(g, hc.code).presence + hc.presMod });
+  return true;
+}
+
+/** Una carta intoccabile nel mazzo: gli effetti degli altri non la cambiano e non la scartano. */
+const shieldedDeck = (g: G, side: Side, code: string) => shieldedHand(g, side, { code } as HandCard);
+
 export function discardFromDeck(g: G, side: Side, n: number, by: Side | null) {
   const sd = g.s.sides[side];
   for (let i = 0; i < n && sd.deck.length > 0; i++) discardDeckAt(g, side, 0, by);
@@ -1611,10 +1877,9 @@ export function discardFromDeck(g: G, side: Side, n: number, by: Side | null) {
 /** Scarta la carta in posizione i del mazzo. */
 export function discardDeckAt(g: G, side: Side, index: number, by: Side | null) {
   const sd = g.s.sides[side];
-  if (index < 0 || index >= sd.deck.length) return;
+  if (index < 0 || index >= sd.deck.length || shieldedDeck(g, side, sd.deck[index])) return;
   const { code, p } = takeFromDeck(g, side, index);
-  const ci = sd.createdDeck.indexOf(code);
-  if (ci >= 0) sd.createdDeck.splice(ci, 1);
+  takeCreated(g, side, code);
   sd.discard.push(code);
   noteGone(g, side, code);
   noteDiscard(g, side);

@@ -1,10 +1,20 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { abilityMod, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other } from './core';
+import { abilityMod, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other, sizeOf } from './core';
 import { isHiddenFor } from './deciders';
+import { PART_NAMES } from './effects/templates';
 import { canActivateNow, canMoveNow, activationCost, forcedModes, forcedZone, handCostAnywhere, seesFirst, zoneClosing } from './game';
 import { ABILITIES, type Ability, type ForceMode, type G, type LogLine, type Move, type Play, type Result, type Seen, type Side, type Threat, type Unit } from './types';
+
+/** Un testo che una carta ha in più, preso da un'altra: tutto, o solo la parte di un momento («All'arrivo», «Sempre»…). */
+export interface ExtraView {
+  code: string;
+  /** La parte presa (vedi PART_OF), o null se è tutto il testo. */
+  part: string | null;
+  /** Il nome da mostrare: «Nome», «Nome (solo «Sempre»)», «Nome (×2)». */
+  label: string;
+}
 
 export interface UnitView {
   uid: number;
@@ -26,8 +36,12 @@ export interface UnitView {
   canMove: boolean;
   /** In prima linea (i due posti verso il centro). */
   front: boolean;
-  /** Nomi delle carte di cui ha anche il testo (copiato o preso con una fusione). */
-  extra: string[];
+  /** I testi in più, presi da altre carte (copiati, ottenuti o presi con una fusione). */
+  extra: ExtraView[];
+  /** Effetto raddoppiato: lo fa due volte. */
+  twice: boolean;
+  /** GIGANTE: occupa due posti. */
+  large: boolean;
   /** Il nome della carta di cui ha il testo al posto del suo. */
   textOf: string | null;
   /** Carta creata durante la partita. */
@@ -87,6 +101,8 @@ export interface HandView {
   muted: boolean;
   /** Il nome della carta di cui ha il testo al posto del suo. */
   textOf: string | null;
+  /** I testi in più, presi da altre carte: li ha anche quando la giochi. */
+  extra: ExtraView[];
 }
 
 export interface SideView {
@@ -131,11 +147,15 @@ function brandNames(g: G, viewer: Side, uids: number[] | undefined): string[] {
 }
 
 /** I testi presi da altre carte, con i doppioni raggruppati («Nome (×2)»). */
-function extraNames(g: G, codes: string[]): string[] {
-  const names = codes.flatMap((c) => (g.db.cards[c.replace(/^S:/, '')] ? [card(g, c.replace(/^S:/, '')).name + (c.startsWith('S:') ? ' (solo «Sempre»)' : '')] : []));
+function extraViews(g: G, texts: string[] | undefined): ExtraView[] {
   const count = new Map<string, number>();
-  for (const n of names) count.set(n, (count.get(n) ?? 0) + 1);
-  return [...count].map(([n, k]) => (k > 1 ? `${n} (×${k})` : n));
+  // «D:…» è il testo che la carta ha già, una seconda volta: si dice a parte (`twice`).
+  for (const x of texts ?? []) if (!x.startsWith('D:')) count.set(x, (count.get(x) ?? 0) + 1);
+  return [...count].flatMap(([x, n]) => {
+    const [, part = null, code] = /^(?:([A-Z]):)?(.*)$/.exec(x)!;
+    if (!g.db.cards[code]) return [];
+    return [{ code, part, label: `${card(g, code).name}${part ? ` (solo ${PART_NAMES[part]})` : ''}${n > 1 ? ` (×${n})` : ''}` }];
+  });
 }
 
 export function buildView(g: G, viewer: Side): SideView {
@@ -178,7 +198,9 @@ export function buildView(g: G, viewer: Side): SideView {
         doubled: !hidden && !!u.data.doubled,
         canMove: u.side === viewer && s.phase === 'plan' && canMoveNow(g, u),
         front: isFrontLine(g, u),
-        extra: hidden ? [] : extraNames(g, u.extra ?? []),
+        extra: hidden ? [] : extraViews(g, u.extra),
+        twice: !hidden && !!u.extra?.some((x) => x.startsWith('D:')),
+        large: sizeOf(u) > 1,
         textOf: hidden || !u.text ? null : card(g, u.text).name,
         created: !hidden && !!u.data.created,
         delays: hidden ? [] : delaysOf(g, u),
@@ -230,6 +252,7 @@ export function buildView(g: G, viewer: Side): SideView {
       lockedTurn: h.lockedTurn !== undefined && h.lockedTurn >= s.turn ? h.lockedTurn : null,
       muted: !!h.muted,
       textOf: h.textOf ? card(g, h.textOf).name : null,
+      extra: extraViews(g, h.extra),
     })),
     charge: sd.charge,
     deckCount: sd.deck.length,

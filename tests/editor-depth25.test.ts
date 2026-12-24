@@ -220,7 +220,7 @@ describe('Copie, testi e forme', () => {
     const fx = fxUnit(g);
     expect(fx.extra).toEqual(['S:BO']);
     expect(fxOf(g, fx)?.ongoing).toBeTruthy();
-    expect(buildView(g, 0).zones[1].units[0].find((u) => u.code === 'FX')?.extra).toEqual(['BO (solo «Sempre»)']);
+    expect(buildView(g, 0).zones[1].units[0].find((u) => u.code === 'FX')?.extra.map((x) => x.label)).toEqual(['BO (solo «Sempre»)']);
   });
 
   it('dalla mano: quando guadagna Influenza aggiunge un personaggio a caso con lo stesso aumento', () => {

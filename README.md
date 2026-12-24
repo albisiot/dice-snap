@@ -234,6 +234,15 @@ in corso restano salvati sul dispositivo (localStorage).
 - **Affinità e abilità negli effetti**: cambiare un'abilità di una carta in gioco, o tutte quelle chieste dall'Imprevisto;
   cambiare le abilità chieste da un Imprevisto; affinità che vale doppio o non conta; filtri «con/senza affinità»,
   condizioni, conteggio dei punti di affinità; inneschi «Quando si scopre un Imprevisto» (o quello di questo rione).
+- **GIGANTE, rigenerarsi, abilità ottenute**: «GIGANTE» (la carta occupa due posti, una linea intera) e «Fa diventare
+  GIGANTE» una carta in gioco (anche con Influenza ed effetto raddoppiati e l'«All'arrivo» rifatto); «Elimina una carta non
+  ancora svelata»; «Esilia una carta della tua mano»; «Resiste alla prima eliminazione»; «Intoccabile» (le altre carte e gli
+  Imprevisti non la vedono e non la contano); questa carta che torna in gioco o in mano dopo essere stata eliminata, con
+  l'Influenza che aveva (anche doppia) e il testo di chi l'ha eliminata; «Ottiene un'abilità» a caso del catalogo, anche a
+  inizio partita, in mano o nel mazzo; «Scegli una carta» per gli effetti legati; il legame «E anche»; l'innesco «Quando
+  metti in gioco una carta creata»; la meta «hai riempito un rione N volte»; il filtro «create» per i Costi; lo spostamento
+  nel rione col totale più basso; quantità pari all'Influenza persa o a quella di una carta precisa; unirsi in un'altra
+  carta dandole il testo di una carta precisa. In `tests/exact-cards.data.ts` ci sono 21 carte che li usano.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

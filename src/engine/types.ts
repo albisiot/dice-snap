@@ -25,6 +25,9 @@ export type Faction = 'hero' | 'villain' | 'neutral';
 export type Rarity = 1 | 2 | 3 | 4 | 5;
 export type Stats = Record<Ability, number>;
 
+/** Come un effetto si lega a quello prima. */
+export type Link = 'then' | 'else' | 'or' | 'rand' | 'turn' | 'also';
+
 /** Un effetto come lo salva l'EDITOR: modello + parametri (+ momento alternativo, + «solo dopo l'obiettivo»). */
 export interface EffectSpec {
   template: string;
@@ -44,9 +47,9 @@ export interface EffectSpec {
   after?: 'objective';
   /**
    * Legame con l'effetto prima (stesso momento): «then» = se lo fai, «else» = altrimenti,
-   * «or» = oppure (chi gioca la carta sceglie quale dei due).
+   * «or» = oppure (chi gioca la carta sceglie quale dei due), «also» = nella stessa situazione dell'effetto prima.
    */
-  link?: 'then' | 'else' | 'or' | 'rand' | 'turn';
+  link?: Link;
   /** Per le reazioni: al massimo una volta per turno o una volta per partita. */
   limit?: 'turn' | 'game';
   /** Per le reazioni: ogni N volte che scatta, il suo numero principale cresce di 1 («dopo N volte migliora»). */
@@ -133,7 +136,11 @@ export interface Unit {
   costMod: number;
   /** Contatori dell'istanza (attivazioni usate, carte pescate da quando è in gioco, ecc.). */
   data: Record<string, number>;
-  /** Carte di cui ha anche il testo (copiato o preso con una fusione). */
+  /**
+   * Carte di cui ha anche il testo (copiato o preso con una fusione). Con un prefisso solo una parte: «S:» i «Sempre»,
+   * «E:» gli «A fine turno», «A:» l'«All'arrivo», «I:» gli «A inizio turno», «O:» l'Obiettivo, «V:» l'«Attiva»;
+   * «D:» è il suo stesso testo una seconda volta (effetto raddoppiato).
+   */
   extra?: string[];
   /** Il testo che ha al posto del suo: quello di questa carta. */
   text?: string;
@@ -173,6 +180,10 @@ export interface HandCard {
   mk?: string[];
   /** Pescata come uno dei «primi N personaggi che peschi» di questa carta (codice). */
   tag?: string;
+  /** Testi in più che avrà quando entra in gioco (come `extra` di una carta in gioco). */
+  extra?: string[];
+  /** La carta in gioco (uid) che l'ha creata. */
+  by?: number;
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
@@ -194,6 +205,8 @@ export interface Delay {
 export interface PlanStep {
   code: string;
   zone: number;
+  /** È una carta creata da un effetto (per «Le carte create costano 1 in meno»). */
+  created?: boolean;
 }
 
 export type ForceMode = 'random' | 'must' | 'elsewhere' | 'bot' | 'first' | 'here';
@@ -267,6 +280,10 @@ export interface SideState {
   playedCodes: string[];
   /** Carte create messe nel mazzo: quando le peschi sono «create». */
   createdDeck: string[];
+  /** Chi ha creato quelle carte (codice → uid delle carte che le hanno messe nel mazzo, dalla prima). */
+  createdBy?: Record<string, number[]>;
+  /** Quante volte hai riempito tutti i tuoi posti in un rione. */
+  fills?: number;
   /** Carte create che hai giocato in questa partita. */
   createdPlayed: number;
   /** Per gli obiettivi: carte giocate dalla mano in tutta la partita, quelle con un «All'arrivo», Costo totale delle carte create giocate. */
@@ -336,6 +353,8 @@ export interface DeckMod {
   ch?: Chain[];
   /** Segnata da queste carte (codici): «trasforma le carte segnate». */
   mk?: string[];
+  /** Testi in più (come `extra` di una carta in gioco). */
+  x?: string[];
 }
 
 /** Un'azione legata a una carta del mazzo o della mano: si rifà quando la carta viene giocata. */
@@ -467,6 +486,16 @@ export interface Ev {
   /** Una carta in mano (hid) o nel mazzo (index) che guadagna Influenza. */
   hid?: number;
   index?: number;
+  /** La carta il cui effetto ha causato l'evento (per «la carta che l'ha eliminata»). */
+  src?: Actor;
+  /** Eliminata prima di essere svelata: non è mai entrata in gioco. */
+  unveiled?: boolean;
+}
+
+/** La carta il cui effetto si sta svolgendo (uid −1: un Imprevisto; −2: una carta che non è in gioco). */
+export interface Actor {
+  uid: number;
+  code: string | null;
 }
 
 // ---------- Effetti compilati ----------
@@ -510,14 +539,19 @@ export interface ZoneEffect {
     done(g: G, side: Side, code: string, unit: Unit | null): boolean;
     reward(g: G, side: Side, code: string, unit: Unit | null): void;
   };
+  /** Altri Obiettivi, arrivati con il testo di altre carte: ognuno vale una volta per la carta in gioco. */
+  moreObjectives?: NonNullable<ZoneEffect['objective']>[];
   /** Gli effetti «All'arrivo» legati a «solo dopo l'obiettivo». */
   onObjective?(g: G, self: Unit): void;
   playSelf?(g: G, side: Side, zone: number, code: string): boolean;
   handCost?(g: G, side: Side, hc: HandCard): number;
   guardLoss?(g: G, self: Unit, target: Unit, delta: number, by: Side | null): number;
   guard?(g: G, self: Unit, action: GuardAction, target: Unit, by: Side | null): boolean;
-  /** `before`: le carte giocate prima di questa nello stesso turno (per «solo la prima carta così di ogni turno»). */
-  playRule?(g: G, self: Unit, side: Side, zone: number, code: string, before?: PlanStep[]): { blocked?: boolean; costDelta?: number; costFloor?: boolean; costCeil?: boolean } | null;
+  /**
+   * `before`: le carte giocate prima di questa nello stesso turno (per «solo la prima carta così di ogni turno»);
+   * `hc`: la carta in mano, se si conosce (per «le carte create»).
+   */
+  playRule?(g: G, self: Unit, side: Side, zone: number, code: string, before?: PlanStep[], hc?: HandCard): { blocked?: boolean; costDelta?: number; costFloor?: boolean; costCeil?: boolean } | null;
   /** Le carte di quel lato non possono entrare in gioco in quel rione se non giocate dalla mano (niente pedine né evocazioni). */
   blocksEnter?(g: G, self: Unit, side: Side, zone: number): boolean;
   /** Quella carta non può essere spostata, da nessuno. */
@@ -566,6 +600,14 @@ export interface ZoneEffect {
   affinity?(g: G, self: Unit, unit: Unit): 0 | 2 | undefined;
   /** Raddoppia gli aumenti di Influenza di questa carta o delle tue altre carte, o le riduzioni alle carte avversarie. */
   amplify?: 'self_gain' | 'own_gain' | 'foe_loss';
+  /** Le prime `n` volte che sta per essere eliminata resta in gioco e ottiene `gain` Influenza. */
+  survive?: { n: number; gain: number };
+  /** GIGANTE: occupa due posti (la dimensione segue la carta scritta, non il suo effetto). */
+  large?: boolean;
+  /** Gli effetti delle altre carte e degli Imprevisti non la vedono, non la scelgono e non la cambiano. */
+  untouchable?: boolean;
+  /** Questa parte è la copia di un effetto raddoppiato («D:»): il suo «Attiva» scatta insieme al primo. */
+  dup?: boolean;
 }
 
 // ---------- Scelte dentro gli effetti ----------
@@ -610,7 +652,7 @@ export interface FrameEv {
   hid?: number;
   /** La carta che si unisce a un'altra. */
   other?: number;
-  /** La carta scartata (codice) e da dove. */
+  /** La carta scartata, o eliminata prima di essere svelata (codice), e da dove. */
   code?: string;
   fromWhere?: 'hand' | 'deck';
 }
@@ -654,7 +696,7 @@ export interface Runtime {
   /** Nelle prove del bot: i dadi non vengono dal caso della partita (li conoscerebbe in anticipo) ma da una tabella; i è la prova, n i dadi già lanciati. */
   dice?: DiceTrial;
   /** Quello che resta da fare dopo l'effetto in corso, negli effetti legati: serve al bot per decidere se rilanciare. */
-  rest?: (g: G) => void;
+  rest?: (g: G, prev?: PrevHit[]) => void;
   /** Vero mentre si risolve il turno (dallo svelamento alla fine del turno): una carta che arriva in mano ora si gioca dal turno dopo. */
   resolving?: boolean;
   /** Mentre si registra lo svelamento: gli eventi dall'ultimo fotogramma, gli effetti in corso e lo stato dell'ultimo fotogramma. */
@@ -669,6 +711,19 @@ export interface Runtime {
   lastHint?: string;
   /** Che cosa sta succedendo (la scritta per un fotogramma che non è il passo di un effetto). */
   ctx?: string;
+  /** La carta il cui effetto si sta svolgendo: chi elimina, chi crea. */
+  actor?: Actor;
+  /** Le carte giocate in questo turno e non ancora svelate, per lato. */
+  pending?: [Pending[], Pending[]];
+  /** Una carta che stava per essere eliminata si è salvata: per «se lo fai» l'eliminazione non c'è stata. */
+  spared?: boolean;
+}
+
+/** Una carta giocata, in attesa di essere svelata. */
+export interface Pending {
+  hc: HandCard;
+  zone: number;
+  cost: number;
 }
 
 /** Una prova del bot con i dadi: quale delle sei prove è, e quanti dadi ha già lanciato. */
@@ -699,6 +754,8 @@ export interface Db {
   combo?: (codes: string[]) => ZoneEffect;
   /** Le carte con un effetto «Dalla mano o dal mazzo» (per non guardare tutte le altre a ogni evento). */
   hidden?: Set<string>;
+  /** Le carte che gli effetti degli altri non vedono e non toccano (di solito nessuna: così il motore non perde tempo). */
+  untouchable?: Set<string>;
   /** Fa un'azione di un modello con self (per le azioni legate alle carte: «quando la giochi, ripete…»). */
   run?: (g: G, self: Unit, c: Chain) => void;
 }

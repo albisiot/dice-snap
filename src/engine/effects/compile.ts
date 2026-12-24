@@ -1,12 +1,14 @@
 // Dalle specifiche salvate ({ template, params, on?, after? }) agli effetti del motore,
 // più il testo per i giocatori e il controllo dei limiti (lo stesso usato dall'EDITOR).
 import { CONFIG } from '../config';
-import { baseOf, findUnit, fxOf, fxStep, log, makeUnit, objDone, presenceOf, rand, startDelay } from '../core';
+import { asActor, baseOf, findUnit, fxOf, fxStep, log, makeUnit, objDone, presenceOf, rand, startDelay } from '../core';
 import { W } from '../theme';
-import type { CardDef, Db, EffectSpec, Ev, G, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
+import type { CardDef, Db, EffectSpec, Ev, G, Link, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, isRollKey, type P } from './helpers';
 import { compileThreat } from './threats';
-import { amountKey, condKey, isCardCode, rememberCardNames, GS_ACTIONS, GS_PLACE, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, ROLL_TRIGGERS, rollMax, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { amountKey, condKey, isCardCode, rememberCardNames, GS_ACTIONS, GS_PLACE, DRAW_ACTIONS, MOMENTS, ON_MOMENTS, PART_OF, ROLL_TRIGGERS, rollMax, specMoment, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+
+export { specMoment };
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
@@ -55,9 +57,10 @@ export const MAX_DELAY = 5;
 export const canDelay = (on?: string): boolean => on === 'delay' || on === 'activate' || TRIGGERS.some((t) => t.v === on);
 export const delayLabel = (n: number): string => `Ritardo (${n})`;
 
-export const LINKS: { v: 'then' | 'else' | 'or' | 'rand' | 'turn'; label: string; prefix: string }[] = [
+export const LINKS: { v: Link; label: string; prefix: string }[] = [
   { v: 'then', label: "Se lo fai: solo se l'effetto prima ha fatto qualcosa", prefix: 'Se lo fai, ' },
   { v: 'else', label: "Altrimenti: solo se l'effetto prima non ha fatto niente", prefix: 'Altrimenti, ' },
+  { v: 'also', label: "E anche: insieme all'effetto prima (anche se quello non ha fatto niente)", prefix: 'E anche: ' },
   { v: 'or', label: 'Oppure: chi gioca la carta sceglie uno dei due', prefix: 'Oppure ' },
   { v: 'rand', label: 'Oppure, a caso: se ne fa uno solo, scelto a caso', prefix: 'Oppure ' },
   { v: 'turn', label: 'A giro: ogni turno uno diverso, in ordine', prefix: 'Poi ' },
@@ -83,13 +86,6 @@ export function isActionTemplate(id: string): boolean {
 }
 
 /** Il momento in cui scatta davvero un effetto (tiene conto di `on`). */
-export function specMoment(spec: EffectSpec): MomentKey {
-  const t = TEMPLATES[spec.template];
-  if (!t) return 'none';
-  if (t.act && spec.on && spec.on !== 'arrive') return ON_MOMENTS.find((m) => m.v === spec.on)?.moment ?? t.moment;
-  return t.moment;
-}
-
 export function specLabel(spec: EffectSpec): string {
   const t = TEMPLATES[spec.template];
   if (!t) return '?';
@@ -120,7 +116,7 @@ export interface SpecText {
   body: string;
   after: boolean;
   /** Legato all'effetto prima («Se lo fai, …», «Altrimenti, …», «Oppure …»). */
-  link?: 'then' | 'else' | 'or' | 'rand' | 'turn';
+  link?: Link;
 }
 
 export function specText(spec: EffectSpec): SpecText {
@@ -282,8 +278,11 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
     if (effects[i].grow && (effects[i].link || effects[i + 1]?.link)) return `Effetto ${i + 1}: «migliora ogni N volte» non vale per gli effetti legati.`;
   }
   for (let i = 0; i < effects.length; i++) {
-    if (usesPrev(effects[i]) && effects[i].link !== 'then')
-      return `Effetto ${i + 1}: «la stessa carta», «la carta colpita dall'effetto prima», «al posto di ogni carta colpita», «se la carta colpita…» e i valori presi dalla carta colpita prima valgono solo in un effetto legato con «Se lo fai».`;
+    // «E anche» vede la stessa carta dell'effetto a cui si aggiunge.
+    let k = i;
+    while (k > 0 && effects[k].link === 'also') k--;
+    if (usesPrev(effects[i]) && effects[k].link !== 'then')
+      return `Effetto ${i + 1}: «la stessa carta», «la carta colpita dall'effetto prima», «al posto di ogni carta colpita», «se la carta colpita…» e i valori presi dalla carta colpita prima valgono solo in un effetto legato con «Se lo fai» (o con «E anche» dopo quello).`;
   }
   for (let i = 0; i < effects.length; i++) {
     if (!usesRoll(effects[i])) continue;
@@ -300,6 +299,7 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
   if (moments.filter((m, i) => m === 'activate' && !effects[i].link).length > 1) return 'Al massimo un «Attiva» per carta.';
   if (effects.some((e) => e.after === 'objective') && !moments.includes('objective')) return '«Solo dopo l\'obiettivo» richiede un Obiettivo fra gli effetti della carta.';
   if (effects.some((e) => e.after === 'objective' && specMoment(e) === 'objective')) return "L'Obiettivo non può dipendere da sé stesso.";
+  if (effects.some((e) => e.after === 'objective' && e.template === 'large')) return "«GIGANTE» vale da quando la carta entra in gioco: non può dipendere dall'obiettivo.";
   if (kind === 'event') return validateEvent(effects);
   return null;
 }
@@ -333,6 +333,8 @@ export function eventWording(t: string): string {
   return t
     .replace(/\b(tue|sue) altre carte\b/g, '$1 carte')
     .replace(/\b(tua|sua) altra carta\b/g, '$1 carta')
+    .replace(/\b(\d+) altre tue carte\b/g, '$1 tue carte')
+    .replace(/\b([Ll]a tua prima|[Ll]'ultima) altra (tua )?carta\b/g, '$1 $2carta')
     .replace(/\bun'altra tua carta\b/g, 'una tua carta')
     .replace(/\bUn'altra tua carta\b/g, 'Una tua carta');
 }
@@ -514,6 +516,26 @@ function withRoll(g: G, roll: number | undefined, run: () => void) {
 
 type UnitHook = (g: G, u: Unit, ...rest: never[]) => unknown;
 
+/** Mentre un effetto si svolge, «chi agisce» è la sua carta: così si sa chi ha eliminato, creato o toccato le altre. */
+function withActor(part: ZoneEffect): ZoneEffect {
+  const out: ZoneEffect = { ...part };
+  const set = out as Record<string, unknown>;
+  for (const k of ['arrive', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'onObjective'] as const) {
+    const f = part[k] as ((...a: unknown[]) => unknown) | undefined;
+    if (f) set[k] = (g: G, u: Unit, ...rest: unknown[]) => asActor(g, u, () => f(g, u, ...rest));
+  }
+  // Gli effetti di una carta che non è in gioco (in mano, nel mazzo, appena scartata).
+  const away = (code: string) => ({ uid: -2, code });
+  const { gameStart, drawn, hidden, discarded, objective } = part;
+  if (gameStart) out.gameStart = (g, side, code) => asActor(g, away(code), () => gameStart(g, side, code));
+  if (drawn) out.drawn = (g, side, hc) => asActor(g, away(hc.code), () => drawn(g, side, hc));
+  if (hidden) out.hidden = (g, side, code, where, ev, ref) => asActor(g, away(code), () => hidden(g, side, code, where, ev, ref));
+  if (discarded) out.discarded = (g, side, code, from) => asActor(g, away(code), () => discarded(g, side, code, from));
+  if (objective) out.objective = { ...objective, reward: (g, side, code, unit) => asActor(g, unit ?? away(code), () => objective.reward(g, side, code, unit)) };
+  if (part.delayed) out.delayed = part.delayed.map((d) => ({ ...d, run: (g, u, ev) => asActor(g, u, () => d.run(g, u, ev)) }));
+  return out;
+}
+
 /** «Solo dopo l'obiettivo»: ogni parte dell'effetto agisce solo se l'obiettivo della carta è compiuto. */
 function gate(part: ZoneEffect): ZoneEffect {
   const ok = (g: G, u: Unit) => objDone(g, u.side, u.code);
@@ -567,11 +589,14 @@ function gate(part: ZoneEffect): ZoneEffect {
     const f = part.hidden;
     out.hidden = (g, side, code, where, ev, ref) => (okSide(g, side, code) ? f(g, side, code, where, ev, ref) : undefined);
   }
-  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed || part.splitTotal || part.amplify || part.handLock) out.flagsAfter = true;
+  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.movable || part.fixed || part.splitTotal || part.amplify || part.handLock || part.survive || part.untouchable) out.flagsAfter = true;
   return out;
 }
 
-function merge(parts: ZoneEffect[]): ZoneEffect {
+/** Una parte con il testo da cui viene (serve a unire un effetto raddoppiato con il suo originale). */
+type Part = ZoneEffect & { from?: string };
+
+function merge(parts: Part[]): ZoneEffect {
   const fx: ZoneEffect & { flagsAfter?: boolean } = {};
   const all = <K extends keyof ZoneEffect>(k: K) => parts.map((p) => p[k]).filter((f) => f !== undefined) as NonNullable<ZoneEffect[K]>[];
 
@@ -587,15 +612,41 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
 
   const act = parts.find((p) => p.activate);
   if (act) {
-    fx.activate = act.activate;
+    // Un effetto raddoppiato: l'«Attiva» e la sua copia scattano insieme.
+    const twin = parts.find((p) => p !== act && p.dup && p.activate && p.from === act.from);
+    fx.activate = twin
+      ? (g, u) => {
+          act.activate!(g, u);
+          if (g.s.units.includes(u)) twin.activate!(g, u);
+        }
+      : act.activate;
     fx.activateCost = act.activateCost;
     fx.activateEachTurn = act.activateEachTurn;
     fx.canActivate = act.canActivate;
   }
   const delayed = all('delayed');
   if (delayed.length) fx.delayed = delayed.flat();
-  const obj = parts.find((p) => p.objective);
-  if (obj) fx.objective = obj.objective;
+  // Il primo Obiettivo è quello della carta; gli altri (dai testi di altre carte) si completano uno per uno.
+  const goals: { from?: string; ob: NonNullable<ZoneEffect['objective']> }[] = [];
+  for (const p of parts) {
+    if (!p.objective) continue;
+    const twin = p.dup ? goals.find((x) => x.from === p.from) : undefined;
+    if (!twin) {
+      goals.push({ from: p.from, ob: p.objective });
+      continue;
+    }
+    // Un effetto raddoppiato: la ricompensa arriva due volte.
+    const [a, b] = [twin.ob, p.objective];
+    twin.ob = {
+      ...a,
+      reward: (g, side, code, unit) => {
+        a.reward(g, side, code, unit);
+        b.reward(g, side, code, unit);
+      },
+    };
+  }
+  if (goals.length) fx.objective = goals[0].ob;
+  if (goals.length > 1) fx.moreObjectives = goals.slice(1).map((x) => x.ob);
   const borrows = all('borrows');
   if (borrows.length) fx.borrows = borrows.length === 1 ? borrows[0] : (g, self) => borrows.flatMap((f) => f(g, self));
   const ap = all('autoplay');
@@ -643,7 +694,7 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
   if (guard.length) fx.guard = (g, self, a, t, by) => guard.some((f) => f(g, self, a, t, by));
   const playRule = all('playRule');
   if (playRule.length)
-    fx.playRule = (g, self, side, zone, code, before) => {
+    fx.playRule = (g, self, side, zone, code, before, hc) => {
       let blocked = false;
       let blocksMoves = false;
       let costDelta = 0;
@@ -651,7 +702,7 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
       let costCeil = false;
       let any = false;
       for (const f of playRule) {
-        const r = f(g, self, side, zone, code, before);
+        const r = f(g, self, side, zone, code, before, hc);
         if (!r) continue;
         any = true;
         if (r.blocked) blocked = true;
@@ -716,12 +767,16 @@ function merge(parts: ZoneEffect[]): ZoneEffect {
     if (p.movable) {
       const rank = { once: 1, twice: 2, each: 3 } as const;
       if (!fx.movable || rank[p.movable] > rank[fx.movable]) fx.movable = p.movable;
+      else if (p.dup && fx.movable === 'once') fx.movable = 'twice';
     }
     if (p.fixed) fx.fixed = true;
     if (p.freeSelf) fx.freeSelf = true;
     if (p.splitTotal) fx.splitTotal = true;
     if (p.handLock) fx.handLock = true;
     if (p.amplify) fx.amplify = p.amplify;
+    if (p.large) fx.large = true;
+    if (p.untouchable) fx.untouchable = true;
+    if (p.survive) fx.survive = { n: (fx.survive?.n ?? 0) + p.survive.n, gain: Math.max(fx.survive?.gain ?? 0, p.survive.gain) };
     if ((p as { flagsAfter?: boolean }).flagsAfter) fx.flagsAfter = true;
   }
   return fx;
@@ -741,14 +796,19 @@ function traced(g: G, self: Unit, run: () => void): { did: boolean; hits: number
   const before = signature(g);
   const oldTrace = rt.trace;
   const oldDepth = rt.traceDepth;
+  const oldSpared = rt.spared;
   const trace: Ev[] = [];
   rt.trace = trace;
   rt.traceDepth = rt.depth;
+  rt.spared = false;
+  let spared = false;
   try {
     run();
   } finally {
     rt.trace = oldTrace;
     rt.traceDepth = oldDepth;
+    spared = rt.spared;
+    rt.spared = spared || oldSpared;
   }
   if (oldTrace && oldDepth === rt.depth) oldTrace.push(...trace);
   const units = new Map<number, PrevHit>();
@@ -769,7 +829,8 @@ function traced(g: G, self: Unit, run: () => void): { did: boolean; hits: number
       prev.push(h);
     } else if (e.code) prev.push({ code: e.code, side: e.side, how: e.type, pres: e.pres });
   }
-  return { did: trace.length > 0 || signature(g) !== before, hits: prev.length, prev };
+  // Una carta che si è salvata dall'eliminazione cambia, ma per chi la voleva eliminare non è successo niente.
+  return { did: trace.length > 0 || (!spared && signature(g) !== before), hits: prev.length, prev };
 }
 
 /** L'evento rifatto sulla copia della partita (per le simulazioni del bot): niente oggetti dell'originale. */
@@ -794,6 +855,22 @@ function limitWrap(spec: EffectSpec, act: ActFn, key: string): ActFn {
   };
 }
 
+/** Le azioni che chiedono una scelta o un lancio: il bot, per decidere, prova anche gli effetti legati dopo. */
+const LOOK_AHEAD = ['roll', 'pick_card'];
+
+/** Che cosa sa un pezzo del gruppo di quelli prima. */
+interface Chain {
+  /** Quello prima ha fatto qualcosa. */
+  did: boolean;
+  /** Era un «se esce…». */
+  band: boolean;
+  /** L'ultimo effetto che non è un «E anche» è scattato: gli «E anche» dopo di lui scattano con lui… */
+  runs: boolean;
+  /** …e vedono le stesse carte colpite. */
+  prev: PrevHit[];
+  hits: number;
+}
+
 function groupAct(group: EffectSpec[], key = ''): ActFn {
   const acts = group.map((e, i) => {
     const t = TEMPLATES[e.template];
@@ -803,26 +880,38 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
     const t = TEMPLATES[e.template];
     return t.text(withDefaults(t, e.params));
   });
-  const segs: { when: 'always' | 'then' | 'else'; opts: number[]; how: string }[] = [];
+  const segs: { when: 'always' | 'then' | 'else' | 'also'; opts: number[]; how: string }[] = [];
   group.forEach((e, k) => {
     if (k > 0 && e.link && ALT_LINKS.includes(e.link)) {
       const seg = segs[segs.length - 1];
       seg.opts.push(k);
       seg.how = e.link;
-    } else segs.push({ when: k === 0 ? 'always' : e.link === 'else' ? 'else' : 'then', opts: [k], how: 'or' });
+    } else segs.push({ when: k === 0 ? 'always' : e.link === 'else' || e.link === 'also' ? e.link : 'then', opts: [k], how: 'or' });
   });
   const onDie = group.map(usesRoll);
   // Un lancio vale solo per il suo gruppo, tranne quando il gruppo reagisce proprio a un lancio.
   const reactsToRoll = ROLL_TRIGGERS.includes(group[0].on ?? '');
 
-  /** I pezzi del gruppo da `from` in poi. did: quello prima ha fatto qualcosa; band: era un «se esce…». */
-  const go = (g: G, self: Unit, ev: Ev | undefined, from: number, did: boolean, band: boolean) => {
+  /** I pezzi del gruppo da `from` in poi. */
+  const go = (g: G, self: Unit, ev: Ev | undefined, from: number, at: Chain) => {
+    const c = { ...at };
     for (let n = from; n < segs.length; n++) {
       const seg = segs[n];
       // «Se esce 5 o 6, … Se esce 1, …»: ognuno guarda il dado, non se quello prima ha fatto qualcosa.
       const die = onDie[seg.opts[0]] && g.rt.roll !== undefined;
-      if (seg.when === 'then' && !did && !die) continue;
-      if (seg.when === 'else' && did) continue;
+      const also = seg.when === 'also';
+      if (!also) {
+        c.runs = !(seg.when === 'then' && !c.did && !die) && !(seg.when === 'else' && c.did);
+        c.prev = g.rt.prev;
+        c.hits = g.rt.hits;
+      }
+      if (!c.runs) continue;
+      // «E anche»: guarda le stesse carte dell'effetto a cui si aggiunge.
+      const done = { prev: g.rt.prev, hits: g.rt.hits };
+      if (also) {
+        g.rt.prev = c.prev;
+        g.rt.hits = c.hits;
+      }
       let pick = seg.opts[0];
       // A caso, oppure a giro: al turno 1 il primo, al turno 2 il secondo… e poi da capo.
       if (seg.opts.length > 1 && seg.how === 'rand') pick = seg.opts[Math.floor(rand(g) * seg.opts.length)];
@@ -840,11 +929,11 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
         pick = seg.opts[Math.max(0, Math.min(seg.opts.length - 1, idx))];
       }
       const rest = g.rt.rest;
-      if (group[pick].template === 'roll')
-        g.rt.rest = (g2) => {
-          g2.rt.hits = g.rt.hits;
-          g2.rt.prev = g.rt.prev;
-          go(g2, findUnit(g2, self.uid) ?? structuredClone(self), evOn(g2, ev), n + 1, true, false);
+      if (LOOK_AHEAD.includes(group[pick].template))
+        g.rt.rest = (g2, prev) => {
+          g2.rt.prev = prev ?? g.rt.prev;
+          g2.rt.hits = prev ? prev.length : g.rt.hits;
+          go(g2, findUnit(g2, self.uid) ?? structuredClone(self), evOn(g2, ev), n + 1, { ...c, did: true, band: false });
         };
       let r: ReturnType<typeof traced>;
       try {
@@ -853,12 +942,15 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
         g.rt.rest = rest;
       }
       // Un «Altrimenti» dopo più «se esce…» vale solo se non ne è scattato nessuno.
-      did = r.did || (die && band && did);
-      band = die;
+      c.did = r.did || ((also || (die && c.band)) && c.did);
+      c.band = die;
       // Un effetto che non colpisce altre carte (per esempio dà Influenza a questa) lascia «la carta colpita» di prima.
       if (r.prev.length) {
         g.rt.hits = r.hits;
         g.rt.prev = r.prev;
+      } else if (also) {
+        g.rt.hits = done.hits;
+        g.rt.prev = done.prev;
       }
     }
   };
@@ -866,7 +958,7 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
     const saved = g.rt.hits;
     const savedPrev = g.rt.prev;
     try {
-      withRoll(g, reactsToRoll ? g.rt.roll : undefined, () => go(g, self, ev, 0, false, false));
+      withRoll(g, reactsToRoll ? g.rt.roll : undefined, () => go(g, self, ev, 0, { did: false, band: false, runs: false, prev: savedPrev, hits: saved }));
     } finally {
       g.rt.hits = saved;
       g.rt.prev = savedPrev;
@@ -888,7 +980,7 @@ function compileParts(effects: EffectSpec[], prefix = '', code = prefix): ZoneEf
     const part = partOf(group[0], group.length > 1 ? groupAct(group, `${prefix}${i}`) : undefined, `${prefix}${i}`, txt, `${code}:${i}`);
     // «Più forte di questa»: con l'Influenza che aveva all'inizio del suo momento.
     if (group.some((e) => Object.values(e.params ?? {}).some((v) => v === 'foe_played_stronger' || v === 'foe_new_stronger'))) part.snap = true;
-    parts.push(group[0].after === 'objective' ? gate(part) : part);
+    parts.push(withActor(group[0].after === 'objective' ? gate(part) : part));
     i = j;
   }
   return parts;
@@ -915,15 +1007,17 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
   }
   // Carte con un testo copiato: il loro testo più quello delle altre (gli «Attiva» e gli Obiettivi restano quelli della prima).
   // Ogni carta tiene i suoi legami: l'effetto copiato non si lega all'ultimo effetto della carta che copia.
-  // «S:codice»: solo gli effetti «Sempre» di quella carta (per «ha i Sempre di…»); «E:codice»: solo i suoi «A fine turno».
-  const partsOf = (code: string) =>
-    code.startsWith('S:')
-      ? compileParts((map[code.slice(2)]?.effects ?? []).filter((e) => TEMPLATES[e.template]?.moment === 'ongoing'), code)
-      : code.startsWith('E:')
-        ? compileParts((map[code.slice(2)]?.effects ?? []).filter((e) => specMoment(e) === 'endTurn'), code)
-        : compileParts(map[code]?.effects ?? [], code);
+  // Con un prefisso solo una parte del testo (PART_OF); «D:…» è un testo che la carta ha già, una seconda volta.
+  const partsOf = (key: string): Part[] => {
+    const dup = key.startsWith('D:');
+    const from = dup ? key.slice(2) : key;
+    const m = /^([A-Z]):(.*)$/.exec(from);
+    const list = map[m ? m[2] : from]?.effects ?? [];
+    return compileParts(m && PART_OF[m[1]] ? list.filter(PART_OF[m[1]]) : list, key).map((p) => ({ ...p, from, ...(dup ? { dup } : {}) }));
+  };
   const combo = (codes: string[]) => merge(codes.flatMap(partsOf));
   const hidden = new Set(Object.keys(fx).filter((code) => fx[code].hidden));
+  const untouchable = new Set(Object.keys(fx).filter((code) => fx[code].untouchable));
   const run = (g: G, self: Unit, c: { tid: string; p: Record<string, unknown> }) => {
     // «Quando giochi la carta colpita, questa carta rifà il suo «All'arrivo»»: la fa la carta di prima, se è ancora in gioco.
     if (c.tid === '@arrive') {
@@ -934,7 +1028,7 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
       fx.arrive(g, src);
       return;
     }
-    TEMPLATES[c.tid]?.act?.(c.p as P)(g, self);
+    asActor(g, self, () => TEMPLATES[c.tid]?.act?.(c.p as P)(g, self));
   };
-  return { cards: map, fx, threats, threatFx, combo, hidden, run };
+  return { cards: map, fx, threats, threatFx, combo, hidden, untouchable, run };
 }

@@ -150,7 +150,7 @@ describe('tabellone', () => {
     const fx = g.s.units.find((u) => u.code === 'FX')!;
     expect(fx.extra).toEqual(['AUR']);
     expect(presOf(g, 'N01', 0)).toBe(3); // +1 da AUR e +1 dal testo copiato
-    expect(buildView(g, 0).zones[1].units[0].find((u) => u.uid === fx.uid)!.extra).toEqual(['AUR']);
+    expect(buildView(g, 0).zones[1].units[0].find((u) => u.uid === fx.uid)!.extra.map((x) => x.label)).toEqual(['AUR']);
   });
 
   it('Fa scattare come suo l’«All’arrivo» di un’altra carta', () => {

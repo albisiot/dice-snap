@@ -1549,6 +1549,28 @@ h4 {
   min-width: 0;
 }
 
+/* Carta GIGANTE: una linea intera, dal bordo sinistro del primo posto a quello destro del secondo, alta come gli altri. */
+.slot.large {
+  grid-column: 1 / -1;
+  aspect-ratio: auto;
+  width: min(100%, calc(50% + 1.5px + var(--slot-h, 1000px) * 0.78));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Un posto normale, invisibile: dà l'altezza alla linea. */
+.slot.large::before {
+  content: '';
+  width: min(calc(50% - 1.5px), calc(var(--slot-h, 1000px) * 0.78));
+  aspect-ratio: 0.78;
+  grid-area: 1 / 1;
+}
+
+.slot.large > * {
+  grid-area: 1 / 1;
+  min-height: 0;
+}
+
 /* Dove puoi giocare la carta scelta: i tuoi posti liberi tratteggiati di giallo. */
 .zone.valid .slots.side-me .slot:empty {
   border: 1.5px dashed var(--gold);

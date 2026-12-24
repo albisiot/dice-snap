@@ -240,6 +240,33 @@ const countOf = (list: string[]) => {
 };
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+/** Una carta che non è mai entrata in gioco, da mostrare sul tabellone. */
+const NO_UNIT: UnitView = {
+  uid: 0,
+  code: null,
+  name: '',
+  side: 0,
+  zone: 0,
+  pres: 0,
+  base: 0,
+  bonus: 0,
+  hidden: false,
+  silenced: false,
+  token: false,
+  canActivate: false,
+  activateCost: 0,
+  doubled: false,
+  canMove: false,
+  front: false,
+  extra: [],
+  twice: false,
+  large: false,
+  textOf: null,
+  created: false,
+  delays: [],
+  abil: {},
+};
+
 /** Il risultato dell'ultimo dado lanciato da quella carta in questo passo, se ne ha lanciato uno. */
 const rolledBy = (evs: FrameEv[], uid: number) => evs.filter((e) => e.type === 'rolled' && e.uid === uid).at(-1)?.amount;
 
@@ -317,12 +344,18 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
         kinds.push('swap');
         f.badges.push({ k: 'swap', t: '⇅ Cambia lato' });
       }
-      if (p.code !== u.code || es.some((e) => e.type === 'transformed' || e.type === 'text_changed' || e.type === 'fused')) {
+      // Stessa carta con un testo in più: l'ha ottenuto, non si è trasformata.
+      const got = p.code === u.code && !u.hidden && p.textOf === u.textOf && (u.extra.length > p.extra.length || (u.twice && !p.twice));
+      if (p.code !== u.code || got || es.some((e) => e.type === 'transformed' || e.type === 'text_changed' || e.type === 'fused')) {
         kinds.push('morph');
         f.badges.push({
           k: 'morph',
-          t: es.some((e) => e.type === 'fused') ? '✧ Unita' : '✧ Trasformata',
+          t: es.some((e) => e.type === 'fused') ? '✧ Unita' : u.twice && !p.twice ? '✧ Effetto ×2' : got ? '✧ Nuovo effetto' : '✧ Trasformata',
         });
+      }
+      if (u.large && !p.large) {
+        kinds.push('morph');
+        f.badges.push({ k: 'morph', t: '⬛ GIGANTE' });
       }
       if (!p.silenced && u.silenced) {
         kinds.push('mute');
@@ -371,6 +404,14 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
     ghosts.push({ u: p, fx: { main: k, src: false, badges: [...(die === undefined ? [] : [{ k: 'die' as FxKind, t: `🎲 ${die}` }]), { k, t }] } });
   }
 
+  // Eliminata prima di essere svelata: non è mai stata sul tabellone, ma si fa vedere un attimo dov'era.
+  for (const e of evs)
+    if (e.type === 'eliminated' && e.code && e.uid !== undefined && !before.has(e.uid) && !now.has(e.uid))
+      ghosts.push({
+        u: { ...NO_UNIT, uid: e.uid, code: e.code, name: '', side: e.side!, zone: e.zone!, pres: e.amount ?? 0 },
+        fx: { main: 'elim', src: false, badges: [{ k: 'elim', t: '✖ Eliminata' }] },
+      });
+
   // La carta che fa l'effetto: un anello del colore del suo momento; grigio se non ha fatto niente.
   let srcEvent = false;
   const fx = frame.fx;
@@ -416,6 +457,7 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
       if (h.muted && !o.muted) marks.push('⊘ Senza effetto');
       if (h.code !== o.code || h.textOf !== o.textOf) marks.push('✧ Trasformata');
       if (h.doubled && !o.doubled) marks.push('×2 Doppia');
+      if (h.extra.length > o.extra.length) marks.push('✧ Nuovo effetto');
       // Un Costo che cambia solo più avanti (es. «nel prossimo turno»): non si vede ancora sul dado.
       const tmpOld = prevState?.sides[view.view].hand.find((x) => x.hid === h.hid)?.tmpCost ?? [];
       const tmpNew = frame.state.sides[view.view].hand.find((x) => x.hid === h.hid)?.tmpCost ?? [];

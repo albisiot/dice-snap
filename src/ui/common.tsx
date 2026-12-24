@@ -2,10 +2,10 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { familyOf } from '../engine/core';
 import { cardTexts } from '../engine/effects/compile';
-import { cardName } from '../engine/effects/templates';
+import { PART_OF, cardName } from '../engine/effects/templates';
 import { ABILITY_NAMES, FACTION_ONE, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
 import { FAMILY_ABILITIES, FAMILIES, type Ability, type CardDef, type Faction, type Rarity, type Threat } from '../engine/types';
-import type { UnitView } from '../engine/view';
+import type { ExtraView, UnitView } from '../engine/view';
 import type { CardFx } from './revealFx';
 
 export const RARITY_COLOR: Record<Rarity, string> = {
@@ -116,6 +116,7 @@ export function HandCard({
   lockedTurn,
   muted,
   textOf,
+  extra,
   mine,
   fx,
   onClick,
@@ -138,6 +139,8 @@ export function HandCard({
   muted?: boolean;
   /** Ha il testo di un'altra carta al posto del suo. */
   textOf?: string | null;
+  /** I testi in più, presi da altre carte. */
+  extra?: ExtraView[];
   /** Una carta creata da te con l'EDITOR (nel catalogo e nei mazzi). */
   mine?: boolean;
   /** Durante lo svelamento: che cosa le è appena successo (pescata, Costo o Influenza cambiati). */
@@ -149,7 +152,7 @@ export function HandCard({
   const branded = !!brandedBy?.length;
   const locked = lockedTurn !== undefined && lockedTurn !== null;
   const temp = tempTurn !== undefined && tempTurn !== null;
-  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || temp || branded || !!doubled || !!created || locked || !!muted || !!textOf || !!mine;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || temp || branded || !!doubled || !!created || locked || !!muted || !!textOf || !!extra?.length || !!mine;
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''} ${fx?.main ? `fx-${fx.main}` : ''}`}
@@ -228,6 +231,11 @@ export function HandCard({
               ⇄ testo
             </span>
           )}
+          {!!extra?.length && (
+            <span className="hmark made" title={`Ha anche il testo di: ${extra.map((x) => x.label).join(', ')}`}>
+              +{extra.length} {extra.length > 1 ? 'effetti' : 'effetto'}
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -245,10 +253,12 @@ export function handMarkLines(h: {
   lockedTurn?: number | null;
   muted?: boolean;
   textOf?: string | null;
+  extra?: ExtraView[];
 }): string[] {
   const out: string[] = [];
   if (h.muted) out.push("Senza effetto: l'ha perso mentre era in mano, quindi entra in gioco senza effetto.");
   if (h.textOf) out.push(`Ha il testo di ${h.textOf} al posto del suo, anche quando la giochi.`);
+  if (h.extra?.length) out.push(`Ha anche il testo di: ${h.extra.map((x) => x.label).join(', ')}. Lo tiene quando la giochi.`);
   if (h.lockedTurn !== undefined && h.lockedTurn !== null) out.push(`Bloccata: non si può giocare nel turno ${h.lockedTurn}.`);
   if (h.created) out.push('Carta creata durante la partita (non era nel tuo mazzo iniziale).');
   if (h.poison) out.push(`Avvelenata: perde ${h.poison} ${W.pres} a ogni fine turno finché resta in mano.`);
@@ -322,14 +332,14 @@ export function UnitCard({
           ⇄
         </span>
       )}
-      {u?.doubled && (
-        <span className="dbl" title="Doppio: i suoi «Sempre» contano doppio">
+      {(u?.doubled || u?.twice) && (
+        <span className="dbl" title={u.twice ? 'Effetto raddoppiato: lo fa due volte' : 'Doppio: i suoi «Sempre» contano doppio'}>
           ×2
         </span>
       )}
       {(u?.delays.length ?? 0) > 0 && (
         <span
-          className={`wait ${u!.doubled ? 'low' : ''}`}
+          className={`wait ${u!.doubled || u!.twice ? 'low' : ''}`}
           title={u!.delays.map((d) => `Ritardo: scatta alla fine del turno ${d.at}`).join('\n')}
         >
           ⏳{u!.delays[0].left}
@@ -342,7 +352,7 @@ export function UnitCard({
         </span>
       )}
       {(u?.extra.length ?? 0) > 0 && (
-        <span className="xtra" title={`Ha anche il testo di: ${u!.extra.join(', ')}`}>
+        <span className="xtra" title={`Ha anche il testo di: ${u!.extra.map((x) => x.label).join(', ')}`}>
           +{u!.extra.length}
         </span>
       )}
@@ -382,8 +392,9 @@ export function FxBadges({ fx }: { fx?: CardFx }) {
   );
 }
 
-export function EffectLines({ card }: { card: CardDef }) {
-  const texts = cardTexts(card);
+/** part: solo una parte del testo (vedi PART_OF), per una carta che ha ottenuto solo quella. */
+export function EffectLines({ card, part }: { card: CardDef; part?: string | null }) {
+  const texts = cardTexts(part && PART_OF[part] ? { ...card, effects: card.effects.filter(PART_OF[part]) } : card);
   if (texts.length === 0) return <div className="effect-line muted">Nessun effetto.</div>;
   return (
     <>

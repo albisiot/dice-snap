@@ -12,10 +12,11 @@ import {
   drawCard,
   eliminate,
   isFrontLine,
+  isUntouchable,
   log,
   sideName,
   unitFamily,
-  unitsIn,
+  unitsIn as allIn,
 } from '../core';
 import { FACTION_NAMES, FAMILY_NAMES, TOKEN_NAMES, W } from '../theme';
 import { FAMILIES, type Faction, type G, type Side, type Threat, type ThreatEffectSpec, type ThreatFx, type Unit } from '../types';
@@ -23,6 +24,9 @@ import { num, str, type Opt, type P } from './helpers';
 import type { ParamDef } from './templates';
 
 export const MAX_THREAT_EFFECTS = 2;
+
+/** Le carte di un rione che un Imprevisto vede: tutte tranne quelle intoccabili. */
+const unitsIn = (g: G, zone: number, side?: Side): Unit[] => (g.db.untouchable?.size ? allIn(g, zone, side).filter((u) => !isUntouchable(g, u)) : allIn(g, zone, side));
 
 export interface ThreatTemplate {
   id: string;

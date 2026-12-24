@@ -297,7 +297,7 @@ describe('Si unisce prendendo due copie del testo', () => {
     const d = place(g, 0, 1, 'D2');
     expect(presOf(g, d)).toBe(5); // 3 + 1 + 1
     const uv = buildView(g, 0).zones[1].units[0].find((x) => x.uid === hive.uid)!;
-    expect(uv.extra).toEqual(['OB (×2)']);
+    expect(uv.extra.map((x) => x.label)).toEqual(['OB (×2)']);
   });
 
   it('con «sì» resta una copia sola; mai più di due copie dello stesso testo', () => {

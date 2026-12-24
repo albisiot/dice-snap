@@ -2,6 +2,7 @@
 import { CONFIG } from './config';
 import {
   addToken,
+  asThreat,
   card,
   deliverHidden,
   changePresence,
@@ -13,6 +14,10 @@ import {
   handFx,
   fxOf,
   handBonus,
+  handUntouchable,
+  isUntouchable,
+  sizeOf,
+  sizeOfCode,
   tagPlayed,
   freeSlots,
   freshRuntime,
@@ -48,7 +53,7 @@ import { botDecider } from './deciders';
 import { cardTexts } from './effects/compile';
 import { codePasses } from './effects/helpers';
 import { W } from './theme';
-import type { Db, Decider, ForceMode, G, HandCard, Move, Play, PlanStep, Result, Side, SideState, State, Threat, Unit } from './types';
+import type { Db, Decider, ForceMode, G, HandCard, Move, Pending, Play, PlanStep, Result, Side, SideState, State, Threat, Unit } from './types';
 
 export interface Setup {
   decks: [string[], string[]];
@@ -210,7 +215,7 @@ export function startTurn(g: G) {
   frameIfChanged(g, `Turno ${s.turn}: si pesca e arrivano i ${W.dice}`);
   // L'Imprevisto appena scoperto: il suo «Quando si scopre» (dopo pescate e Dadi del turno).
   if (s.turn <= CONFIG.zones) {
-    threatFx(g, s.turn - 1)?.revealed?.(g, s.turn - 1);
+    asThreat(g, () => threatFx(g, s.turn - 1)?.revealed?.(g, s.turn - 1));
     frameIfChanged(g, `${W.threat} nel ${zoneName(s.turn - 1)}: ${s.threats[s.turn - 1].name}`);
     // Le carte che reagiscono: «Quando si scopre un Imprevisto».
     emit(g, { type: 'threat_revealed', zone: s.turn - 1 });
@@ -269,19 +274,21 @@ export function playCost(g: G, side: Side, hc: HandCard, zone: number, before?: 
   let cost = c.cost + hc.costMod;
   let floor = false;
   let ceil = false;
-  for (const p of g.s.units) {
-    const r = fxOf(g, p)?.playRule?.(g, p, side, zone, hc.code, before);
+  // Una carta intoccabile: gli effetti degli altri non ne cambiano il Costo.
+  const alone = handUntouchable(g, side, hc);
+  for (const p of alone ? [] : g.s.units) {
+    const r = fxOf(g, p)?.playRule?.(g, p, side, zone, hc.code, before, hc);
     if (r?.costDelta) cost += r.costDelta;
     if (r?.costFloor) floor = true;
     if (r?.costCeil) ceil = true;
   }
   const own = handFx(g, hc);
   if (own?.handCost) cost += own.handCost(g, side, hc);
-  cost += threatFx(g, zone)?.cost?.(g, zone, side, hc.code) ?? 0;
+  if (!alone) cost += threatFx(g, zone)?.cost?.(g, zone, side, hc.code) ?? 0;
   // Costi cambiati solo per un turno (questa carta, o le carte giocate in quel turno).
   for (const t of hc.tmpCost ?? []) if (markActive(g, t)) cost += t.d;
   let cap = Infinity;
-  for (const m of g.s.marks) {
+  for (const m of alone ? [] : g.s.marks) {
     if (m.kind !== 'cost' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
     if (m.zone !== undefined && m.zone !== zone) continue;
@@ -304,7 +311,7 @@ export function planCosts(g: G, side: Side, plays: Play[]): number[] {
     const hc = sd.hand.find((h) => h.hid === p.hid);
     if (!hc) return 0;
     const c = playCost(g, side, hc, p.zone, before);
-    before.push({ code: hc.code, zone: p.zone });
+    before.push({ code: hc.code, zone: p.zone, created: hc.created });
     return c;
   });
 }
@@ -357,7 +364,8 @@ export function zoneBlock(g: G, side: Side, zone: number, code: string, reveal =
   const c = card(g, code);
   const own = fxCode(g, code);
   // «Si gioca e si sposta ovunque»: valgono solo i posti liberi e le regole della carta stessa.
-  if (own?.freeSelf) return !reveal && own.playSelf && !own.playSelf(g, side, zone, code) ? 'Questa carta non si può giocare qui ora.' : null;
+  // Una carta intoccabile lo stesso: gli effetti delle altre carte e degli Imprevisti non la fermano.
+  if (own && (own.freeSelf || handUntouchable(g, side, { code } as HandCard))) return !reveal && own.playSelf && !own.playSelf(g, side, zone, code) ? 'Questa carta non si può giocare qui ora.' : null;
   for (const p of s.units) {
     const r = fxOf(g, p)?.playRule?.(g, p, side, zone, code);
     if (r?.blocked) return `${p.name} impedisce di giocare qui.`;
@@ -412,6 +420,8 @@ export function moveRights(g: G, u: Unit): MoveRight[] {
     if (u.data.gMoveEach) out.push({ kind: 'grant', each: true });
     else if ((u.data.gMoveLeft ?? 0) > 0) out.push({ kind: 'grant', each: false });
   }
+  // Una carta intoccabile non riceve permessi dagli altri.
+  if (isUntouchable(g, u)) return out;
   if (g.s.units.some((p) => p !== u && fxOf(g, p)?.grantsMove?.(g, p, u))) out.push({ kind: 'aura', each: true });
   for (const m of g.s.marks) {
     if (m.kind !== 'move_into' || !markActive(g, m) || m.zone === undefined || m.zone === u.zone) continue;
@@ -425,6 +435,9 @@ export function moveRights(g: G, u: Unit): MoveRight[] {
 export function canMoveNow(g: G, u: Unit): boolean {
   return moveRights(g, u).length > 0;
 }
+
+/** I posti che prende una carta giocata: nessuno un Evento, due una carta GIGANTE. */
+export const seatsOf = (g: G, code: string): number => (isEventCode(g, code) ? 0 : sizeOfCode(g, code));
 
 /** Controlla le giocate di un lato. Restituisce null se sono lecite, altrimenti il motivo. */
 export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = [], moves: Move[] = []): string | null {
@@ -448,8 +461,8 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
       return `${u.name} può spostarsi solo ${to}.`;
     }
     if (!canMoveInto(g, u, m.zone, side)) return `${u.name} non può andare nel ${zoneName(m.zone)}.`;
-    perZone[m.zone]++;
-    perZone[u.zone]--;
+    perZone[m.zone] += sizeOf(u);
+    perZone[u.zone] -= sizeOf(u);
     if (perZone[m.zone] > freeSlots(g, side, m.zone)) return 'Non ci sono più posti in quel rione.';
   }
   const afterMoves = perZone.slice();
@@ -462,13 +475,13 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
     if (hc.lockedTurn === g.s.turn) return `${card(g, hc.code).name} è bloccata: non si può giocare in questo turno.`;
     const block = zoneBlock(g, side, p.zone, hc.code);
     if (block) return block;
-    // Gli Eventi non occupano posti.
-    if (!isEventCode(g, hc.code)) {
-      perZone[p.zone]++;
-      if (perZone[p.zone] > freeSlots(g, side, p.zone)) return 'Non ci sono più posti in quel rione.';
+    const n = seatsOf(g, hc.code);
+    if (n > 0) {
+      perZone[p.zone] += n;
+      if (perZone[p.zone] > freeSlots(g, side, p.zone)) return n > 1 ? 'Una carta GIGANTE occupa due posti: in quel rione non ci sono.' : 'Non ci sono più posti in quel rione.';
     }
     total += playCost(g, side, hc, p.zone, before);
-    before.push({ code: hc.code, zone: p.zone });
+    before.push({ code: hc.code, zone: p.zone, created: hc.created });
   }
   // Regole «Sempre»: quante carte al massimo, e in quale rione va la prima carta del turno (se può).
   const lim = playLimitFor(g, side);
@@ -480,7 +493,7 @@ export function validatePlays(g: G, side: Side, plays: Play[], acts: number[] = 
       const can = req.find(
         (r) =>
           !zoneBlock(g, side, r.zone, hc.code) &&
-          (isEventCode(g, hc.code) || afterMoves[r.zone] + 1 <= freeSlots(g, side, r.zone)) &&
+          (isEventCode(g, hc.code) || afterMoves[r.zone] + seatsOf(g, hc.code) <= freeSlots(g, side, r.zone)) &&
           playCost(g, side, hc, r.zone) <= sd.charge,
       );
       if (can) return `${can.by}: la prima carta di questo turno va giocata nel ${zoneName(can.zone)}.`;
@@ -536,7 +549,8 @@ function zonesFor(g: G, side: Side, hc: HandCard, used: number[], budget: number
   if (hc.lockedTurn === g.s.turn) return out;
   for (let z = 0; z < CONFIG.zones; z++) {
     if (zoneBlock(g, side, z, hc.code)) continue;
-    if (!isEventCode(g, hc.code) && used[z] >= freeSlots(g, side, z)) continue;
+    const n = seatsOf(g, hc.code);
+    if (n > 0 && used[z] + n > freeSlots(g, side, z)) continue;
     if (playCost(g, side, hc, z, before) > budget) continue;
     out.push(z);
   }
@@ -563,9 +577,9 @@ function randomPlays(g: G, side: Side, budget: number): Play[] {
     const zs = zonesFor(g, side, hc, used, budget, before);
     if (zs.length === 0) continue;
     const z = zs[randInt(g, zs.length)];
-    if (!isEventCode(g, hc.code)) used[z]++;
+    used[z] += seatsOf(g, hc.code);
     budget -= playCost(g, side, hc, z, before);
-    before.push({ code: hc.code, zone: z });
+    before.push({ code: hc.code, zone: z, created: hc.created });
     plays.push({ hid: hc.hid, zone: z });
   }
   return plays;
@@ -625,7 +639,7 @@ function applyForced(g: G, side: Side, plays: Play[], acts: number[]): { plays: 
     let budget = sd.charge - actsCost(g, acts);
     for (const p of rest) {
       const h = sd.hand.find((x) => x.hid === p.hid)!;
-      if (!isEventCode(g, h.code)) used[p.zone]++;
+      used[p.zone] += seatsOf(g, h.code);
       budget -= playCost(g, side, h, p.zone);
     }
     const taken = new Set(rest.map((p) => p.hid));
@@ -656,7 +670,7 @@ function applyForced(g: G, side: Side, plays: Play[], acts: number[]): { plays: 
     const used = Array(CONFIG.zones).fill(0);
     let budget = sd.charge - actsCost(g, acts);
     for (const p of rest) {
-      if (!isEventCode(g, sd.hand.find((h) => h.hid === p.hid)!.code)) used[p.zone]++;
+      used[p.zone] += seatsOf(g, sd.hand.find((h) => h.hid === p.hid)!.code);
       budget -= playCost(g, side, sd.hand.find((h) => h.hid === p.hid)!, p.zone);
     }
     if (zonesFor(g, side, hc, used, budget).includes(hereZ)) {
@@ -672,7 +686,7 @@ function applyForced(g: G, side: Side, plays: Play[], acts: number[]): { plays: 
     const used = Array(CONFIG.zones).fill(0);
     let budget = sd.charge - actsCost(g, acts);
     for (const p of rest) {
-      used[p.zone]++;
+      used[p.zone] += seatsOf(g, sd.hand.find((h) => h.hid === p.hid)!.code);
       budget -= playCost(g, side, sd.hand.find((h) => h.hid === p.hid)!, p.zone);
     }
     const zs = zonesFor(g, side, hc, used, budget).filter((z) => z !== first.zone);
@@ -725,19 +739,13 @@ function handMarks(g: G) {
 
 // ---------- Risoluzione del turno ----------
 
-interface Pending {
-  hc: HandCard;
-  zone: number;
-  cost: number;
-}
-
 function revealCard(g: G, side: Side, pend: Pending) {
   const s = g.s;
   const sd = s.sides[side];
   const code = pend.hc.code;
   const c = card(g, code);
   const ev = c.kind === 'event';
-  const block = zoneBlock(g, side, pend.zone, code, true) ?? (!ev && freeSlots(g, side, pend.zone) <= 0 ? 'nessun posto' : null);
+  const block = zoneBlock(g, side, pend.zone, code, true) ?? (!ev && freeSlots(g, side, pend.zone) < sizeOfCode(g, code) ? 'nessun posto' : null);
   if (block) {
     if (sd.hand.length < CONFIG.handLimit) sd.hand.push(pend.hc);
     else sd.discard.push(code);
@@ -745,9 +753,11 @@ function revealCard(g: G, side: Side, pend: Pending) {
     frame(g, `${sideName(side)}: ${c.name} non può entrare e torna in mano`);
     return;
   }
+  // Una carta intoccabile non si vede: gli effetti non la contano fra quelle giocate, e i segni non la toccano.
+  const unseen = handUntouchable(g, side, pend.hc);
   // La N-esima carta svelata in questo turno (anche gli Eventi contano).
-  sd.revealN = (sd.revealN ?? 0) + 1;
-  const playN = sd.revealN;
+  const playN = (sd.revealN ?? 0) + 1;
+  if (!unseen) sd.revealN = playN;
   if (ev) {
     // Un Evento: niente segni «la prossima carta» (valgono per i personaggi), niente posto occupato.
     if (pend.hc.created) {
@@ -757,7 +767,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
     sd.playedTotal = (sd.playedTotal ?? 0) + 1;
     if (fxCode(g, code)?.arrive) sd.playedArrive = (sd.playedArrive ?? 0) + 1;
     sd.playedCodes.push(code);
-    const eu = resolveEvent(g, side, pend.zone, code, { cost: pend.cost, created: pend.hc.created, muted: pend.hc.muted, text: pend.hc.textOf });
+    const eu = resolveEvent(g, side, pend.zone, code, { cost: pend.cost, created: pend.hc.created, muted: pend.hc.muted, text: pend.hc.textOf, extra: pend.hc.extra });
     if (eu && pend.hc.brandBy?.length) brandTriggered(g, eu, pend.hc.brandBy);
     sd.lastPlayed = code;
     return;
@@ -773,21 +783,27 @@ function revealCard(g: G, side: Side, pend: Pending) {
   if (pend.hc.doubled) u.data.doubled = 1;
   if (pend.hc.muted) u.silenced = true;
   if (pend.hc.textOf) u.text = pend.hc.textOf;
+  if (pend.hc.extra?.length) u.extra = [...pend.hc.extra];
   if (pend.hc.created) {
     u.data.created = 1;
-    sd.createdPlayed++;
-    sd.createdCost = (sd.createdCost ?? 0) + c.cost;
+    if (pend.hc.by !== undefined) u.data.by = pend.hc.by;
   }
-  sd.playedTotal = (sd.playedTotal ?? 0) + 1;
-  if (fxCode(g, code)?.arrive) sd.playedArrive = (sd.playedArrive ?? 0) + 1;
-  if (fxCode(g, code)?.movable) sd.movablePlayed = (sd.movablePlayed ?? 0) + 1;
+  if (!unseen) {
+    if (pend.hc.created) {
+      sd.createdPlayed++;
+      sd.createdCost = (sd.createdCost ?? 0) + c.cost;
+    }
+    sd.playedTotal = (sd.playedTotal ?? 0) + 1;
+    if (fxCode(g, code)?.arrive) sd.playedArrive = (sd.playedArrive ?? 0) + 1;
+    if (fxCode(g, code)?.movable) sd.movablePlayed = (sd.movablePlayed ?? 0) + 1;
+  }
 
   const posts: { mode: string; m: (typeof s.marks)[number] }[] = [];
   let silenceArrive = false;
   /** «All'arrivo» con Ritardo: i turni di ogni conteggio, e se quello di adesso è rimandato. */
   const waits: number[] = [];
   let postponed = false;
-  for (const m of s.marks) {
+  for (const m of unseen ? [] : s.marks) {
     if (m.kind !== 'next_card' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
     if (m.zone !== undefined && m.zone !== pend.zone) continue;
@@ -841,15 +857,15 @@ function revealCard(g: G, side: Side, pend: Pending) {
   s.marks = s.marks.filter((m) => m.uses === undefined || m.uses > 0);
 
   s.units.push(u);
-  sd.playedCodes.push(code);
+  if (!unseen) sd.playedCodes.push(code);
   // «Il tuo araldo è il prossimo personaggio che giochi».
-  for (const k of Object.keys(sd.heraldFor ?? {})) if (sd.heraldFor![k] === -1 && k !== code) sd.heraldFor![k] = u.uid;
+  if (!unseen) for (const k of Object.keys(sd.heraldFor ?? {})) if (sd.heraldFor![k] === -1 && k !== code) sd.heraldFor![k] = u.uid;
   log(g, `${sideName(side)}: {0} nel ${zoneName(pend.zone)}.`, [u], side);
   const here = `${sideName(side)}: ${c.name} nel ${zoneName(pend.zone)}`;
   frame(g, here);
   emit(g, { type: 'arrived', unit: u, zone: u.zone, side, played: true });
   frameIfChanged(g, here);
-  if (pend.hc.brandBy?.length) brandTriggered(g, u, pend.hc.brandBy);
+  if (!unseen && pend.hc.brandBy?.length) brandTriggered(g, u, pend.hc.brandBy);
   if (!silenceArrive) {
     if (!postponed && inPlay(g, u)) triggerArrive(g, u);
     for (const n of waits)
@@ -879,7 +895,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
     } else if (mode === 'give_source' && srcIn) changePresence(g, src!, m.amount ?? 0, src!.side);
     else if (mode === 'deck_swap') swapWithDeck(g, u.side, u, 'random');
   }
-  sd.lastPlayed = code;
+  if (!unseen) sd.lastPlayed = code;
   // «I primi N personaggi che peschi»: quando li hai giocati tutti si uniscono.
   if (pend.hc.tag) tagPlayed(g, side, pend.hc.tag, u);
   frameIfChanged(g, here);
@@ -910,17 +926,32 @@ function activateUnit(g: G, side: Side, uid: number) {
   frameIfChanged(g, `${sideName(side)} attiva ${u.name}`);
 }
 
+/** Gli Obiettivi in più, presi con il testo di altre carte: ognuno vale una volta per quella carta in gioco. */
+function extraObjectives(g: G, u: Unit) {
+  const list = inPlay(g, u) ? fxOf(g, u)?.moreObjectives : undefined;
+  list?.forEach((ob, i) => {
+    const key = `xo${i}`;
+    if (u.data[key] || !inPlay(g, u) || !ob.done(g, u.side, u.code!, u)) return;
+    u.data[key] = 1;
+    log(g, `${sideName(u.side)} completa un altro obiettivo di {0}!`, [u], u.side);
+    if (g.rt.frames) frameIfChanged(g, g.rt.ctx ?? '');
+    ob.reward(g, u.side, u.code!, u);
+    frame(g, `${sideName(u.side)} completa un altro obiettivo di ${u.name}`);
+  });
+}
+
 function checkObjectives(g: G) {
   const s = g.s;
   for (const side of [0, 1] as Side[]) {
     const sd = s.sides[side];
-    const entries: { code: string; unit: Unit | null }[] = [
-      ...sd.hand.map((h) => ({ code: h.code, unit: null })),
+    const entries: { code: string; unit: Unit | null; hc?: HandCard }[] = [
+      ...sd.hand.map((h) => ({ code: h.code, unit: null, hc: h })),
       ...s.units.filter((u) => u.side === side && u.code).map((u) => ({ code: u.code!, unit: u })),
     ];
-    for (const { code, unit } of entries) {
+    for (const { code, unit, hc } of entries) {
+      if (unit) extraObjectives(g, unit);
       if (sd.objDone.includes(code)) continue;
-      const fx = unit ? fxOf(g, unit) : fxCode(g, code);
+      const fx = unit ? fxOf(g, unit) : hc?.extra ? handFx(g, hc) : fxCode(g, code);
       if (!fx?.objective) continue;
       if (unit && !inPlay(g, unit)) continue;
       if (!fx.objective.done(g, side, code, unit)) continue;
@@ -988,6 +1019,8 @@ export function resolveTurn(
 
   // Le carte giocate lasciano la mano e restano coperte fino allo svelamento.
   const pending: [Pending[], Pending[]] = [[], []];
+  // Da qui gli effetti possono colpire anche le carte giocate e non ancora svelate.
+  g.rt.pending = pending;
   for (const side of [0, 1] as Side[]) {
     const sd = s.sides[side];
     let spent = 0;
@@ -996,7 +1029,7 @@ export function resolveTurn(
       const i = sd.hand.findIndex((h) => h.hid === p.hid);
       const hc = sd.hand[i];
       const cost = playCost(g, side, hc, p.zone, before);
-      before.push({ code: hc.code, zone: p.zone });
+      before.push({ code: hc.code, zone: p.zone, created: hc.created });
       spent += cost;
       pending[side].push({ hc, zone: p.zone, cost });
     }
@@ -1007,7 +1040,7 @@ export function resolveTurn(
     }
     sd.spent = spent;
     sd.leftover = Math.max(0, sd.charge - spent);
-    sd.playedZones = pending[side].map((p) => p.zone);
+    sd.playedZones = pending[side].filter((p) => !handUntouchable(g, side, p.hc)).map((p) => p.zone);
   }
 
   // Chi si svela per primo.
@@ -1029,8 +1062,9 @@ export function resolveTurn(
   for (const side of [first, first === 0 ? 1 : 0] as Side[]) {
     for (const m of moves[side]) moveByPlayer(g, side, m);
     for (const uid of acts[side]) activateUnit(g, side, uid);
-    for (const p of pending[side]) revealCard(g, side, p);
+    while (pending[side].length > 0) revealCard(g, side, pending[side].shift()!);
   }
+  delete g.rt.pending;
 
   // A fine turno, dalla più vecchia; poi le carte in mano e nel mazzo.
   if (g.rt.frames) g.rt.ctx = 'Fine del turno';
@@ -1042,7 +1076,7 @@ export function resolveTurn(
   // Poi i «Ritardo (N)» che finiscono in questo turno.
   runDelays(g);
   for (let z = 0; z < CONFIG.zones; z++) {
-    threatFx(g, z)?.endTurn?.(g, z);
+    asThreat(g, () => threatFx(g, z)?.endTurn?.(g, z));
     frameIfChanged(g, `${W.threat} nel ${zoneName(z)}: ${s.threats[z].name}`);
   }
   deliverHidden(g, { type: 'turn_end' });
