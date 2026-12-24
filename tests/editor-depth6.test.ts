@@ -223,9 +223,9 @@ describe('quarto effetto', () => {
     expect(presOf(g, 'F4')).toBe(5);
   });
 
-  it('nel catalogo: 6 Eventi e 3 carte con 4 effetti, tutti validi', () => {
+  it('nel catalogo: 10 Eventi e 3 carte con 4 effetti, tutti validi', () => {
     const events = CARDS.filter((c) => c.kind === 'event');
-    expect(events.map((c) => c.code).sort()).toEqual(['B49', 'B50', 'C48', 'C49', 'V49', 'V50']);
+    expect(events.map((c) => c.code).sort()).toEqual(['B114', 'B49', 'B50', 'C108', 'C109', 'C48', 'C49', 'V115', 'V49', 'V50']);
     for (const c of events) {
       expect(c.presence, c.code).toBe(0);
       expect(validateEffects(c.effects, 'event'), c.code).toBeNull();

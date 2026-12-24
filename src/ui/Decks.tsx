@@ -36,7 +36,7 @@ export function CardBrowser({ cards, picked, onPick, mine = NONE }: { cards: Car
       return t;
     };
     return cards
-      .filter((c) => (!onlyMine || mineSet.has(c.code)) && (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || familyOf(c.stats) === fam) && (cost < 0 || c.cost === cost))
+      .filter((c) => (!onlyMine || mineSet.has(c.code)) && (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || familyOf(c.stats) === fam) && (cost < 0 || (cost === 6 ? c.cost >= 6 : c.cost === cost)))
       .filter((c) => !needle || textOf(c).includes(needle))
       .sort((a, b) => a.rarity - b.rarity || a.cost - b.cost || a.name.localeCompare(b.name));
   }, [cards, rar, fac, fam, cost, query, onlyMine, mineSet, searchText]);
@@ -49,7 +49,7 @@ export function CardBrowser({ cards, picked, onPick, mine = NONE }: { cards: Car
           <option value={-1}>Ogni Costo</option>
           {[0, 1, 2, 3, 4, 5, 6].map((c) => (
             <option key={c} value={c}>
-              Costo {c}
+              Costo {c === 6 ? '6 o più' : c}
             </option>
           ))}
         </select>

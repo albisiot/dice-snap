@@ -567,6 +567,7 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'endturn', label: 'con un effetto «A fine turno»' },
   { v: 'discard_fx', label: 'con un effetto «Allo scarto»' },
   { v: 'activate', label: 'con un effetto «Attiva»' },
+  { v: 'quick', label: 'con un effetto «appena pescata»' },
   { v: 'has_fx', label: 'con un effetto (di qualsiasi tipo)' },
   { v: 'no_fx', label: 'senza effetto (pedine comprese)' },
   { v: 'created', label: 'create (pedine comprese)' },
@@ -583,14 +584,15 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'affine', label: `con affinità (con l'${W.threat} del loro rione)` },
   { v: 'plain', label: `senza affinità (con l'${W.threat} del loro rione)` },
   { v: 'named', label: 'con il nome di una carta precisa (scegli sotto)' },
+  { v: 'not_named', label: 'con un nome diverso da una carta precisa (scegli sotto)' },
   { v: 'team_of', label: 'della squadra di una carta precisa (scegli sotto)' },
 ];
 /** «prima», «seconda»…: l'ordinale femminile di N. */
 export const ordinalF = (n: number): string => ['prima', 'seconda', 'terza', 'quarta', 'quinta', 'sesta', 'settima', 'ottava'][n - 1] ?? `${n}ª`;
 /** I filtri che usano il numero N. */
 export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'cost_pair', 'pres_le', 'pres_ge', 'play_nth'];
-/** I filtri che indicano una carta precisa: nel motore diventano «named@C01», «team_of@C01». */
-export const CARD_FILTERS = ['named', 'team_of'];
+/** I filtri che indicano una carta precisa: nel motore diventano «named@C01», «not_named@C01», «team_of@C01». */
+export const CARD_FILTERS = ['named', 'not_named', 'team_of'];
 /** Il nome di una carta nei testi («Roccia»): lo imposta templates.ts, che conosce anche le carte create. */
 export const NAMES = { of: (code: string) => `«${code}»` };
 /** La squadra di una carta, scritta sempre allo stesso modo; '' se non ne ha. */
@@ -606,6 +608,8 @@ function byCard(g: G, code: string | undefined, kind: string): boolean | undefin
   switch (kind.slice(0, at)) {
     case 'named':
       return !!code && code === ref;
+    case 'not_named':
+      return code !== ref;
     case 'team_of': {
       const t = teamOf(g, ref);
       return !!t && teamOf(g, code) === t;
@@ -613,6 +617,11 @@ function byCard(g: G, code: string | undefined, kind: string): boolean | undefin
   }
   return false;
 }
+/** Le condizioni «se l'hai appena pescata»: una carta che ne usa una passa il filtro «quick». */
+const FRESH_CONDS = ['drawn_now', 'drawn_fresh', 'was_fresh'];
+const isQuick = (g: G, code: string | null | undefined): boolean =>
+  !!code && !!g.db.cards[code]?.effects.some((e) => ['cond', 'cond2', 'xc'].some((k) => FRESH_CONDS.includes(String(e.params[k] ?? ''))));
+
 /** Filtri che confrontano con questa carta (solo per i bersagli e le carte degli inneschi). */
 export const SELF_FILTERS: Opt[] = [
   { v: 'weaker_self', label: `con meno ${W.pres} di questa carta` },
@@ -656,6 +665,8 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return 'con un effetto «Allo scarto»';
     case 'activate':
       return 'con un effetto «Attiva»';
+    case 'quick':
+      return 'con un effetto «appena pescata»';
     case 'has_fx':
       return 'con un effetto';
     case 'movable':
@@ -700,6 +711,8 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return `con l'${W.pres} più bassa`;
     case 'named':
       return 'con il nome di una carta precisa';
+    case 'not_named':
+      return 'con un nome diverso da una carta precisa';
     case 'team_of':
       return 'della squadra di una carta precisa';
   }
@@ -707,6 +720,7 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
   if (at > 0) {
     const ref = NAMES.of(kind.slice(at + 1));
     if (kind.startsWith('named@')) return plural ? `che si chiamano ${ref}` : `che si chiama ${ref}`;
+    if (kind.startsWith('not_named@')) return plural ? `che non si chiamano ${ref}` : `che non si chiama ${ref}`;
     if (kind.startsWith('team_of@')) return `della stessa squadra di ${ref}`;
   }
   return '';
@@ -782,6 +796,8 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
     case 'discard_fx':
     case 'activate':
       return fxHas(fxOf(g, u), kind);
+    case 'quick':
+      return !u.silenced && isQuick(g, u.code);
     case 'has_fx':
       return !!u.code && !u.silenced && card(g, u.code).effects.some((e) => e.template !== 'none');
     case 'movable':
@@ -855,6 +871,8 @@ export function codePasses(g: G, code: string, kind: string, n: number): boolean
     case 'discard_fx':
     case 'activate':
       return fxHas(g.db.fx[code] ?? null, kind);
+    case 'quick':
+      return isQuick(g, code);
     case 'has_fx':
       return c.effects.some((e) => e.template !== 'none');
     case 'movable':
@@ -922,6 +940,7 @@ export const CONDITIONS: Opt[] = [
   { v: 'foe_leftover', label: `se all'avversario sono avanzati ${W.dice}` },
   { v: 'drawn_now', label: "se l'hai pescata in questo turno" },
   { v: 'drawn_fresh', label: "se l'hai giocata appena pescata (nel turno in cui l'hai pescata, o in quello dopo se l'hai pescata mentre il turno si risolveva)" },
+  { v: 'was_fresh', label: "se l'avevi giocata appena pescata (vale anche nei turni dopo)" },
   { v: 'arrived_last', label: 'se è arrivata nel turno prima' },
   { v: 'other_family', label: "se qui hai una carta di un'altra famiglia" },
   { v: 'leading_more', label: "se conduci più rioni dell'avversario" },
@@ -944,6 +963,7 @@ export const CONDITIONS: Opt[] = [
   { v: 'played_alone', label: 'se in questo turno hai giocato una sola carta' },
   { v: 'played_3', label: 'se in questo turno hai giocato almeno 3 carte' },
   { v: 'event_turn', label: 'se in questo turno hai giocato un Evento' },
+  { v: 'created_turn', label: 'se in questo turno hai giocato una carta creata' },
   { v: 'empty_zone', label: 'se hai un rione senza carte tue' },
   { v: 'both_full', label: 'se questo rione è pieno da entrambe le parti' },
   { v: 'herald_win', label: 'se stai vincendo il rione del tuo araldo (scelto con «Araldo»)' },
@@ -1194,6 +1214,11 @@ export function cond(g: G, self: Unit, key: string): boolean {
     case 'drawn_fresh':
       // Il primo turno in cui la si poteva giocare: quello della pesca, o il dopo se è arrivata in mano durante la risoluzione.
       return self.data.drawnTurn === s.turn || (!!self.data.lateDraw && self.data.drawnTurn === s.turn - 1);
+    case 'was_fresh': {
+      // Come sopra, ma guardando il turno in cui è stata giocata: resta vero finché la carta è in gioco.
+      const { played, drawnTurn, lateDraw } = self.data;
+      return played !== undefined && drawnTurn !== undefined && (drawnTurn === played || (!!lateDraw && drawnTurn === played - 1));
+    }
     case 'arrived_last':
       return s.units.includes(self) && self.arrivedTurn === s.turn - 1;
     case 'other_family': {
@@ -1255,6 +1280,8 @@ export function cond(g: G, self: Unit, key: string): boolean {
       return s.sides[mine].playedZones.length >= 3;
     case 'event_turn':
       return s.sides[mine].playedCodes.some((c) => g.db.cards[c]?.kind === 'event');
+    case 'created_turn':
+      return s.sides[mine].createdTurn === s.turn;
     case 'empty_zone':
       return Array.from({ length: CONFIG.zones }, (_, i) => i).some((i) => unitsIn(see, i, mine).length === 0);
     case 'both_full':

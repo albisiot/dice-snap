@@ -73,6 +73,7 @@ import {
   rolled,
   shuffleInPlace,
   swapWithDeck,
+  returnToDeck,
   returnToHand,
   seen,
   silence,
@@ -230,6 +231,8 @@ export function setExtraCards(cards: readonly { code: string; name: string }[]) 
 }
 /** Una carta che si può indicare per codice: del catalogo, o fra quelle create (o fra `known`, se indicato). */
 export const isCardCode = (code: string, known?: ReadonlySet<string>) => CARD_CODES.has(code) || (known ? known.has(code) : EXTRA_CARDS.has(code));
+/** «Mette carte create in un mazzo»: false se è questa stessa carta che torna nel mazzo. */
+const notThis = (p: P) => str(p, 'what') !== 'this';
 const DEFAULT_CARD = CARDS[0]?.code ?? '';
 const cardParam = (showIf: (p: P) => boolean): ParamDef => ({ key: 'code', label: 'Quale carta', type: 'card', def: DEFAULT_CARD, showIf });
 /** Nomi delle carte viste in una partita (anche create e poi cancellate): servono solo per i testi. */
@@ -274,11 +277,13 @@ const CODE_FILTER_KEYS = [
   'endturn',
   'discard_fx',
   'activate',
+  'quick',
   'has_fx',
   'movable',
   'no_fx',
   'created',
   'named',
+  'not_named',
   'team_of',
 ];
 const NEXT_FILTERS = TARGET_FILTERS.filter((f) => CODE_FILTER_KEYS.includes(f.v));
@@ -832,6 +837,7 @@ const D_ACTIONS: [string, string][] = [
   ['draw', 'peschi N carte'],
   ['create', 'N carte a caso in mano'],
   ['fill', 'riempie la tua mano di carte a caso'],
+  ['add_card', 'una carta precisa in mano (creata)'],
   ['foe_discard', "l'avversario scarta N carte a caso"],
   ['chain', 'scarti altre N carte con «Allo scarto»'],
   ['next_form', 'torna nella tua mano nella sua forma successiva'],
@@ -993,8 +999,9 @@ interface PileItem {
 /**
  * Le carte dei mucchi indicati che passano il filtro, dalla più vecchia alla più recente. In un mucchio solo conta
  * la posizione; con due mucchi conta il registro di quando ci sono finite (le copie uguali si equivalgono).
+ * skip: lascia fuori la carta con quel codice eliminata per ultima.
  */
-function pileItems(g: G, side: Side, from: string, keep: (code: string) => boolean): PileItem[] {
+function pileItems(g: G, side: Side, from: string, keep: (code: string) => boolean, skip = ''): PileItem[] {
   const owner = from === 'foe' ? other(side) : side;
   const sd = g.s.sides[owner];
   const gone = sd.gone ?? [];
@@ -1007,7 +1014,7 @@ function pileItems(g: G, side: Side, from: string, keep: (code: string) => boole
       const code = arr[i];
       const j = seenN.get(code) ?? 0;
       seenN.set(code, j + 1);
-      if (!keep(code)) continue;
+      if (!keep(code) || (skip === code && pile === 'eliminated' && j === 0)) continue;
       // La (j+1)-esima voce del registro con quel codice, contando dalla fine.
       let k = gone.length - 1;
       for (let left = j; k >= 0; k--) if (gone[k].c === code && left-- === 0) break;
@@ -1062,16 +1069,16 @@ function takePile(g: G, it: PileItem): boolean {
  * Prende le carte di un mucchio una per una con `one` (che dice se ci è riuscito). «A tua scelta» chiede ogni volta
  * fra le carte rimaste; le altre scelte si fermano solo quando non ci sono più carte.
  */
-function eachPile(g: G, self: Unit, p: P, from: string, keep: (code: string) => boolean, title: string, one: (g: G, self: Unit, it: PileItem) => boolean) {
+function eachPile(g: G, self: Unit, p: P, from: string, keep: (code: string) => boolean, title: string, one: (g: G, self: Unit, it: PileItem) => boolean, skip = '') {
   const side = self.side;
   const w = str(p, 'which') || 'last';
   const n = pileN(p);
   if (w !== 'choose') {
-    for (const it of pickPile(g, pileItems(g, side, from, keep), w, n)) one(g, self, it);
+    for (const it of pickPile(g, pileItems(g, side, from, keep, skip), w, n)) one(g, self, it);
     return;
   }
   for (let k = 0; k < n; k++) {
-    const items = pileItems(g, side, from, keep).reverse();
+    const items = pileItems(g, side, from, keep, skip).reverse();
     if (items.length === 0) return;
     const options = items.map((it) => ({ label: `${card(g, it.code).name} (Costo ${card(g, it.code).cost}, ${W.pres} ${card(g, it.code).presence})` }));
     const idx =
@@ -1440,7 +1447,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ...TARGETS_ANY_ONE,
           ...targetOpts(['foe_all_here', 'own_random_here', 'own_all_here', 'any_weakest_here', 'all_here']),
           ...targetOpts(['own_strongest_here', 'own_cheapest_here', 'own_first_here', 'own_last_here', 'own_weakest_else', 'own_strongest_else', 'own_random_else']),
-          ...targetOpts(['foe_all', 'all_any', 'foe_all_others', 'own_all_others', 'own_neighbors', 'foe_neighbors']),
+          ...targetOpts(['foe_all', 'all_any', 'foe_all_others', 'own_all_others', 'own_neighbors', 'foe_neighbors', 'self']),
         ],
         'foe_weakest_here',
       ),
@@ -2575,6 +2582,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           ['deck_costliest', 'la carta più costosa del tuo mazzo'],
           ['foe_deck_cheapest', "la carta più economica del mazzo dell'avversario"],
           ['foe_deck_random', "una carta a caso del mazzo dell'avversario"],
+          ['foe_deck_top', "la carta in cima al mazzo dell'avversario"],
           ['foe_hand_weak', `il personaggio con meno ${W.pres} nella mano dell'avversario`],
           ['foe_hand_strong', `il personaggio con più ${W.pres} nella mano dell'avversario`],
           ['foe_hand_random', "un personaggio a caso della mano dell'avversario"],
@@ -2608,6 +2616,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
                 deck_costliest: 'la carta più costosa del tuo mazzo',
                 foe_deck_cheapest: "la carta più economica del mazzo dell'avversario",
                 foe_deck_random: "una carta a caso del mazzo dell'avversario",
+                foe_deck_top: "la carta in cima al mazzo dell'avversario",
                 foe_hand_weak: `il personaggio con meno ${W.pres} nella mano dell'avversario`,
                 foe_hand_strong: `il personaggio con più ${W.pres} nella mano dell'avversario`,
                 foe_hand_random: "un personaggio a caso della mano dell'avversario",
@@ -2670,6 +2679,9 @@ const ACTION_TEMPLATES: TemplateDef[] = [
             if (fdeck.length) fromDeck(other(self.side), Math.floor(rand(g) * fdeck.length));
             break;
           }
+          case 'foe_deck_top':
+            fromDeck(other(self.side), 0);
+            break;
           case 'foe_hand_weak':
           case 'foe_hand_strong':
           case 'foe_hand_random': {
@@ -3969,7 +3981,8 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       en('what', 'Che cosa', o(D_ACTIONS.map(([k, l]) => [k, l] as [string, string]))),
       { ...en('who', 'A chi', o(D_OWN_TARGETS), 'own_random_any'), showIf: (p) => str(p, 'what') === 'give' },
       { ...en('foe', 'A chi', o(D_FOE_TARGETS), 'foe_random_any'), showIf: (p) => str(p, 'what') === 'take' },
-      { ...int('n', 'N', 1, 8, 2), showIf: (p) => !['fill', 'next_form'].includes(str(p, 'what')) },
+      cardParam((p) => str(p, 'what') === 'add_card'),
+      { ...int('n', 'N', 1, 8, 2), showIf: (p) => !['fill', 'next_form', 'add_card'].includes(str(p, 'what')) },
     ],
     text: (p) => {
       const n = num(p, 'n');
@@ -3989,6 +4002,8 @@ const OTHER_TEMPLATES: TemplateDef[] = [
           return `Aggiunge alla tua mano ${n === 1 ? 'una carta' : `${n} carte`} a caso della riserva.`;
         case 'fill':
           return 'Riempie la tua mano di carte a caso della riserva.';
+        case 'add_card':
+          return `Aggiunge alla tua mano ${cardName(str(p, 'code'))}.`;
         case 'foe_discard':
           return `L'avversario scarta ${n === 1 ? 'una carta' : `${n} carte`} a caso dalla mano.`;
         case 'chain':
@@ -4038,6 +4053,9 @@ const OTHER_TEMPLATES: TemplateDef[] = [
               }
               break;
             }
+            case 'add_card':
+              if (g.db.cards[str(p, 'code')]) addToHand(g, side, str(p, 'code'), { created: true });
+              break;
             case 'foe_discard':
               for (let k = 0; k < n; k++) {
                 const [hc] = pickHand(g, foe, 'random');
@@ -4214,6 +4232,7 @@ const COPY_SOURCES = targetOpts([
   'own_choose_any',
   'foe_choose_here',
   'own_last_played',
+  'own_costliest_any',
   'any_last_here',
   'event_unit',
 ]);
@@ -4442,24 +4461,25 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     label: `Ruba ${W.pres}`,
     params: [
       en('target', 'A chi', TARGETS_FOE, 'foe_strongest_here'),
-      int('amount', 'Quanta', 1, 6, 2),
+      en('how', 'Quanta', o([['n', 'N (scegli sotto)'], ['gained', `tutta l'${W.pres} guadagnata (oltre a quella scritta)`]]), 'n'),
+      { ...int('amount', 'N', 1, 6, 2), showIf: (p) => str(p, 'how') !== 'gained' },
       en('to', 'A chi la dà', targetOpts(['self', 'own_weakest_here', 'own_random_any', 'own_front', 'own_behind']), 'self'),
       COND(),
     ],
     text: (p) =>
       lead(
         p,
-        `ruba ${num(p, 'amount')} ${W.pres} ${a_(TL(p.target))} e ${str(p, 'to') === 'self' ? 'la tiene' : `la dà ${a_(TL(p.to))}`} (solo quella che toglie davvero).`,
+        `ruba ${str(p, 'how') === 'gained' ? `tutta l'${W.pres} guadagnata (oltre a quella scritta)` : `${num(p, 'amount')} ${W.pres}`} ${a_(TL(p.target))} e ${str(p, 'to') === 'self' ? 'la tiene' : `la dà ${a_(TL(p.to))}`} (solo quella che toglie davvero).`,
       ),
     act: (p) => (g, self, ev) => {
       if (!cond(g, self, str(p, 'cond'))) return;
-      const n = num(p, 'amount');
       forTargets(
         g,
         self,
         str(p, 'target'),
         ev,
         (g, s, t) => {
+          const n = str(p, 'how') === 'gained' ? gainedOf(g, t) : num(p, 'amount');
           // Si ruba solo l'Influenza che la carta ha davvero (sotto 0 non dà niente).
           const had = Math.max(0, presenceOf(g, t));
           const got = Math.min(had, -changePresence(g, t, -Math.min(n, had), s.side));
@@ -4891,10 +4911,13 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       ),
       { ...int('pres', 'N', 1, 8, 2), showIf: (p) => ['plus', 'set'].includes(str(p, 'pm')) },
       en('arrive', "«All'arrivo»", ARRIVE_OPTS),
+      { ...en('me', 'Questa stessa carta, se è stata eliminata', o([['yes', 'può tornare'], ['no', 'non può tornare']]), 'yes'), showIf: (p) => ['eliminated', 'both'].includes(str(p, 'from')) },
     ],
     text: (p) => {
       const from = str(p, 'from');
-      const { t, pl } = pileText(p, from);
+      const pile = pileText(p, from);
+      const pl = pile.pl;
+      const t = str(p, 'me') === 'no' && ['eliminated', 'both'].includes(from) ? `${pile.t} (non questa)` : pile.t;
       const mods: string[] = [];
       const pm = str(p, 'pm');
       if (pm === 'plus') mods.push(`con +${num(p, 'pres')} ${W.pres}`);
@@ -4925,7 +4948,8 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
           gx.rt.reviveDepth = (gx.rt.reviveDepth ?? 1) - 1;
         }
       };
-      eachPile(g, self, p, str(p, 'from'), keep, 'quale carta riportare in gioco?', one);
+      const gone = str(p, 'me') === 'no' && !g.s.units.includes(self) ? (self.code ?? '') : '';
+      eachPile(g, self, p, str(p, 'from'), keep, 'quale carta riportare in gioco?', one, gone);
     },
   },
   {
@@ -5149,15 +5173,20 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: 'Mette carte create in un mazzo',
     params: [
-      en('what', 'Che cosa', o([['self', 'copie di questa carta'], ['pool', 'carte a caso della riserva'], ['card', 'una carta precisa']])),
+      en(
+        'what',
+        'Che cosa',
+        o([['self', 'copie di questa carta'], ['this', 'questa stessa carta (lascia il gioco)'], ['pool', 'carte a caso della riserva'], ['card', 'una carta precisa']]),
+      ),
       cardParam((p) => str(p, 'what') === 'card'),
-      int('n', 'Quante', 1, 6, 1),
-      en('side', 'In quale mazzo', o([['own', 'nel tuo'], ['foe', "in quello dell'avversario"], ['zone_losers', 'per ogni rione, in quello di chi lo sta perdendo']])),
-      en('where', 'Dove', o([['shuffle', 'mescolate'], ['top', 'in cima'], ['bottom', 'in fondo']])),
-      int('pm', `${W.pres} in più (o in meno)`, -2, 4, 0),
-      int('cm', 'Modifica al Costo', -2, 2, 0),
+      { ...int('n', 'Quante', 1, 6, 1), showIf: notThis },
+      { ...en('side', 'In quale mazzo', o([['own', 'nel tuo'], ['foe', "in quello dell'avversario"], ['zone_losers', 'per ogni rione, in quello di chi lo sta perdendo']])), showIf: notThis },
+      { ...en('where', 'Dove', o([['shuffle', 'mescolate'], ['top', 'in cima'], ['bottom', 'in fondo']])), showIf: notThis },
+      { ...int('pm', `${W.pres} in più (o in meno)`, -2, 4, 0), showIf: notThis },
+      { ...int('cm', 'Modifica al Costo', -2, 2, 0), showIf: notThis },
     ],
     text: (p) => {
+      if (!notThis(p)) return 'Questa carta torna nel tuo mazzo, in un punto a caso.';
       const n = num(p, 'n');
       const mods = [num(p, 'pm') ? `${signed(num(p, 'pm'))} ${W.pres}` : '', num(p, 'cm') ? `Costo ${signed(num(p, 'cm'))}` : ''].filter(Boolean).join(' e ');
       const what0 =
@@ -5178,6 +5207,10 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
       return { shuffle: `Mescola ${what} ${deck}.`, top: `Mette ${what} in cima ${deckOf}.`, bottom: `Mette ${what} in fondo ${deckOf}.` }[str(p, 'where')]!;
     },
     act: (p) => (g, self) => {
+      if (!notThis(p)) {
+        if (self.code && returnToDeck(g, self, self.side)) noteTouched(g, self.side, self.code);
+        return;
+      }
       const where = str(p, 'where') as 'shuffle' | 'top' | 'bottom';
       const put = (side: Side) => {
         for (let i = 0; i < num(p, 'n'); i++) {
@@ -6442,7 +6475,7 @@ const X_CONDS = CONDITIONS.filter(
     c.v === 'always' ||
     HAND_CONDS.includes(c.v) ||
     c.v.startsWith('only_turn_') ||
-    ['leftover', 'foe_leftover', 'spent_all', 'played_alone', 'played_2', 'played_3', 'event_turn', 'herald_win'].includes(c.v),
+    ['leftover', 'foe_leftover', 'spent_all', 'played_alone', 'played_2', 'played_3', 'event_turn', 'created_turn', 'herald_win'].includes(c.v),
 );
 
 function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' | 'deck', ev: Ev, hc?: HandCard, index?: number): boolean {
@@ -7413,7 +7446,7 @@ const NEW_TEMPLATES: TemplateDef[] = [
       en(
         'target',
         'Fra quali',
-        targetOpts(['any_choose_any', 'any_choose_here', 'own_choose_any', 'own_choose_here', 'foe_choose_any', 'foe_choose_here', 'any_random_here', 'own_random_any', 'own_random_here', 'foe_random_any', 'foe_random_here']),
+        targetOpts(['any_choose_any', 'any_choose_here', 'own_choose_any', 'own_choose_here', 'foe_choose_any', 'foe_choose_here', 'any_random_here', 'own_random_any', 'own_random_here', 'own_costliest_any', 'foe_random_any', 'foe_random_here', 'foe_costliest_here']),
         'any_choose_any',
       ),
     ],
@@ -7675,6 +7708,7 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
 const AMT_OF: [string, string][] = [
   ['n', 'un numero fisso (N)'],
   ['self', `l'${W.pres} di questa carta`],
+  ['gained', `l'${W.pres} guadagnata da questa carta (oltre a quella scritta)`],
   ['event', `l'${W.pres} della carta che fa scattare l'effetto`],
   ['prev', `l'${W.pres} delle carte colpite dall'effetto prima`],
   ['prev_elim', `l'${W.pres} delle carte eliminate dall'effetto prima`],
@@ -7687,6 +7721,7 @@ const AMT_OF: [string, string][] = [
 ];
 const AMT_TEXT: Record<string, string> = {
   self: `l'${W.pres} di questa carta`,
+  gained: `l'${W.pres} guadagnata da questa carta (oltre a quella scritta)`,
   event: `l'${W.pres} di quella carta`,
   prev: `l'${W.pres} totale delle carte colpite`,
   prev_elim: `l'${W.pres} totale delle carte eliminate`,
@@ -7698,6 +7733,8 @@ const AMT_TEXT: Record<string, string> = {
 };
 /** Il parametro che diventa «X» in ogni modello che può usare l'Influenza di una carta. */
 const AMT_KEYS: Record<string, string> = { give: 'amount', take: 'amount', tokens: 'pres', hand_boost: 'amount', return_own: 'pres', deck_buff: 'n' };
+/** L'Influenza guadagnata da una carta, in mano o in gioco: tutta quella oltre la scritta (senza «Sempre» né affinità). */
+const gainedOf = (g: G, u: Unit): number => Math.max(0, u.base + u.bonus - (u.code ? card(g, u.code).presence : u.base));
 /** Quanto vale X: l'Influenza della carta indicata (mai sotto 0). */
 export function amountOf(g: G, self: Unit, ev: Ev | undefined, src: string): number {
   const live = (uid: number | undefined) => (uid === undefined ? undefined : findUnit(g, uid));
@@ -7712,6 +7749,8 @@ export function amountOf(g: G, self: Unit, ev: Ev | undefined, src: string): num
       return Math.max(0, ev?.amount ?? 0);
     case 'self':
       return Math.max(0, g.s.units.includes(self) ? presenceOf(g, self) : self.base + self.bonus);
+    case 'gained':
+      return gainedOf(g, self);
     case 'event': {
       const u = live(ev?.unit?.uid);
       if (u) return Math.max(0, presenceOf(g, u));

@@ -11,7 +11,7 @@ in corso restano salvati sul dispositivo (localStorage).
 ## Cosa c'è
 
 - **Partita contro il bot** in tre livelli (Facile, Normale, Difficile), pensata per il telefono.
-- **Mazzi**: catalogo libero di 306 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
+- **Mazzi**: catalogo libero di 365 carte (3 bande × 5 rarità), 12 carte diverse per mazzo, con un mazzo pronto.
 - **Carte**: tutto il catalogo con filtri e scheda completa.
 - **Come si gioca**: regole, momenti degli effetti con i loro colori, parole chiave.
 - **Giocate obbligate e segni sulla mano**: certi effetti fanno giocare il caso al posto dell'avversario, lo obbligano
@@ -251,6 +251,11 @@ in corso restano salvati sul dispositivo (localStorage).
   «Cambia un Imprevisto» del rione a sinistra, al centro o a destra. Due Imprevisti speciali, Vesuvio (dopo il turno 5
   non si può abbandonare) e Rovine (nessuna regola né abilità), non escono mai a caso: li porta solo l'effetto di una carta.
   In `tests/exact-cards.data.ts` ci sono 30 carte personalizzate che usano gli effetti di questi due punti.
+- **Le 58 carte personalizzate** sono nel catalogo (C103–C121, B103–B122, V103–V122; V113 è il testo che V112 dà alla
+  carta a cui si unisce), provate in `tests/excel-cards.test.ts`. Con loro sono arrivate altre scelte nell'EDITOR: condizioni
+  «se l'avevi giocata appena pescata (vale anche nei turni dopo)» e «se in questo turno hai giocato una carta creata»; filtri
+  «con un effetto «appena pescata»» e «che non si chiama…»; rubare solo l'Influenza guadagnata, o darla ad altre carte; questa
+  carta che torna nel mazzo; mettere in gioco la carta in cima al mazzo dell'avversario; una carta precisa in mano allo scarto.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
 - **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,

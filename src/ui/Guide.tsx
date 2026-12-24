@@ -592,7 +592,8 @@ export function Guide({ compact }: { compact?: boolean }) {
           </li>
           <li>
             <b>Pesca, mazzo e ordine delle giocate</b>: la condizione «se l'hai giocata appena pescata» vale nel turno in cui la peschi, o in quello
-            dopo se è arrivata in mano mentre il turno si risolveva; «Costa N a una condizione» può anche far costare N in meno. «Per ogni…» può
+            dopo se è arrivata in mano mentre il turno si risolveva; «se l'avevi giocata appena pescata» vale invece anche nei turni dopo, finché la
+            carta è in gioco. «Costa N a una condizione» può anche far costare N in meno. «Per ogni…» può
             contare le carte del mazzo, o del mazzo iniziale com'era a inizio partita, con un filtro. Il filtro «giocata per N-esima in questo turno»
             colpisce per esempio la seconda carta che giochi; «Quando una tua carta viene spostata» scatta anche per questa carta. «Più (o meno)
             {W.pres} a una condizione» può dare il doppio della sua {W.pres}; c'è la condizione «se è arrivata nel turno prima». «Obbliga le giocate

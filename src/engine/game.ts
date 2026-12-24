@@ -766,6 +766,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
     // Un Evento: niente segni «la prossima carta» (valgono per i personaggi), niente posto occupato.
     if (pend.hc.created) {
       sd.createdPlayed++;
+      sd.createdTurn = s.turn;
       sd.createdCost = (sd.createdCost ?? 0) + c.cost;
     }
     sd.playedTotal = (sd.playedTotal ?? 0) + 1;
@@ -798,6 +799,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
   if (!unseen) {
     if (pend.hc.created) {
       sd.createdPlayed++;
+      sd.createdTurn = s.turn;
       sd.createdCost = (sd.createdCost ?? 0) + c.cost;
     }
     sd.playedTotal = (sd.playedTotal ?? 0) + 1;

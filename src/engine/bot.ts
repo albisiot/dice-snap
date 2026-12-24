@@ -332,6 +332,8 @@ export function botDeckFor(db: Db, playerDeck: string[], seed: number): string[]
   const rnd = makeRng(hashSeed(seed, 'deck'));
   const byRarity = new Map<Rarity, string[]>();
   for (const code of Object.keys(db.cards)) {
+    // Una carta che costa più dei Dadi dell'ultimo turno il bot non la giocherebbe mai.
+    if (db.cards[code].cost > CONFIG.turns) continue;
     const r = db.cards[code].rarity;
     if (!byRarity.has(r)) byRarity.set(r, []);
     byRarity.get(r)!.push(code);

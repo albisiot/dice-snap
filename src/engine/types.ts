@@ -310,6 +310,8 @@ export interface SideState {
   fills?: number;
   /** Carte create che hai giocato in questa partita. */
   createdPlayed: number;
+  /** L'ultimo turno in cui hai giocato una carta creata. */
+  createdTurn?: number;
   /** Per gli obiettivi: carte giocate dalla mano in tutta la partita, quelle con un «All'arrivo», Costo totale delle carte create giocate. */
   playedTotal?: number;
   playedArrive?: number;

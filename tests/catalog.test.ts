@@ -8,13 +8,13 @@ import { newMatch, replay, tryResolve, botPlan } from '../src/engine/match';
 import { playMatch } from '../src/engine/sim';
 import { ABILITIES } from '../src/engine/types';
 
-const BANDS: Record<number, [number, number]> = { 1: [1, 3], 2: [1, 4], 3: [1, 4], 4: [2, 5], 5: [3, 5] };
+const BANDS: Record<number, [number, number]> = { 1: [0, 3], 2: [0, 4], 3: [0, 4], 4: [2, 5], 5: [3, 8] };
 
 describe('catalogo', () => {
-  it('306 carte, almeno 12 per rarità, codici e nomi unici', () => {
-    expect(CARDS.length).toBe(306);
-    expect(new Set(CARDS.map((c) => c.code)).size).toBe(306);
-    expect(new Set(CARDS.map((c) => c.name)).size).toBe(306);
+  it('365 carte, almeno 12 per rarità, codici e nomi unici', () => {
+    expect(CARDS.length).toBe(365);
+    expect(new Set(CARDS.map((c) => c.code)).size).toBe(365);
+    expect(new Set(CARDS.map((c) => c.name)).size).toBe(365);
     for (let r = 1; r <= 5; r++) expect(CARDS.filter((c) => c.rarity === r).length).toBeGreaterThanOrEqual(12);
   });
   it('ogni carta ha effetti validi, testo leggibile e Costo nella fascia della sua rarità', () => {
@@ -30,13 +30,14 @@ describe('catalogo', () => {
       }
     }
   });
-  it('nessun effetto identico due volte nella stessa fazione', () => {
-    const seen = new Set<string>();
+  it('nessun effetto identico su due carte della stessa fazione', () => {
+    const seen = new Map<string, string>();
     for (const c of CARDS) {
       for (const eff of c.effects) {
         const key = `${c.faction}|${JSON.stringify(eff)}`;
-        expect(seen.has(key), `${c.code} ripete un effetto`).toBe(false);
-        seen.add(key);
+        // La stessa carta può ripeterlo (per esempio lo stesso seguito dopo due effetti diversi).
+        expect(seen.get(key) ?? c.code, `${c.code} ripete un effetto`).toBe(c.code);
+        seen.set(key, c.code);
       }
     }
   });
