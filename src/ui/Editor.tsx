@@ -1,5 +1,5 @@
 // EDITOR: per ogni carta, Costo, Influenza e fino a 6 effetti scelti da una lista di modelli;
-// in più si creano carte nuove (nome, banda, rarità, abilità e storia compresi).
+// in più si creano carte nuove (nome, banda, rarità, famiglia, talenti e storia compresi).
 // Ogni modello ha parametri con limiti e genera da solo il testo. Il motore ricontrolla tutto:
 // un valore fuori limite viene rifiutato e la carta tiene il suo effetto.
 import { useMemo, useRef, useState } from 'react';
@@ -10,9 +10,8 @@ import { EVENT_ARRIVE, EVENT_MOMENTS, LIMIT_MOMENTS, LINKS, MAX_DELAY, canDelay,
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
 import { DRAW_ACTIONS, GS_ACTIONS, GS_PLACE, MOMENTS, TEMPLATE_LIST, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
-import { familyOf } from '../engine/core';
 import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
-import { FAMILIES, FAMILY_ABILITIES, type CardDef, type EffectSpec, type Faction, type Rarity, type Stats, type Threat } from '../engine/types';
+import { FAMILIES, FAMILY_ABILITIES, type Ability, type CardDef, type EffectSpec, type Faction, type Family, type Rarity, type Threat } from '../engine/types';
 import { BigCard, Die, Emblem, RARITY_COLOR, revealEditorForm } from './common';
 import type { ShareRequest } from './ShareDialogs';
 import { ThreatEditor } from './ThreatEditor';
@@ -216,7 +215,7 @@ export function Editor({
     setMsg(
       from
         ? `Creata «${card.name}», copia di «${from.name}»: ora è una carta tua, cambiala come vuoi e salva.`
-        : `Creata «${card.name}»: scegli nome, banda, rarità, abilità, numeri ed effetti, poi salva.`,
+        : `Creata «${card.name}»: scegli nome, banda, rarità, famiglia, talenti, numeri ed effetti, poi salva.`,
     );
   }
 
@@ -318,7 +317,7 @@ export function Editor({
         {tab === 'threats' ? (
           <>
             <p className="muted small" style={{ margin: 0 }}>
-              Ogni {W.threat} chiede alcune abilità (le carte adatte prendono l'affinità) e può avere fino a {MAX_THREAT_EFFECTS} regole per il suo {W.zone}. Le
+              Ogni {W.threat} chiede alcuni talenti (le carte che li hanno prendono l'affinità) e può avere fino a {MAX_THREAT_EFFECTS} regole per il suo {W.zone}. Le
               modifiche si salvano in questo browser e valgono per le partite nuove. Per mandarle a un amico usa «Condividi».
             </p>
             <div className="row wrap" style={{ gap: 8 }}>
@@ -511,7 +510,10 @@ function CardForm({
   const [epithet, setEpithet] = useState(card.epithet);
   const [faction, setFaction] = useState<Faction>(card.faction);
   const [rarity, setRarity] = useState<Rarity>(card.rarity);
-  const [stats, setStats] = useState<Stats>({ ...card.stats });
+  const [family, setFamily] = useState<Family>(card.family);
+  const [talents, setTalents] = useState<Ability[]>(card.talents);
+  // Un talento scelto va in fondo: il primo resta il principale.
+  const toggleTalent = (a: Ability) => setTalents(talents.includes(a) ? talents.filter((x) => x !== a) : [...talents, a]);
   const [lore, setLore] = useState(card.lore);
   const [team, setTeam] = useState(card.team ?? '');
   const [next, setNext] = useState(card.next ?? '');
@@ -528,7 +530,7 @@ function CardForm({
   const pres = isEvent ? 0 : presence;
   const { kind: _k, team: _t, next: _n, ...plain } = card;
   const teamPart = { ...(teamV ? { team: teamV } : {}), ...(next ? { next } : {}) };
-  const identity = isCustom ? { name: name.trim(), epithet: epithet.trim(), faction, rarity, stats, lore: lore.trim() } : {};
+  const identity = isCustom ? { name: name.trim(), epithet: epithet.trim(), faction, rarity, family, talents, lore: lore.trim() } : {};
   const preview: CardDef = isEvent
     ? { ...plain, ...identity, ...teamPart, kind: 'event', cost, presence: 0, effects: specs }
     : { ...plain, ...identity, ...teamPart, cost, presence, effects: specs };
@@ -653,23 +655,36 @@ function CardForm({
                 ))}
               </select>
             </label>
-          </div>
-          <div className="small muted">
-            Abilità (1–10). Famiglia: <b>{FAMILY_NAMES[familyOf(stats)]}</b>, quella con la somma più alta. Un Imprevisto dà +{CONFIG.affinity.perAbility}{' '}
-            {W.pres} per ogni abilità che chiede in cui la carta ha {CONFIG.affinity.min} o più (al massimo +{CONFIG.affinity.max}).
-          </div>
-          <div className="stats-edit">
-            {FAMILIES.map((f) => (
-              <div key={f} className="stats-fam">
-                <b className="small">{FAMILY_NAMES[f]}</b>
-                {FAMILY_ABILITIES[f].map((a) => (
-                  <label key={a} className="stat-row small">
-                    <span className="grow">{ABILITY_NAMES[a]}</span>
-                    <input type="number" min={1} max={10} value={stats[a]} onChange={(e) => setStats({ ...stats, [a]: Number(e.target.value) })} />
-                  </label>
+            <label className="field">
+              <span>Famiglia (etichetta e filtro)</span>
+              <select value={family} onChange={(e) => setFamily(e.target.value as Family)}>
+                {FAMILIES.map((f) => (
+                  <option key={f} value={f}>
+                    {FAMILY_NAMES[f]}
+                  </option>
                 ))}
-              </div>
-            ))}
+              </select>
+            </label>
+          </div>
+          <div>
+            <b>Talenti</b>{' '}
+            <span className="muted small">
+              (quanti vuoi, anche nessuno: +{CONFIG.affinity.perTalent} {W.pres} per ognuno che l'{W.threat} del suo {W.zone} chiede, fino a +{CONFIG.affinity.max})
+            </span>
+            <div className="talent-pick">
+              {FAMILIES.map((f) => (
+                <div key={f} className="talent-fam">
+                  <div className="muted small">{FAMILY_NAMES[f]}</div>
+                  {FAMILY_ABILITIES[f].map((a) => (
+                    <label key={a} className="row small">
+                      <input type="checkbox" checked={talents.includes(a)} onChange={() => toggleTalent(a)} />
+                      {ABILITY_NAMES[a]}
+                    </label>
+                  ))}
+                </div>
+              ))}
+            </div>
+            {talents.length > 1 && <span className="muted small">Il primo talento (lo usano alcuni effetti) è {ABILITY_NAMES[talents[0]]}.</span>}
           </div>
           <label className="field">
             <span>Storia (facoltativa, fino a {CUSTOM_LIMITS.lore} lettere)</span>

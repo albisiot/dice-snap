@@ -231,8 +231,9 @@ in corso restano salvati sul dispositivo (localStorage).
   5 o 6»), pari o dispari, una volta per ogni punto; «Altrimenti» vale se non è scattata nessuna fascia. Inneschi «Quando
   lanci un dado» (anche solo con 6 o con 1) e «Quando l'avversario lancia un dado». Durante lo svelamento il risultato
   si vede sulla carta. Il bot non prevede il lancio: prova più facce e fa la media.
-- **Affinità e abilità negli effetti**: cambiare un'abilità di una carta in gioco, o tutte quelle chieste dall'Imprevisto;
-  cambiare le abilità chieste da un Imprevisto; affinità che vale doppio o non conta; filtri «con/senza affinità»,
+- **Affinità e talenti**: ogni carta ha una famiglia e può avere dei talenti (fra 12: Forza, Velocità, Magia…); un Imprevisto chiede
+  da 1 a 3 talenti e dà +1 Influenza per ognuno che la carta ha, fino a +3. Negli effetti: dare o togliere un talento a una
+  carta in gioco, o tutti quelli chiesti dall'Imprevisto; cambiare i talenti chiesti da un Imprevisto; affinità che vale doppio o non conta; filtri «con/senza affinità»,
   condizioni, conteggio dei punti di affinità; inneschi «Quando si scopre un Imprevisto» (o quello di questo rione).
 - **GIGANTE, rigenerarsi, abilità ottenute**: «GIGANTE» (la carta occupa due posti, una linea intera) e «Fa diventare
   GIGANTE» una carta in gioco (anche con Influenza ed effetto raddoppiati e l'«All'arrivo» rifatto); «Elimina una carta non
@@ -249,7 +250,7 @@ in corso restano salvati sul dispositivo (localStorage).
   carta torna in mano o si rigenera; conteggio degli effetti «Attiva» usati nella partita; meta «N carte avversarie
   contrassegnate» e ricompensa «aggiunge qui una carta precisa»; «Lascia il mazzo e torna in gioco dopo un compito»;
   «Cambia un Imprevisto» del rione a sinistra, al centro o a destra. Due Imprevisti speciali, Vesuvio (dopo il turno 5
-  non si può abbandonare) e Rovine (nessuna regola né abilità), non escono mai a caso: li porta solo l'effetto di una carta.
+  non si può abbandonare) e Rovine (nessuna regola né talenti), non escono mai a caso: li porta solo l'effetto di una carta.
   In `tests/exact-cards.data.ts` ci sono 30 carte personalizzate che usano gli effetti di questi due punti.
 - **Le 58 carte personalizzate** sono nel catalogo (C103–C121, B103–B122, V103–V122; V113 è il testo che V112 dà alla
   carta a cui si unisce), provate in `tests/excel-cards.test.ts`. Con loro sono arrivate altre scelte nell'EDITOR: condizioni
@@ -258,7 +259,7 @@ in corso restano salvati sul dispositivo (localStorage).
   carta che torna nel mazzo; mettere in gioco la carta in cima al mazzo dell'avversario; una carta precisa in mano allo scarto.
 - **EDITOR**: per ogni carta il tipo (personaggio o Evento), Costo, Influenza e fino a 6 effetti scelti da una lista di modelli con parametri;
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati.
-- **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, 12 abilità,
+- **Carte create**: «+ Nuova carta» nell'EDITOR crea una carta da zero (nome, soprannome, banda, rarità, famiglia, talenti,
   storia, Costo, Influenza, tipo, effetti); «Copia come nuova» parte da una carta esistente. Hanno codici propri
   (X00–X99, poi Y00…, mai uguali a quelli del catalogo), si usano nei mazzi e in partita come le altre, anche dal bot,
   e gli effetti «una carta precisa» possono indicarle. Si salvano nel browser (`alea.custom.v1`), si esportano in JSON
@@ -266,7 +267,7 @@ in corso restano salvati sul dispositivo (localStorage).
 - **Regole degli Imprevisti**: quasi ogni Imprevisto ha una regola per il suo rione, uguale per i due giocatori
   e attiva da quando si scopre (es. «Qui le carte con Costo 2 o meno hanno +1 Influenza», «Quando si scopre, ogni
   giocatore pesca una carta», «Le carte qui non possono essere spostate»). Nella scheda «Imprevisti» dell'EDITOR si
-  cambiano le abilità richieste (1–3) e le regole (fino a 2, fra 15 modelli in `src/engine/effects/threats.ts`); le
+  cambiano i talenti richiesti (1–3) e le regole (fino a 2, fra 15 modelli in `src/engine/effects/threats.ts`); le
   modifiche si salvano nel browser (`alea.threats.v1`), si esportano in JSON (`alea-imprevisti.json`) e viaggiano nei link.
 - **Vedere prima e ultimo turno per giocare**: «Vedi la giocata avversaria prima della tua» (nel prossimo turno o in
   ogni turno successivo): le carte che l'avversario giocherà compaiono già sul tabellone, tratteggiate, e il bot che ha
@@ -363,6 +364,9 @@ Le carte create restano del browser che le ha create (o di chi le riceve con un 
 non sostituiscono mai le tue: se il codice è occupato ne prendono uno libero (i mazzi e gli effetti che le
 indicano seguono il codice nuovo), se il nome è già usato prendono un numero. «Esporta le mie carte» ne salva
 una copia (`alea-carte-create.json`) che «Importa JSON» rilegge.
+
+Prima le carte avevano 12 abilità da 1 a 10, ma contavano solo quelle da 8 in su: oggi sono i talenti. Carte create, link,
+file e partite in corso di allora si convertono da soli quando si leggono (`src/data/legacy.ts`).
 
 Anche le modifiche agli Imprevisti restano nel browser. Per renderle ufficiali si cambiano direttamente in
 `src/data/threats.ts` (campo `effects`, con gli stessi modelli e parametri dell'EDITOR); il motore le ricontrolla

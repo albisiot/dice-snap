@@ -22,8 +22,8 @@ import {
   atRandom,
   canMoveInto,
   card,
-  bestAbility,
-  changeAbility,
+  mainTalent,
+  setTalent,
   changePresence,
   changeSide,
   computeBoard,
@@ -52,7 +52,6 @@ import {
   isUntouchable,
   handUntouchable,
   triggerArrive,
-  familyOf,
   findUnit,
   isEventCode,
   freeSlots,
@@ -2829,14 +2828,14 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
         const amount = amtOf === 'self' ? Math.max(0, baseOf(g, self)) : amtOf === 'count' ? num(p, 'amount') * count(g, self, str(p, 'per')) : num(p, 'amount');
         if (amount === 0) return;
         const f = str(p, 'filter');
-        const fam = self.code ? familyOf(card(g, self.code).stats) : null;
+        const fam = self.code ? card(g, self.code).family : null;
         const fac = self.code ? card(g, self.code).faction : null;
         const pres = (x: Unit) => baseOf(g, x);
         const list: Unit[] = [];
         for (const u of visible(g)) {
           if (u === self || u.side !== self.side || !inScope(self, u.zone, str(p, 'scope'))) continue;
           if (f === 'tokens' && u.code) continue;
-          if (f === 'family' && (!u.code || familyOf(card(g, u.code).stats) !== fam)) continue;
+          if (f === 'family' && (!u.code || card(g, u.code).family !== fam)) continue;
           if (f === 'faction' && (!u.code || card(g, u.code).faction !== fac)) continue;
           if (f === 'cheap' && (!u.code || card(g, u.code).cost > 2)) continue;
           if (f === 'created' && u.code && !u.data.created) continue;
@@ -3308,12 +3307,12 @@ export const GOALS: Goal[] = [
   {
     v: 'families_n',
     label: (n) => `avere in gioco carte di almeno ${n} famiglie diverse`,
-    done: (g, side, _c, _u, n) => new Set(unitsOf(g, side).filter((u) => u.code).map((u) => familyOf(card(g, u.code!).stats))).size >= n,
+    done: (g, side, _c, _u, n) => new Set(unitsOf(g, side).filter((u) => u.code).map((u) => card(g, u.code!).family)).size >= n,
   },
   {
     v: 'same_family_n',
     label: (n) => `avere in gioco ${n} carte della stessa famiglia`,
-    done: (g, side, _c, _u, n) => maxSame(unitsOf(g, side).filter((u) => u.code).map((u) => familyOf(card(g, u.code!).stats))) >= n,
+    done: (g, side, _c, _u, n) => maxSame(unitsOf(g, side).filter((u) => u.code).map((u) => card(g, u.code!).family)) >= n,
   },
   {
     v: 'same_faction_n',
@@ -7081,10 +7080,10 @@ const ROLL_TEMPLATES: TemplateDef[] = [
   },
 ];
 
-// ---------- Affinità e abilità ----------
+// ---------- Affinità e talenti ----------
 
 const ABILITY_OPTS: [string, string][] = ABILITIES.map((a) => [a, ABILITY_NAMES[a]]);
-/** Quante abilità può chiedere al massimo un Imprevisto cambiato da un effetto. */
+/** Quanti talenti può chiedere al massimo un Imprevisto cambiato da un effetto. */
 const MAX_ASKED = 4;
 const AFF_WHO: Record<string, { label: string; text: string; test: (self: Unit, u: Unit) => boolean }> = {
   self: { label: 'questa carta', text: 'di questa carta', test: (s, u) => u === s },
@@ -7098,22 +7097,21 @@ const AFFINITY_TEMPLATES: TemplateDef[] = [
   {
     id: 'ability',
     moment: 'arrive',
-    label: `Cambia un'abilità (da ${CONFIG.affinity.min} in su vale per l'affinità)`,
+    label: 'Dà o toglie un talento',
     params: [
       en('target', 'A chi', [...TARGETS_OWN, ...targetOpts([...T_FOE_ONE, ...T_FOE_GROUP]), ...targetOpts(['all_here', 'all_any'])], 'own_random_here'),
-      en('ab', 'Quale abilità', o([...ABILITY_OPTS, ['asked', `ogni abilità chiesta dall'${W.threat} del suo rione`]]), 'str'),
-      en('dir', 'Più o meno', o([['up', 'in più'], ['down', 'in meno']])),
-      int('amount', 'Quanto', 1, 9, 3),
+      en('ab', 'Quale talento', o([...ABILITY_OPTS, ['asked', `tutti quelli chiesti dall'${W.threat} del suo rione`]]), 'str'),
+      en('dir', 'Che cosa fa', o([['up', 'lo dà'], ['down', 'lo toglie']])),
     ],
     text: (p) => {
-      const n = `${str(p, 'dir') === 'down' ? '−' : '+'}${num(p, 'amount')}`;
+      const verb = str(p, 'dir') === 'down' ? 'Toglie' : 'Dà';
       const who = a_(TL(p.target));
       return str(p, 'ab') === 'asked'
-        ? `${n} ${who} in ogni abilità chiesta dall'${W.threat} ${/^(alle|a tutte|a \d)/.test(who) ? 'del loro' : 'del suo'} rione.`
-        : `${n} ${ABILITY_NAMES[str(p, 'ab') as Ability]} ${who}.`;
+        ? `${verb} ${who} i talenti chiesti dall'${W.threat} ${/^(alle|a tutte|a \d)/.test(who) ? 'del loro' : 'del suo'} rione.`
+        : `${verb} il talento ${ABILITY_NAMES[str(p, 'ab') as Ability]} ${who}.`;
     },
     act: (p) => (g, self, ev) => {
-      const n = str(p, 'dir') === 'down' ? -num(p, 'amount') : num(p, 'amount');
+      const on = str(p, 'dir') !== 'down';
       const ab = str(p, 'ab');
       forTargets(
         g,
@@ -7121,35 +7119,32 @@ const AFFINITY_TEMPLATES: TemplateDef[] = [
         str(p, 'target'),
         ev,
         (g, _s, t) => {
-          // «Ogni abilità chiesta»: solo se l'Imprevisto del rione della carta è già scoperto.
+          // «Tutti quelli chiesti»: solo se l'Imprevisto del rione della carta è già scoperto.
           const list = ab === 'asked' ? (g.s.revealed[t.zone] ? g.s.threats[t.zone].abilities : []) : [ab as Ability];
-          const done = list.flatMap((a) => {
-            const d = changeAbility(g, t, a, n);
-            return d ? [`${signed(d)} ${ABILITY_NAMES[a]}`] : [];
-          });
-          if (done.length) log(g, `{0}: ${done.join(', ')}.`, [t]);
+          const done = list.filter((a) => setTalent(g, t, a, on)).map((a) => ABILITY_NAMES[a]);
+          if (done.length) log(g, `{0} ${on ? 'ottiene' : 'perde'} ${done.length > 1 ? 'i talenti' : 'il talento'} ${done.join(', ')}.`, [t]);
         },
-        "a quale carta cambiare l'abilità?",
+        str(p, 'dir') === 'down' ? 'a quale carta togliere il talento?' : 'a quale carta dare il talento?',
       );
     },
   },
   {
     id: 'threat_ask',
     moment: 'arrive',
-    label: `Cambia le abilità chieste da un ${W.threat}`,
+    label: `Cambia i talenti chiesti da un ${W.threat}`,
     params: [
       en('where', `Quale ${W.threat}`, o([['here', 'di questo rione (se è scoperto)'], ['other', 'di un altro rione a caso (fra gli scoperti)'], ['all', 'di ogni rione (fra gli scoperti)']])),
-      en('mode', 'Come', o([['add', `chiede anche questa abilità (al massimo ${MAX_ASKED} in tutto)`], ['only', 'chiede solo questa abilità'], ['drop', 'non chiede più questa abilità']])),
-      en('ab', 'Quale abilità', o([...ABILITY_OPTS, ['best', "l'abilità più alta di questa carta"]]), 'str'),
+      en('mode', 'Come', o([['add', `chiede anche questo talento (al massimo ${MAX_ASKED} in tutto)`], ['only', 'chiede solo questo talento'], ['drop', 'non chiede più questo talento']])),
+      en('ab', 'Quale talento', o([...ABILITY_OPTS, ['best', 'il primo talento di questa carta']]), 'str'),
     ],
     text: (p) => {
       const who = { here: `L'${W.threat} di questo rione`, other: `L'${W.threat} di un altro rione a caso (fra quelli scoperti)`, all: `Ogni ${W.threat} scoperto` }[str(p, 'where')]!;
       const verb = { add: 'chiede anche', only: 'chiede solo', drop: 'non chiede più' }[str(p, 'mode')]!;
-      const ab = str(p, 'ab') === 'best' ? "l'abilità più alta di questa carta" : ABILITY_NAMES[str(p, 'ab') as Ability];
+      const ab = str(p, 'ab') === 'best' ? 'il primo talento di questa carta' : ABILITY_NAMES[str(p, 'ab') as Ability];
       return `${who} ${verb} ${ab}${str(p, 'where') === 'here' ? ', se è scoperto' : ''}.`;
     },
     act: (p) => (g, self) => {
-      const ab = str(p, 'ab') === 'best' ? bestAbility(g, self) : (str(p, 'ab') as Ability);
+      const ab = str(p, 'ab') === 'best' ? mainTalent(g, self) : (str(p, 'ab') as Ability);
       if (!ab) return;
       const mode = str(p, 'mode');
       const next = (now: Ability[]): Ability[] =>
@@ -7162,7 +7157,7 @@ const AFFINITY_TEMPLATES: TemplateDef[] = [
         // Una copia: l'Imprevisto del catalogo non cambia.
         s.threats[z] = { ...s.threats[z], abilities: next(s.threats[z].abilities) };
         const list = s.threats[z].abilities.map((a) => ABILITY_NAMES[a]).join(', ');
-        log(g, `L'${W.threat} del ${zoneName(z)} ora ${list ? `chiede: ${list}` : 'non chiede nessuna abilità'}.`);
+        log(g, `L'${W.threat} del ${zoneName(z)} ora ${list ? `chiede: ${list}` : 'non chiede nessun talento'}.`);
       }
     },
   },

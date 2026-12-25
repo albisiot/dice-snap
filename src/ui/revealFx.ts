@@ -1,6 +1,6 @@
 // Che cosa è cambiato fra due fotogrammi dello svelamento, per mostrarlo con un'animazione diversa per ogni tipo di effetto.
 import { ABILITY_SHORT } from '../engine/theme';
-import { ABILITIES, type Frame, type FrameEv, type Side, type State } from '../engine/types';
+import { ABILITIES, type Ability, type Frame, type FrameEv, type Side, type State } from '../engine/types';
 import type { HandView, SideView, UnitView } from '../engine/view';
 
 /** I tipi di cambiamento: ognuno ha il suo segno e la sua animazione (vedi styles.css, «effetti dello svelamento»). */
@@ -19,7 +19,7 @@ export type FxKind =
   | 'swap'
   | 'morph'
   | 'die'
-  | 'abil'
+  | 'talent'
   | 'nothing'
   | 'draw'
   | 'cost'
@@ -171,10 +171,10 @@ export const FX_SIGNS: {
     help: 'la carta si scuote come un dado e mostra il risultato che conta',
   },
   {
-    k: 'abil',
-    icon: 'FOR +N',
-    name: 'Abilità cambiata',
-    help: 'un’abilità della carta è salita o scesa («ABIL» se sono più d’una): se arriva a 8 e l’Imprevisto del rione la chiede, la carta prende anche l’affinità',
+    k: 'talent',
+    icon: '+FOR',
+    name: 'Talento cambiato',
+    help: 'la carta ha ottenuto (+) o perso (−) un talento, o più di uno («+2 talenti»): se l’Imprevisto del rione lo chiede, cambia anche la sua affinità',
   },
   {
     k: 'draw',
@@ -273,7 +273,7 @@ const NO_UNIT: UnitView = {
   textOf: null,
   created: false,
   delays: [],
-  abil: {},
+  talents: {},
 };
 
 /** Il risultato dell'ultimo dado lanciato da quella carta in questo passo, se ne ha lanciato uno. */
@@ -384,13 +384,10 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
         kinds.push(d > 0 ? 'up' : 'down');
         f.badges.push({ k: d > 0 ? 'up' : 'down', t: sign(d) });
       }
-      // Più abilità cambiate insieme: un segno solo per quantità, o non ci starebbero.
-      const abil = new Map<number, string[]>();
-      for (const a of ABILITIES) {
-        const d = (u.abil[a] ?? 0) - (p.abil[a] ?? 0);
-        if (d) abil.set(d, [...(abil.get(d) ?? []), ABILITY_SHORT[a]]);
-      }
-      for (const [d, names] of abil) f.badges.push({ k: 'abil', t: `${names.length > 1 ? 'ABIL' : names[0]} ${sign(d)}` });
+      // Più talenti cambiati insieme: un segno solo, o non ci starebbero.
+      const diff = (a: Ability) => (u.talents[a] ?? 0) - (p.talents[a] ?? 0);
+      for (const [mark, names] of [['+', ABILITIES.filter((a) => diff(a) > 0)], ['−', ABILITIES.filter((a) => diff(a) < 0)]] as const)
+        if (names.length) f.badges.push({ k: 'talent', t: `${mark}${names.length > 1 ? `${names.length} talenti` : ABILITY_SHORT[names[0]]}` });
     }
     // Il dado lanciato da questa carta: il risultato va davanti a quello che ne segue.
     const die = u.hidden ? undefined : rolledBy(es, uid);

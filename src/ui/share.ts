@@ -3,6 +3,7 @@
 // compresso (deflate) e scritto in base64 adatto agli URL.
 import { applyOverridesWith, CARDS, OFFICIAL_OVERRIDES, type CardOverride, type Overrides } from '../data/catalog';
 import { cleanIncoming, remapCardRefs } from '../data/custom';
+import { upgradeEffects } from '../data/legacy';
 import { cleanThreatMods, type ThreatOverrides } from '../data/threatMods';
 import type { CardDef } from '../engine/types';
 
@@ -208,7 +209,7 @@ function pickOverride(o: unknown): CardOverride | null {
   }
   if (o.effects !== undefined) {
     if (!Array.isArray(o.effects)) return null;
-    out.effects = JSON.parse(JSON.stringify(o.effects));
+    out.effects = upgradeEffects(JSON.parse(JSON.stringify(o.effects)));
   }
   if (o.team !== undefined) {
     if (typeof o.team !== 'string') return null;

@@ -105,14 +105,14 @@ describe('ordine di svelamento', () => {
 });
 
 describe('affinità', () => {
-  it('+1 per abilità richiesta ≥ 8, solo con l’Imprevisto scoperto, massimo +3', () => {
-    const strong = mk('STR', 1, 2, [], { str: 9, cmb: 8, int: 9, mag: 8 });
+  it('+1 per ogni talento richiesto, solo con l’Imprevisto scoperto, massimo +3', () => {
+    const strong = mk('STR', 1, 2, [], ['str', 'int', 'cmb', 'mag']);
     const quad: (typeof THREATS)[number] = { id: 'Q', name: 'Quadruplo', place: 'Q', abilities: ['str', 'cmb', 'int', 'mag'] };
     const db = buildDb([...VANILLA, strong], [...THREATS, quad]);
     const g = game(db, { threatIds: ['T02', 'T06', 'Q', 'T01', 'T03', 'T04'] });
     const a = place(g, 0, 0, 'STR'); // Forza + Combattimento, scoperto al turno 1
     const b = place(g, 0, 1, 'STR'); // Intelletto + Magia, coperto al turno 1
-    const c = place(g, 0, 2, 'STR'); // quattro abilità, coperto
+    const c = place(g, 0, 2, 'STR'); // quattro talenti, coperto
     expect(affinityOf(g, a)).toBe(2);
     expect(affinityOf(g, b)).toBe(0);
     playTurn(g, none);

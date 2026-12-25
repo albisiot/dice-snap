@@ -1,7 +1,6 @@
 // Mazzi (catalogo libero) e consultazione delle carte.
 import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { CONFIG } from '../engine/config';
-import { familyOf } from '../engine/core';
 import { cardPlainText } from '../engine/effects/compile';
 import { FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES } from '../engine/theme';
 import { FAMILIES, type CardDef, type Faction, type Family, type Rarity } from '../engine/types';
@@ -36,7 +35,7 @@ export function CardBrowser({ cards, picked, onPick, mine = NONE }: { cards: Car
       return t;
     };
     return cards
-      .filter((c) => (!onlyMine || mineSet.has(c.code)) && (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || familyOf(c.stats) === fam) && (cost < 0 || (cost === 6 ? c.cost >= 6 : c.cost === cost)))
+      .filter((c) => (!onlyMine || mineSet.has(c.code)) && (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || c.family === fam) && (cost < 0 || (cost === 6 ? c.cost >= 6 : c.cost === cost)))
       .filter((c) => !needle || textOf(c).includes(needle))
       .sort((a, b) => a.rarity - b.rarity || a.cost - b.cost || a.name.localeCompare(b.name));
   }, [cards, rar, fac, fam, cost, query, onlyMine, mineSet, searchText]);

@@ -4,8 +4,6 @@
 import { CONFIG } from './config';
 import { nextRandom } from './rng';
 import {
-  FAMILIES,
-  FAMILY_ABILITIES,
   ABILITIES,
   type Ability,
   type Actor,
@@ -23,7 +21,6 @@ import {
   type Mark,
   type Runtime,
   type Side,
-  type Stats,
   type ThreatFx,
   type Unit,
   type ZoneEffect,
@@ -69,21 +66,8 @@ export function card(g: G, code: string): CardDef {
   return c;
 }
 
-export function familyOf(stats: Stats): Family {
-  let best: Family = 'body';
-  let bestSum = -Infinity;
-  for (const f of FAMILIES) {
-    const sum = FAMILY_ABILITIES[f].reduce((a, ab) => a + stats[ab], 0);
-    if (sum > bestSum) {
-      bestSum = sum;
-      best = f;
-    }
-  }
-  return best;
-}
-
 export function unitFamily(g: G, u: Unit): Family | null {
-  return u.code ? familyOf(card(g, u.code).stats) : null;
+  return u.code ? card(g, u.code).family : null;
 }
 
 // ---------- Caso ----------
@@ -508,31 +492,33 @@ export function threatFx(g: G, zone: number): ThreatFx | null {
   return (t && g.db.threatFx?.[t.id]) ?? null;
 }
 
-/** Di quanto un effetto ha cambiato un'abilità di una carta in gioco (0 se non è cambiata). */
-export const abilityMod = (u: Unit, a: Ability): number => u.data[`ab_${a}`] ?? 0;
+const printedTalent = (g: G, u: Unit, a: Ability): boolean => !!u.code && !!g.db.cards[u.code]?.talents.includes(a);
 
-/** Un'abilità di una carta in gioco: quella scritta più i cambi fatti dagli effetti, sempre fra 1 e 10. */
-export function statOf(g: G, u: Unit, a: Ability): number {
-  const v = u.code ? g.db.cards[u.code]?.stats[a] : undefined;
-  return v === undefined ? 0 : Math.max(1, Math.min(10, v + abilityMod(u, a)));
+/** La carta in gioco ha questo talento? Quelli scritti, più quelli dati e meno quelli tolti dagli effetti. */
+export function hasTalent(g: G, u: Unit, a: Ability): boolean {
+  if (!u.code) return false;
+  const v = u.data[`tl_${a}`];
+  return v ? v > 0 : printedTalent(g, u, a);
 }
 
-/** Cambia un'abilità di una carta in gioco (finché resta in gioco). Restituisce di quanto è cambiata davvero. */
-export function changeAbility(g: G, u: Unit, a: Ability, delta: number): number {
-  if (!u.code || !inPlay(g, u) || shielded(g, u)) return 0;
-  const old = statOf(g, u, a);
-  const d = Math.max(1, Math.min(10, old + delta)) - old;
-  if (d === 0) return 0;
-  // Si riparte dal valore che conta davvero: oltre il 10 (o sotto l'1) non si accumula niente.
-  u.data[`ab_${a}`] = old + d - g.db.cards[u.code].stats[a];
+/** Che cosa hanno fatto gli effetti a un talento di una carta in gioco: 1 dato, −1 tolto, 0 com'è scritto. */
+export function talentMod(g: G, u: Unit, a: Ability): 1 | -1 | 0 {
+  const has = hasTalent(g, u, a);
+  return has === printedTalent(g, u, a) ? 0 : has ? 1 : -1;
+}
+
+/** Dà o toglie un talento a una carta in gioco (finché resta in gioco). Dice se è cambiato qualcosa. */
+export function setTalent(g: G, u: Unit, a: Ability, on: boolean): boolean {
+  if (!u.code || !inPlay(g, u) || shielded(g, u) || hasTalent(g, u, a) === on) return false;
+  u.data[`tl_${a}`] = on ? 1 : -1;
   noteTouched(g, u.side, u.code, u);
-  return d;
+  return true;
 }
 
-/** L'abilità più alta di una carta (a pari merito la prima dell'elenco), con i cambi se è in gioco. */
-export function bestAbility(g: G, u: Unit): Ability | null {
+/** Il primo talento di una carta: il principale fra quelli scritti, poi quelli dati dagli effetti (null se non ne ha). */
+export function mainTalent(g: G, u: Unit): Ability | null {
   if (!u.code || !g.db.cards[u.code]) return null;
-  return ABILITIES.reduce((best, a) => (statOf(g, u, a) > statOf(g, u, best) ? a : best), ABILITIES[0]);
+  return [...g.db.cards[u.code].talents, ...ABILITIES].find((a) => hasTalent(g, u, a)) ?? null;
 }
 
 /** Mentre si chiede a una carta se cambia l'affinità di un'altra: le sue condizioni guardano l'affinità normale (niente giri in tondo). */
@@ -564,7 +550,7 @@ export function affinityOf(g: G, u: Unit): number {
   const mult = isUntouchable(g, u) ? 1 : (threatFx(g, u.zone)?.affinityMult ?? 1);
   if (mult === 0) return 0;
   let n = 0;
-  for (const a of threat.abilities) if (statOf(g, u, a) >= CONFIG.affinity.min) n += CONFIG.affinity.perAbility;
+  for (const a of threat.abilities) if (hasTalent(g, u, a)) n += CONFIG.affinity.perTalent;
   if (n === 0) return 0;
   const fx = affinityFx(g, u);
   return Math.min(n, CONFIG.affinity.max) * (fx === 0 ? 0 : Math.max(mult, fx));

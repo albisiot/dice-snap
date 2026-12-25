@@ -23,7 +23,6 @@ export const FAMILY_ABILITIES: Record<Family, readonly Ability[]> = {
 
 export type Faction = 'hero' | 'villain' | 'neutral';
 export type Rarity = 1 | 2 | 3 | 4 | 5;
-export type Stats = Record<Ability, number>;
 
 /** Come un effetto si lega a quello prima. */
 export type Link = 'then' | 'else' | 'or' | 'rand' | 'turn' | 'also';
@@ -67,7 +66,9 @@ export interface CardDef {
   epithet: string;
   faction: Faction;
   rarity: Rarity;
-  stats: Stats;
+  family: Family;
+  /** Le abilità in cui la carta eccelle: +1 Influenza per ognuna che l'Imprevisto del suo rione chiede. La prima è la principale. */
+  talents: Ability[];
   cost: number;
   presence: number;
   effects: EffectSpec[];

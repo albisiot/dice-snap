@@ -1,10 +1,9 @@
 // Componenti grafici comuni: dado, emblema, carte (mano, tabellone, scheda grande), finestra modale.
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
-import { familyOf } from '../engine/core';
 import { cardTexts } from '../engine/effects/compile';
 import { PART_OF, cardName } from '../engine/effects/templates';
 import { ABILITY_NAMES, FACTION_ONE, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
-import { FAMILY_ABILITIES, FAMILIES, type Ability, type CardDef, type Faction, type Quest, type Rarity, type Threat } from '../engine/types';
+import { ABILITIES, type Ability, type CardDef, type Faction, type Quest, type Rarity, type Threat } from '../engine/types';
 import type { ExtraView, UnitView } from '../engine/view';
 import type { CardFx } from './revealFx';
 
@@ -77,7 +76,7 @@ export function initials(name: string): string {
 }
 
 export function Emblem({ card, size }: { card: CardDef; size?: number }) {
-  const fam = familyOf(card.stats);
+  const fam = card.family;
   // Il colore della fazione va al cerchio tratteggiato (vedi .emblem in styles.css).
   const style = { '--fac': FACTION_COLOR[card.faction], ...(size ? { width: size, height: size, fontSize: size * 0.36 } : {}) } as CSSProperties;
   return (
@@ -427,11 +426,36 @@ export function EffectLines({ card, part }: { card: CardDef; part?: string | nul
   );
 }
 
-/** abil: di quanto gli effetti hanno cambiato le abilità di una carta in gioco. */
-export function BigCard({ card, threat, extra, abil = {} }: { card: CardDef; threat?: Threat | null; extra?: ReactNode; abil?: Partial<Record<Ability, number>> }) {
-  const fam = familyOf(card.stats);
+/** I talenti di una carta. req: quelli che chiede l'Imprevisto del suo rione; changed: quelli dati (1) o tolti (−1) dagli effetti. */
+function Talents({ card, req, changed }: { card: CardDef; req: Ability[]; changed: Partial<Record<Ability, 1 | -1>> }) {
+  const list = [...card.talents, ...ABILITIES.filter((a) => changed[a] === 1)];
+  return (
+    <div className="talents">
+      <b>{list.length === 1 ? 'Talento' : 'Talenti'}</b>
+      {list.map((a) => {
+        const lost = changed[a] === -1;
+        const asked = !lost && req.includes(a);
+        return (
+          <span
+            key={a}
+            className={`chip ${asked ? 'req' : ''} ${lost ? 'lost' : ''}`}
+            title={lost ? 'Tolto da un effetto' : `${changed[a] === 1 ? 'Dato da un effetto. ' : ''}${asked ? `Lo chiede l'${W.threat} di questo ${W.zone}` : ''}` || undefined}
+          >
+            {changed[a] === 1 ? '▲ ' : lost ? '▼ ' : ''}
+            {ABILITY_NAMES[a]}
+            {asked ? ' ✓' : ''}
+          </span>
+        );
+      })}
+      {list.length === 0 && <span className="muted">nessuno</span>}
+    </div>
+  );
+}
+
+/** changed: i talenti che gli effetti hanno dato o tolto a una carta in gioco. */
+export function BigCard({ card, threat, extra, changed = {} }: { card: CardDef; threat?: Threat | null; extra?: ReactNode; changed?: Partial<Record<Ability, 1 | -1>> }) {
+  const fam = card.family;
   const ev = card.kind === 'event';
-  const req = new Set(threat?.abilities ?? []);
   return (
     <div className="bigcard">
       <div className="head">
@@ -482,28 +506,7 @@ export function BigCard({ card, threat, extra, abil = {} }: { card: CardDef; thr
           Evento: quando lo giochi fa il suo effetto nel {W.zone} scelto, poi va negli scarti. Non occupa posti e non ha {W.pres}.
         </div>
       )}
-      <div className="stats" style={ev ? { display: 'none' } : undefined}>
-        {FAMILIES.map((f) => (
-          <div key={f} className="fam">
-            <b>
-              {FAMILY_GLYPH[f]} {FAMILY_NAMES[f]}
-            </b>
-            {FAMILY_ABILITIES[f].map((a) => {
-              const d = abil[a] ?? 0;
-              const v = Math.max(1, Math.min(10, card.stats[a] + d));
-              return (
-                <div key={a} className={`ab ${v >= 8 ? 'hi' : ''} ${req.has(a) ? 'req' : ''}`}>
-                  <span>{ABILITY_NAMES[a]}</span>
-                  <span className={d > 0 ? 'more' : d < 0 ? 'less' : undefined} title={d ? `Scritta: ${card.stats[a]}` : undefined}>
-                    {d > 0 ? '▲ ' : d < 0 ? '▼ ' : ''}
-                    {v}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        ))}
-      </div>
+      {!ev && <Talents card={card} req={threat?.abilities ?? []} changed={changed} />}
       <div className="lore">{card.lore}</div>
     </div>
   );

@@ -64,8 +64,10 @@ describe('carte create: controlli', () => {
     expect(err({ ...ok, name: 'Recluta' }, ['recluta'])).toMatch(/Esiste già/);
     expect(err({ ...ok, faction: 'pirati' })).toMatch(/Banda/);
     expect(err({ ...ok, rarity: 6 })).toMatch(/rarità/);
-    expect(err({ ...ok, stats: { ...ok.stats, str: 11 } })).toMatch(/abilità/);
-    expect(err({ ...ok, stats: { ...ok.stats, str: 2.5 } })).toMatch(/abilità/);
+    expect(err({ ...ok, family: 'pesci' })).toMatch(/Famiglia/);
+    expect(err({ ...ok, talents: undefined })).toMatch(/Mancano i talenti/);
+    expect(err({ ...ok, talents: ['str', 'volare'] })).toMatch(/Talento sconosciuto/);
+    expect(err({ ...ok, talents: ['str', 'str'] })).toMatch(/una volta sola/);
     expect(err({ ...ok, cost: 10 })).toMatch(/Costo/);
     expect(err({ ...ok, kind: 'event', presence: 3 })).not.toBeNull();
     expect(err({ ...ok, kind: 'boss' })).toMatch(/Tipo/);

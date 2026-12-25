@@ -1,4 +1,4 @@
-// EDITOR degli Imprevisti: le abilità che chiedono (affinità) e fino a 2 regole per il loro rione.
+// EDITOR degli Imprevisti: i talenti che chiedono (affinità) e fino a 2 regole per il loro rione.
 // Nome e luogo restano quelli ufficiali. Le modifiche si ricontrollano sempre (threatsWith).
 import { useState } from 'react';
 import { MAX_THREAT_ABILITIES, minAbilities, validateAbilities, type ThreatOverride, type ThreatOverrides } from '../data/threatMods';
@@ -58,7 +58,7 @@ export function ThreatEditor({
                   {t.name} {t.special && <span className="muted small">· speciale</span>} {Object.hasOwn(threatMods, t.id) && <span className="mod">● modificato</span>}
                 </div>
                 <div className="muted small">
-                  {t.place} · {t.abilities.map((a) => ABILITY_NAMES[a]).join(', ') || 'nessuna abilità'}
+                  {t.place} · {t.abilities.map((a) => ABILITY_NAMES[a]).join(', ') || 'nessun talento'}
                 </div>
                 <div className="small" style={{ color: t.effects?.length ? 'var(--text)' : 'var(--muted)' }}>
                   {t.effects?.length ? t.effects.map(threatEffectText).join(' ') : t.abilities.length ? 'Nessuna regola: solo affinità.' : 'Nessuna regola e nessuna affinità.'}
@@ -141,13 +141,13 @@ function ThreatForm({
       </div>
 
       <div>
-        <b>Abilità richieste</b>{' '}
+        <b>Talenti richiesti</b>{' '}
         <span className="muted small">
-          (da {minAbilities(threat.id)} a {MAX_THREAT_ABILITIES}: ogni carta con {CONFIG.affinity.min} o più in una di queste prende +{CONFIG.affinity.perAbility}, fino a +{CONFIG.affinity.max})
+          (da {minAbilities(threat.id)} a {MAX_THREAT_ABILITIES}: ogni carta prende +{CONFIG.affinity.perTalent} per ognuno che ha, fino a +{CONFIG.affinity.max})
         </span>
-        <div className="stats-edit" style={{ marginTop: 6 }}>
+        <div className="talent-pick">
           {FAMILIES.map((f) => (
-            <div key={f} className="stats-fam">
+            <div key={f} className="talent-fam">
               <div className="muted small">{FAMILY_NAMES[f]}</div>
               {FAMILY_ABILITIES[f].map((a) => (
                 <label key={a} className="row small">
@@ -235,11 +235,11 @@ function ThreatForm({
           + Aggiungi una regola
         </button>
       )}
-      {effects.length === 0 && <div className="muted small">{abilities.length ? `Senza regole l'${W.threat} conta solo per l'affinità.` : `Senza regole né abilità questo ${W.threat} non fa niente.`}</div>}
+      {effects.length === 0 && <div className="muted small">{abilities.length ? `Senza regole l'${W.threat} conta solo per l'affinità.` : `Senza regole né talenti questo ${W.threat} non fa niente.`}</div>}
       {error && <div className="error">{error}</div>}
       {modified && (
         <div className="muted small">
-          Originale: {orig.abilities.map((a) => ABILITY_NAMES[a]).join(', ') || 'nessuna abilità'}.{' '}
+          Originale: {orig.abilities.map((a) => ABILITY_NAMES[a]).join(', ') || 'nessun talento'}.{' '}
           {orig.effects?.length ? orig.effects.map(threatEffectText).join(' ') : 'Nessuna regola.'}
         </div>
       )}

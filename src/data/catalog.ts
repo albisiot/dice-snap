@@ -6,6 +6,7 @@ import { isCardCode } from '../engine/effects/templates';
 import type { CardDef, EffectSpec } from '../engine/types';
 import { CARDS } from './cards';
 import { loadCustomCards } from './custom';
+import { upgradeEffects } from './legacy';
 import official from './overrides.json';
 import { THREATS } from './threats';
 
@@ -44,12 +45,13 @@ export function applyOverridesWith(known: ReadonlySet<string> | undefined, base:
   const cards = base.map((c) => {
     let out: CardDef = { ...c, effects: c.effects.map((e) => ({ ...e, params: { ...e.params } })) };
     for (const layer of layers) {
-      const o = layer && Object.hasOwn(layer, c.code) ? layer[c.code] : undefined;
-      if (!o) continue;
-      if (typeof o !== 'object' || Array.isArray(o)) {
+      const saved = layer && Object.hasOwn(layer, c.code) ? layer[c.code] : undefined;
+      if (!saved) continue;
+      if (typeof saved !== 'object' || Array.isArray(saved)) {
         errors.push(`${c.code}: modifica non valida.`);
         continue;
       }
+      const o = Array.isArray(saved.effects) ? { ...saved, effects: upgradeEffects(saved.effects) } : saved;
       // Il tipo (personaggio o Evento) vale solo se anche gli effetti che avrà la carta vanno bene per quel tipo.
       if (o.kind !== undefined) {
         const kind = o.kind === 'event' ? ('event' as const) : o.kind === 'character' ? undefined : null;

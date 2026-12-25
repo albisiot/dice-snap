@@ -20,7 +20,7 @@ const ev = (code: string, cost: number, effects: EffectSpec[]): CardDef => ({ ..
 
 const EXTRA: CardDef[] = [
   mk('K4', 4, 4),
-  mk('A9', 1, 2, [], { str: 9, cmb: 9 }),
+  mk('A9', 1, 2, [], ['str', 'cmb']),
   mk('P3', 1, 3),
   ev('EV1', 1, [e('draw', { n: 1 })]),
 ];

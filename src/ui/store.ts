@@ -1,5 +1,6 @@
 // Salvataggi nel browser (localStorage): mazzi, modifiche e carte create dell'EDITOR, partita in corso, impostazioni.
 import { STARTER_DECK, type Overrides } from '../data/catalog';
+import { upgradeCard } from '../data/legacy';
 import type { BotLevel } from '../engine/bot';
 import type { MatchRecord } from '../engine/match';
 import type { CardDef } from '../engine/types';
@@ -62,7 +63,11 @@ export const saveCustom = (c: CardDef[]) => save(KEYS.custom, c.length ? c : nul
 export const loadThreatMods = () => load<unknown>(KEYS.threats, {});
 export const saveThreatMods = (m: Record<string, unknown>) => save(KEYS.threats, Object.keys(m).length ? m : null);
 
-export const loadMatch = () => load<MatchRecord | null>(KEYS.match, null);
+/** La partita in corso. La sua copia del catalogo può essere di quando le carte avevano 12 abilità: si converte ai talenti. */
+export function loadMatch(): MatchRecord | null {
+  const m = load<MatchRecord | null>(KEYS.match, null);
+  return m && Array.isArray(m.cards) ? { ...m, cards: m.cards.map(upgradeCard) } : m;
+}
 export const saveMatch = (m: MatchRecord | null) => save(KEYS.match, m);
 
 export const loadSettings = () => load<Settings>(KEYS.settings, { deckId: 'starter', level: 'normal', speed: 1 });

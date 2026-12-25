@@ -9,11 +9,11 @@ import { botDeckFor } from '../src/engine/bot';
 import { handCostAnywhere, resolveTurn, startTurn } from '../src/engine/game';
 import type { CardDef, EffectSpec, G, Side, Unit } from '../src/engine/types';
 import { EXACT } from './exact-cards.data';
-import { dbWith, flat, game, hand, mk, place, playFromHand } from './helpers';
+import { dbWith, game, hand, mk, place, playFromHand } from './helpers';
 
 const e = (template: string, params: Record<string, number | string> = {}, extra: Partial<EffectSpec> = {}): EffectSpec => ({ template, params, ...extra });
 /** Senza affinità: qui contano solo gli effetti. */
-const PLAIN = CARDS.map((c) => ({ ...c, stats: flat() }));
+const PLAIN = CARDS.map((c) => ({ ...c, talents: [] }));
 const MORE: CardDef[] = [mk('A2', 1, 2), mk('A4', 2, 4), mk('A9', 5, 9), mk('FX', 6, 3, [e('give', { target: 'self', amount: 1 }, { on: 'startTurn' })])];
 const DB = dbWith([...PLAIN, ...MORE]);
 function table(seed = 1) {

@@ -1,4 +1,4 @@
-// Modifiche agli Imprevisti fatte con l'EDITOR (salvate nel browser): abilità richieste ed effetti.
+// Modifiche agli Imprevisti fatte con l'EDITOR (salvate nel browser): talenti richiesti ed effetti.
 // Si ricontrollano sempre: una modifica non valida viene scartata e l'Imprevisto resta com'era.
 import { validateThreatEffects } from '../engine/effects/threats';
 import { ABILITIES, type Ability, type Threat, type ThreatEffectSpec } from '../engine/types';
@@ -14,14 +14,14 @@ export const MAX_THREAT_ABILITIES = 3;
 const IDS = new Set(THREATS.map((t) => t.id));
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 
-/** Quante abilità chiede come minimo: nessuna, se è uno di quelli speciali. */
+/** Quanti talenti chiede come minimo: nessuno, se è uno di quelli speciali. */
 export const minAbilities = (id: string): number => (THREATS.find((t) => t.id === id)?.special ? 0 : 1);
 
 export function validateAbilities(a: unknown, min = 1): string | null {
-  if (!Array.isArray(a)) return 'Le abilità devono essere una lista.';
-  if (a.length < min || a.length > MAX_THREAT_ABILITIES) return `Un Imprevisto chiede da ${min} a ${MAX_THREAT_ABILITIES} abilità.`;
-  if (!a.every((x) => typeof x === 'string' && (ABILITIES as readonly string[]).includes(x))) return 'Abilità sconosciuta.';
-  if (new Set(a).size !== a.length) return 'Ogni abilità una volta sola.';
+  if (!Array.isArray(a)) return 'I talenti devono essere una lista.';
+  if (a.length < min || a.length > MAX_THREAT_ABILITIES) return `Un Imprevisto chiede da ${min} a ${MAX_THREAT_ABILITIES} talenti.`;
+  if (!a.every((x) => typeof x === 'string' && (ABILITIES as readonly string[]).includes(x))) return 'Talento sconosciuto.';
+  if (new Set(a).size !== a.length) return 'Ogni talento una volta sola.';
   return null;
 }
 

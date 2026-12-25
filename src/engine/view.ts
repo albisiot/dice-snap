@@ -1,7 +1,7 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { abilityMod, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other, sizeOf, threatFx } from './core';
+import { card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other, sizeOf, talentMod, threatFx } from './core';
 import { isHiddenFor } from './deciders';
 import { PART_NAMES } from './effects/templates';
 import { canActivateNow, canMoveNow, activationCost, forcedModes, forcedZone, handCostAnywhere, seesFirst, zoneClosing } from './game';
@@ -52,8 +52,8 @@ export interface UnitView {
   created: boolean;
   /** I «Ritardo (N)» che contano: turni interi che mancano, il turno alla cui fine scattano, che cosa faranno. */
   delays: { left: number; at: number; body: string }[];
-  /** Le abilità cambiate dagli effetti: di quanto. */
-  abil: Partial<Record<Ability, number>>;
+  /** I talenti cambiati dagli effetti: 1 dato, −1 tolto. */
+  talents: Partial<Record<Ability, 1 | -1>>;
 }
 
 export interface ZoneView {
@@ -214,7 +214,7 @@ export function buildView(g: G, viewer: Side): SideView {
         textOf: hidden || !u.text ? null : card(g, u.text).name,
         created: !hidden && !!u.data.created,
         delays: hidden ? [] : delaysOf(g, u),
-        abil: hidden || !u.code ? {} : Object.fromEntries(ABILITIES.flatMap((a) => (abilityMod(u, a) ? [[a, abilityMod(u, a)]] : []))),
+        talents: hidden || !u.code ? {} : Object.fromEntries(ABILITIES.flatMap((a) => (talentMod(g, u, a) ? [[a, talentMod(g, u, a)]] : []))),
       });
     }
     const showThreat = s.revealed[z] || s.peeked[viewer][z] || s.phase === 'over';

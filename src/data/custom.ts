@@ -2,8 +2,9 @@
 // del catalogo, con codici propri (X00–X99, poi Y00…) che non si scontrano mai con quelli ufficiali.
 import { validateCardNumbers, validateEffects } from '../engine/effects/compile';
 import { TEMPLATES, isCardCode, setExtraCards } from '../engine/effects/templates';
-import { ABILITIES, type CardDef, type EffectSpec, type Faction, type Rarity, type Stats } from '../engine/types';
+import { ABILITIES, FAMILIES, type Ability, type CardDef, type EffectSpec, type Faction, type Family, type Rarity } from '../engine/types';
 import { CARDS } from './cards';
+import { upgradeCard } from './legacy';
 
 const LETTERS = 'XYZWQKJ';
 const CUSTOM_RE = /^[XYZWQKJ][0-9]{2}$/;
@@ -58,10 +59,12 @@ export type CustomCheck = { card: CardDef; error: null } | { card: null; error: 
 
 /**
  * Controlla una carta creata e la ripulisce (solo i campi noti, con il tipo giusto).
+ * Quelle salvate quando c'erano le 12 abilità si convertono ai talenti.
  * known: i codici delle carte create che i suoi effetti possono indicare; names: i nomi già usati da altre carte.
  */
-export function checkCustomCard(raw: unknown, opts: { known?: ReadonlySet<string>; names?: Iterable<string> } = {}): CustomCheck {
+export function checkCustomCard(saved: unknown, opts: { known?: ReadonlySet<string>; names?: Iterable<string> } = {}): CustomCheck {
   const bad = (error: string): CustomCheck => ({ card: null, error });
+  const raw = upgradeCard(saved);
   if (!isObj(raw)) return bad('Carta non valida.');
   if (!isCustomCode(raw.code)) return bad(`Codice non valido: ${String(raw.code).slice(0, 12)}.`);
   const name = text(raw.name, 'Nome', CUSTOM_LIMITS.name, true);
@@ -75,13 +78,10 @@ export function checkCustomCard(raw: unknown, opts: { known?: ReadonlySet<string
   if (opts.names && [...opts.names].some((n) => normName(n) === normName(name))) return bad(`Esiste già una carta che si chiama «${name}».`);
   if (typeof raw.faction !== 'string' || !FACTIONS.includes(raw.faction as Faction)) return bad('Banda sconosciuta.');
   if (!Number.isInteger(raw.rarity) || (raw.rarity as number) < 1 || (raw.rarity as number) > 5) return bad('La rarità va da 1 (Legno) a 5 (Ossidiana).');
-  if (!isObj(raw.stats)) return bad('Mancano le abilità.');
-  const stats = {} as Stats;
-  for (const a of ABILITIES) {
-    const v = raw.stats[a];
-    if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 10) return bad('Ogni abilità va da 1 a 10.');
-    stats[a] = v as number;
-  }
+  if (typeof raw.family !== 'string' || !FAMILIES.includes(raw.family as Family)) return bad('Famiglia sconosciuta.');
+  if (!Array.isArray(raw.talents)) return bad('Mancano i talenti.');
+  if (!raw.talents.every((a) => ABILITIES.includes(a as Ability))) return bad('Talento sconosciuto.');
+  if (new Set(raw.talents).size !== raw.talents.length) return bad('Ogni talento una volta sola.');
   if (raw.kind !== undefined && raw.kind !== 'event') return bad('Tipo di carta sconosciuto.');
   const kind = raw.kind === 'event' ? ('event' as const) : undefined;
   if (typeof raw.cost !== 'number' || typeof raw.presence !== 'number') return bad('Costo e Influenza devono essere numeri.');
@@ -102,7 +102,8 @@ export function checkCustomCard(raw: unknown, opts: { known?: ReadonlySet<string
     epithet,
     faction: raw.faction as Faction,
     rarity: raw.rarity as Rarity,
-    stats,
+    family: raw.family as Family,
+    talents: raw.talents.slice() as Ability[],
     cost: raw.cost,
     presence: raw.presence,
     effects,
@@ -124,7 +125,7 @@ const label = (raw: unknown) => (isObj(raw) && typeof raw.name === 'string' && r
  */
 export function loadCustomCards(list: unknown): { cards: CardDef[]; errors: string[] } {
   const errors: string[] = [];
-  const raws = Array.isArray(list) ? list.slice(0, MAX_CUSTOM) : [];
+  const raws = Array.isArray(list) ? list.slice(0, MAX_CUSTOM).map(upgradeCard) : [];
   const known = new Set(raws.filter(isObj).map((r) => r.code).filter(isCustomCode));
   const cards: CardDef[] = [];
   const seen = new Set<string>();
@@ -233,11 +234,9 @@ export function mergeCustom(mine: CardDef[], incoming: CardDef[]): MergeResult {
   return { list: [...mine, ...added], map, added, same, renamed, full };
 }
 
-/** Una carta nuova con valori di partenza (Legno, Vagabondi, abilità a 5). */
+/** Una carta nuova con valori di partenza (Legno, Vagabondi, nessun talento). */
 export function blankCard(code: string, name: string): CardDef {
-  const stats = {} as Stats;
-  for (const a of ABILITIES) stats[a] = 5;
-  return { code, name, epithet: '', faction: 'neutral', rarity: 1, stats, cost: 1, presence: 2, effects: [], lore: '' };
+  return { code, name, epithet: '', faction: 'neutral', rarity: 1, family: 'body', talents: [], cost: 1, presence: 2, effects: [], lore: '' };
 }
 
 /** Le carte create indicate da questi effetti («una carta precisa»). */

@@ -7,7 +7,7 @@ export const CONFIG = {
   deckSize: 12, // carte nel mazzo, tutte diverse
   startingHand: 3, // carte in mano all'inizio
   handLimit: 7, // mano massima
-  affinity: { min: 8, perAbility: 1, max: 3 },
+  affinity: { perTalent: 1, max: 3 }, // Influenza per ogni talento chiesto dall'Imprevisto
   maxTurns: 9, // il massimo fino a cui un effetto può allungare la partita
   poolSize: 24, // carte fuori dai mazzi che gli effetti possono creare («una carta a caso»)
   turnTimerSeconds: 25, // non usato contro il bot

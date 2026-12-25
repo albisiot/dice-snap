@@ -159,7 +159,7 @@ describe('Squadre', () => {
   });
 
   it('il campo Squadra: carte create e modifiche al catalogo', () => {
-    const base = { code: 'X01', name: 'Prova', epithet: '', faction: 'neutral', rarity: 1, stats: mk('Q', 1, 1).stats, cost: 1, presence: 1, effects: [], lore: '' };
+    const base = { code: 'X01', name: 'Prova', epithet: '', faction: 'neutral', rarity: 1, family: 'body', talents: [], cost: 1, presence: 1, effects: [], lore: '' };
     expect(checkCustomCard({ ...base, team: '  Guardiani   della  Galassia ' }).card?.team).toBe('Guardiani della Galassia');
     expect(checkCustomCard(base).card?.team).toBeUndefined();
     expect(checkCustomCard({ ...base, team: 'x'.repeat(25) }).error).toMatch(/Squadra/);

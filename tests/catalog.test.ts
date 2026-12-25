@@ -6,7 +6,7 @@ import { buildDb, cardTexts, validateEffects } from '../src/engine/effects/compi
 import { validatePlays } from '../src/engine/game';
 import { newMatch, replay, tryResolve, botPlan } from '../src/engine/match';
 import { playMatch } from '../src/engine/sim';
-import { ABILITIES } from '../src/engine/types';
+import { ABILITIES, FAMILIES } from '../src/engine/types';
 
 const BANDS: Record<number, [number, number]> = { 1: [0, 3], 2: [0, 4], 3: [0, 4], 4: [2, 5], 5: [3, 8] };
 
@@ -24,10 +24,9 @@ describe('catalogo', () => {
       const [lo, hi] = BANDS[c.rarity];
       expect(c.cost, c.code).toBeGreaterThanOrEqual(lo);
       expect(c.cost, c.code).toBeLessThanOrEqual(hi);
-      for (const a of ABILITIES) {
-        expect(c.stats[a], `${c.code}.${a}`).toBeGreaterThanOrEqual(1);
-        expect(c.stats[a], `${c.code}.${a}`).toBeLessThanOrEqual(10);
-      }
+      expect(FAMILIES, c.code).toContain(c.family);
+      expect(new Set(c.talents).size, c.code).toBe(c.talents.length);
+      for (const a of c.talents) expect(ABILITIES, c.code).toContain(a);
     }
   });
   it('nessun effetto identico su due carte della stessa fazione', () => {

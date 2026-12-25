@@ -1,11 +1,11 @@
-// Affinità e abilità negli effetti delle carte: abilità cambiate, filtri, condizioni, Imprevisti che chiedono altro, inneschi.
+// Affinità e talenti negli effetti delle carte: talenti dati e tolti, filtri, condizioni, Imprevisti che chiedono altro, inneschi.
 import { describe, expect, it } from 'vitest';
 import { THREATS } from '../src/data/threats';
-import { affinityOf, computeBoard, freshRuntime, statOf } from '../src/engine/core';
+import { affinityOf, computeBoard, freshRuntime, hasTalent } from '../src/engine/core';
 import { cardTexts, specText, validateEffects } from '../src/engine/effects/compile';
 import { condConflict } from '../src/engine/effects/helpers';
 import { playTurn, resolveTurn, startTurn } from '../src/engine/game';
-import type { CardDef, EffectSpec, Frame, G, Side, Threat } from '../src/engine/types';
+import type { Ability, CardDef, EffectSpec, Frame, G, Side, Threat } from '../src/engine/types';
 import { buildView } from '../src/engine/view';
 import { revealFx } from '../src/ui/revealFx';
 import { dbWith, game, mk, place, playFromHand } from './helpers';
@@ -14,12 +14,12 @@ type Params = Record<string, number | string>;
 const e = (template: string, params: Params = {}, extra: Partial<EffectSpec> = {}): EffectSpec => ({ template, params, ...extra });
 const self = (n: number, p: Params = {}): Params => ({ target: 'self', amount: n, ...p });
 
-// Rione 1 (scoperto dal turno 1): chiede Forza e Combattimento. Le carte «vaniglia» hanno 5 in tutto.
-const STRONG = mk('ST', 1, 2, [], { str: 8, cmb: 9 });
-const HALF = mk('HA', 1, 2, [], { str: 8 });
+// Rione 1 (scoperto dal turno 1): chiede Forza e Combattimento. Le carte «vaniglia» non hanno talenti.
+const STRONG = mk('ST', 1, 2, [], ['cmb', 'str']);
+const HALF = mk('HA', 1, 2, [], ['str']);
 
-function play(effects: EffectSpec[], setup?: (g: G) => void, zone = 0, stats: Partial<CardDef['stats']> = {}, others: CardDef[] = [], threats?: Threat[]) {
-  const g = game(dbWith([mk('FX', 1, 3, effects, stats), STRONG, HALF, ...others], threats));
+function play(effects: EffectSpec[], setup?: (g: G) => void, zone = 0, talents: Ability[] = [], others: CardDef[] = [], threats?: Threat[]) {
+  const g = game(dbWith([mk('FX', 1, 3, effects, talents), STRONG, HALF, ...others], threats));
   setup?.(g);
   resolveTurn(g, [[playFromHand(g, 0, 'FX', zone)], []]);
   return g;
@@ -27,40 +27,54 @@ function play(effects: EffectSpec[], setup?: (g: G) => void, zone = 0, stats: Pa
 const unit = (g: G, code: string, side: Side = 0) => g.s.units.find((u) => u.code === code && u.side === side)!;
 const pres = (g: G, code: string, side: Side = 0) => computeBoard(g).pres.get(unit(g, code, side).uid);
 
-describe('cambiare un’abilità', () => {
-  it('arrivata a 8, dà l’affinità con l’Imprevisto che la chiede', () => {
-    expect(pres(play([e('ability', self(2, { ab: 'str' }))]), 'FX')).toBe(3); // 7: non basta
-    expect(pres(play([e('ability', self(3, { ab: 'str' }))]), 'FX')).toBe(4); // 8
-    expect(pres(play([e('ability', self(3, { ab: 'asked' }))]), 'FX')).toBe(5); // Forza e Combattimento
-    expect(pres(play([e('ability', self(3, { ab: 'mag' }))]), 'FX')).toBe(3); // qui non la chiede
+const talent = (ab: string, p: Params = {}) => e('ability', { target: 'self', ab, ...p });
+
+describe('dare e togliere un talento', () => {
+  it('dà l’affinità con l’Imprevisto che lo chiede', () => {
+    expect(pres(play([talent('str')]), 'FX')).toBe(4);
+    expect(pres(play([talent('asked')]), 'FX')).toBe(5); // Forza e Combattimento
+    expect(pres(play([talent('mag')]), 'FX')).toBe(3); // qui non lo chiede
+    expect(pres(play([talent('str')], undefined, 0, ['str']), 'FX')).toBe(4); // ce l'aveva già
   });
 
-  it('toglierla fa perdere l’affinità', () => {
-    const g = play([e('ability', { target: 'foe_strongest_here', ab: 'str', dir: 'down', amount: 1 })], (x) => void place(x, 1, 0, 'HA'));
-    expect(statOf(g, unit(g, 'HA', 1), 'str')).toBe(7);
+  it('toglierlo fa perdere l’affinità', () => {
+    const g = play([talent('str', { target: 'foe_strongest_here', dir: 'down' })], (x) => void place(x, 1, 0, 'HA'));
+    expect(hasTalent(g, unit(g, 'HA', 1), 'str')).toBe(false);
     expect(pres(g, 'HA', 1)).toBe(2);
+    const both = play([talent('asked', { target: 'foe_strongest_here', dir: 'down' })], (x) => void place(x, 1, 0, 'ST'));
+    expect(pres(both, 'ST', 1)).toBe(2);
   });
 
-  it('resta fra 1 e 10, e oltre il limite non si accumula', () => {
-    const up = e('ability', self(9, { ab: 'str' }));
-    const g = play([up, up, e('ability', self(3, { ab: 'str', dir: 'down' }))]);
-    expect(statOf(g, unit(g, 'FX'), 'str')).toBe(7);
-    const low = play([e('ability', self(9, { ab: 'str', dir: 'down' }))]);
-    expect(statOf(low, unit(low, 'FX'), 'str')).toBe(1);
+  it('dato due volte vale una volta sola; tolto, si può ridare', () => {
+    const off = talent('str', { dir: 'down' });
+    const has = (fx: EffectSpec[], t: Ability[] = []) => {
+      const g = play(fx, undefined, 0, t);
+      return hasTalent(g, unit(g, 'FX'), 'str');
+    };
+    expect(has([talent('str'), talent('str'), off])).toBe(false);
+    expect(has([off])).toBe(false);
+    expect(has([off], ['str'])).toBe(false);
+    expect(has([off, talent('str')], ['str'])).toBe(true);
   });
 
-  it('in un rione coperto conta quando l’Imprevisto si scopre; «ogni abilità chiesta» lì non fa niente', () => {
-    const g = play([e('ability', self(3, { ab: 'int' }))], undefined, 1);
+  it('«Se lo fai» scatta solo se il talento è cambiato davvero', () => {
+    const fx = [talent('str'), e('give', self(5), { link: 'then' })];
+    expect(pres(play(fx), 'FX')).toBe(3 + 1 + 5);
+    expect(pres(play(fx, undefined, 0, ['str']), 'FX')).toBe(3 + 1);
+  });
+
+  it('in un rione coperto conta quando l’Imprevisto si scopre; «tutti quelli chiesti» lì non fa niente', () => {
+    const g = play([talent('int')], undefined, 1);
     expect(pres(g, 'FX')).toBe(3);
     startTurn(g); // turno 2: Intelletto e Magia
     expect(pres(g, 'FX')).toBe(4);
-    const h = play([e('ability', self(3, { ab: 'asked' }))], undefined, 1);
+    const h = play([talent('asked')], undefined, 1);
     startTurn(h);
     expect(pres(h, 'FX')).toBe(3);
   });
 
-  it('«Se lo fai» si può rivolgere alla stessa carta, e una pedina non ha abilità', () => {
-    const fx = [e('ability', { target: 'own_random_here', ab: 'str', amount: 3 }), e('give', { target: 'prev_unit', amount: 5 }, { link: 'then' })];
+  it('«Se lo fai» si può rivolgere alla stessa carta, e una pedina non ha talenti', () => {
+    const fx = [talent('str', { target: 'own_random_here' }), e('give', { target: 'prev_unit', amount: 5 }, { link: 'then' })];
     expect(validateEffects(fx)).toBeNull();
     expect(pres(play(fx, (g) => void place(g, 0, 0, 'N01')), 'N01')).toBe(1 + 1 + 5);
     const tok = play([e('tokens', { n: 1, pres: 1, where: 'here', side: 'own', name: 'Gregario' }), ...fx]);
@@ -91,15 +105,15 @@ describe('filtri, condizioni e conteggi', () => {
   });
 
   it('«se questa carta ha affinità qui» e «per ogni punto di affinità»', () => {
-    const at = (p: Params, stats: Partial<CardDef['stats']>, zone = 0) => pres(play([e('give', self(4, p))], undefined, zone, stats), 'FX')! - 3;
-    expect(at({ cond: 'self_affine' }, { str: 8 })).toBe(4 + 1);
-    expect(at({ cond: 'self_affine' }, {})).toBe(0);
-    expect(at({ cond: 'self_affine' }, { str: 8 }, 1)).toBe(0);
-    expect(at({ cond: 'self_plain' }, {})).toBe(4);
-    expect(at({ cond: 'self_plain' }, { str: 8 })).toBe(1);
-    expect(at({ each: 'affinity_self' }, { str: 8, cmb: 8 })).toBe(8 + 2);
-    expect(at({ cond: 'count_cmp', qk: 'affinity_self', qc: 'ge', qn: 2 }, { str: 8 })).toBe(1);
-    expect(pres(play([e('o_per', { count: 'affinity_self', amount: 2, cap: 9 })], undefined, 0, { str: 8, cmb: 8 }), 'FX')).toBe(3 + 2 + 4);
+    const at = (p: Params, talents: Ability[], zone = 0) => pres(play([e('give', self(4, p))], undefined, zone, talents), 'FX')! - 3;
+    expect(at({ cond: 'self_affine' }, ['str'])).toBe(4 + 1);
+    expect(at({ cond: 'self_affine' }, [])).toBe(0);
+    expect(at({ cond: 'self_affine' }, ['str'], 1)).toBe(0);
+    expect(at({ cond: 'self_plain' }, [])).toBe(4);
+    expect(at({ cond: 'self_plain' }, ['str'])).toBe(1);
+    expect(at({ each: 'affinity_self' }, ['str', 'cmb'])).toBe(8 + 2);
+    expect(at({ cond: 'count_cmp', qk: 'affinity_self', qc: 'ge', qn: 2 }, ['str'])).toBe(1);
+    expect(pres(play([e('o_per', { count: 'affinity_self', amount: 2, cap: 9 })], undefined, 0, ['str', 'cmb']), 'FX')).toBe(3 + 2 + 4);
     expect(condConflict('self_affine', 'self_plain')).toMatch(/non possono/);
   });
 });
@@ -124,7 +138,7 @@ describe('«Sempre»: l’affinità vale doppio o non conta', () => {
 
   it('con la regola di un Imprevisto che la raddoppia già, resta doppia', () => {
     const threats = THREATS.map((t) => ({ ...t, effects: t.id === 'T02' ? [{ template: 't_affinity', params: { mode: 'double' } }] : undefined })) as Threat[];
-    const g = play([e('o_affinity', { who: 'own_here', mode: 'double' })], both, 0, {}, [], threats);
+    const g = play([e('o_affinity', { who: 'own_here', mode: 'double' })], both, 0, [], [], threats);
     expect([affinityOf(g, unit(g, 'ST')), affinityOf(g, unit(g, 'ST', 1))]).toEqual([4, 4]);
   });
 
@@ -142,7 +156,7 @@ describe('«Sempre»: l’affinità vale doppio o non conta', () => {
   });
 });
 
-describe('cambiare le abilità chieste da un Imprevisto', () => {
+describe('cambiare i talenti chiesti da un Imprevisto', () => {
   const asks = (g: G, z = 0) => g.s.threats[z].abilities;
 
   it('chiede anche, chiede solo, non chiede più', () => {
@@ -151,15 +165,19 @@ describe('cambiare le abilità chieste da un Imprevisto', () => {
     expect(asks(play([e('threat_ask', { mode: 'add', ab: 'str' })]))).toEqual(['str', 'cmb']);
     expect(asks(play([e('threat_ask', { mode: 'only', ab: 'mag' })]))).toEqual(['mag']);
     expect(asks(play([e('threat_ask', { mode: 'drop', ab: 'str' })]))).toEqual(['cmb']);
-    expect(asks(play([e('threat_ask', { mode: 'add', ab: 'best' })], undefined, 0, { stl: 9 }))).toEqual(['str', 'cmb', 'stl']);
+    // «Il primo talento di questa carta»: il principale; senza talenti non cambia niente.
+    expect(asks(play([e('threat_ask', { mode: 'add', ab: 'best' })], undefined, 0, ['stl', 'int']))).toEqual(['str', 'cmb', 'stl']);
+    expect(asks(play([e('threat_ask', { mode: 'add', ab: 'best' })]))).toEqual(['str', 'cmb']);
+    expect(asks(play([talent('tec'), e('threat_ask', { mode: 'add', ab: 'best' })]))).toEqual(['str', 'cmb', 'tec']);
+    expect(asks(play([talent('stl', { dir: 'down' }), e('threat_ask', { mode: 'add', ab: 'best' })], undefined, 0, ['stl', 'int']))).toEqual(['str', 'cmb', 'int']);
     const many = play(['mag', 'psy', 'tec'].map((ab) => e('threat_ask', { mode: 'add', ab })));
     expect(asks(many)).toEqual(['str', 'cmb', 'mag', 'psy']);
     // L'Imprevisto del catalogo resta com'era.
     expect(JSON.stringify(THREATS)).toBe(before);
   });
 
-  it('la carta con quell’abilità prende l’affinità', () => {
-    expect(pres(play([e('threat_ask', { mode: 'add', ab: 'best' })], undefined, 0, { stl: 9 }), 'FX')).toBe(4);
+  it('la carta con quel talento prende l’affinità', () => {
+    expect(pres(play([e('threat_ask', { mode: 'add', ab: 'best' })], undefined, 0, ['stl']), 'FX')).toBe(4);
   });
 
   it('solo se è scoperto', () => {
@@ -188,7 +206,7 @@ describe('«Quando si scopre un Imprevisto»', () => {
   });
 
   it('l’Imprevisto è già scoperto quando la reazione guarda l’affinità', () => {
-    const g = game(dbWith([mk('FX', 1, 3, [e('give', self(4, { cond: 'self_affine' }), { on: 'threat_here' })], { mag: 9 })]));
+    const g = game(dbWith([mk('FX', 1, 3, [e('give', self(4, { cond: 'self_affine' }), { on: 'threat_here' })], ['mag'])]));
     place(g, 0, 1, 'FX');
     playTurn(g, [[], []]);
     expect(pres(g, 'FX')).toBe(3 + 1 + 4);
@@ -201,22 +219,22 @@ describe('testi, vista e svelamento', () => {
       const x = specText(e(template, params, extra));
       return `${x.label}: ${x.body}`;
     };
-    expect(t('ability', { target: 'own_random_here', ab: 'str', amount: 3 })).toBe("All'arrivo: +3 Forza a un'altra tua carta a caso qui.");
-    expect(t('ability', { target: 'foe_strongest_here', ab: 'mag', dir: 'down', amount: 2 })).toBe("All'arrivo: −2 Magia alla carta avversaria più forte qui.");
-    expect(t('ability', { target: 'own_all_here', ab: 'asked', amount: 1 })).toBe("All'arrivo: +1 alle tue altre carte qui in ogni abilità chiesta dall'Imprevisto del loro rione.");
+    expect(t('ability', { target: 'own_random_here', ab: 'str' })).toBe("All'arrivo: Dà il talento Forza a un'altra tua carta a caso qui.");
+    expect(t('ability', { target: 'foe_strongest_here', ab: 'mag', dir: 'down' })).toBe("All'arrivo: Toglie il talento Magia alla carta avversaria più forte qui.");
+    expect(t('ability', { target: 'own_all_here', ab: 'asked' })).toBe("All'arrivo: Dà alle tue altre carte qui i talenti chiesti dall'Imprevisto del loro rione.");
     expect(t('o_buff', { scope: 'here', amount: 1, tf: 'affine' })).toBe('Sempre: Le tue altre carte con affinità qui hanno +1 Influenza.');
     expect(t('o_affinity', { who: 'own_here' })).toBe("Sempre: L'affinità delle tue carte qui vale doppio (fino a +6).");
-    expect(t('threat_ask', { mode: 'add', ab: 'best' })).toBe("All'arrivo: L'Imprevisto di questo rione chiede anche l'abilità più alta di questa carta, se è scoperto.");
+    expect(t('threat_ask', { mode: 'add', ab: 'best' })).toBe("All'arrivo: L'Imprevisto di questo rione chiede anche il primo talento di questa carta, se è scoperto.");
     expect(t('draw', { n: 1 }, { on: 'threat_revealed' })).toBe('Quando si scopre un Imprevisto: Peschi una carta.');
-    // Un Evento può cambiare le abilità delle tue carte, ma non le sue.
-    const ev = (target: string) => [e('ability', { target, ab: 'str', amount: 3 })];
+    // Un Evento può dare un talento alle tue carte, ma non a sé stesso.
+    const ev = (target: string) => [talent('str', { target })];
     expect(validateEffects(ev('own_random_here'), 'event')).toBeNull();
     expect(validateEffects(ev('self'), 'event')).toMatch(/questa carta/);
-    expect(cardTexts({ ...mk('EV', 1, 0, ev('own_random_here')), kind: 'event' })[0].body).toBe('+3 Forza a una tua carta a caso qui.');
+    expect(cardTexts({ ...mk('EV', 1, 0, ev('own_random_here')), kind: 'event' })[0].body).toBe('Dà il talento Forza a una tua carta a caso qui.');
   });
 
-  it('l’abilità cambiata si vede nel dettaglio e sulla carta, non su una carta coperta', () => {
-    const g = game(dbWith([mk('FX', 1, 3, [e('ability', self(3, { ab: 'str' }))])]));
+  it('il talento cambiato si vede nel dettaglio e sulla carta, non su una carta coperta', () => {
+    const g = game(dbWith([mk('FX', 1, 3, [talent('str')])]));
     const p = playFromHand(g, 0, 'FX', 0);
     g.rt.frames = [];
     resolveTurn(g, [[p], []]);
@@ -225,18 +243,18 @@ describe('testi, vista e svelamento', () => {
     const i = frames.findIndex((f) => f.fx?.code === 'FX');
     const uid = unit(g, 'FX').uid;
     const fx = revealFx(view(frames[i - 1], 0), view(frames[i], 0), frames[i], frames[i - 1].state);
-    expect(fx.units.get(uid)!.badges.map((b) => b.t)).toEqual(['+1', 'FOR +3']);
-    expect(buildView(g, 0).zones[0].units[0][0].abil).toEqual({ str: 3 });
-    // Due abilità insieme: un segno solo.
-    const h = game(dbWith([mk('FX', 1, 3, [e('ability', self(3, { ab: 'asked' }))])]));
+    expect(fx.units.get(uid)!.badges.map((b) => b.t)).toEqual(['+1', '+FOR']);
+    expect(buildView(g, 0).zones[0].units[0][0].talents).toEqual({ str: 1 });
+    // Due talenti insieme: un segno solo.
+    const h = game(dbWith([mk('FX', 1, 3, [talent('asked')])]));
     const q = playFromHand(h, 0, 'FX', 0);
     h.rt.frames = [];
     resolveTurn(h, [[q], []]);
     const fr = h.rt.frames!;
     const j = fr.findIndex((f) => f.fx?.code === 'FX');
     const two = revealFx(view(fr[j - 1], 0), view(fr[j], 0), fr[j], fr[j - 1].state);
-    expect(two.units.get(unit(h, 'FX').uid)!.badges.map((b) => b.t)).toEqual(['+2', 'ABIL +3']);
+    expect(two.units.get(unit(h, 'FX').uid)!.badges.map((b) => b.t)).toEqual(['+2', '+2 talenti']);
     unit(g, 'FX').data.covered = 1;
-    expect(buildView(g, 1).zones[0].units[0][0].abil).toEqual({});
+    expect(buildView(g, 1).zones[0].units[0][0].talents).toEqual({});
   });
 });

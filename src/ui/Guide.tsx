@@ -52,9 +52,9 @@ export function Guide({ compact }: { compact?: boolean }) {
       </Sec>
       <Sec title={<>{W.threats} e affinità</>}>
         <p>
-          Ogni {W.zone} ha un <b>{W.threat}</b> che si scopre al turno con il suo numero (1, 2, 3). Chiede alcune abilità: una carta prende{' '}
-          <b>+{CONFIG.affinity.perAbility} {W.pres} per ogni abilità richiesta in cui ha {CONFIG.affinity.min} o più</b>, al massimo +{CONFIG.affinity.max}. È il personaggio giusto nel posto
-          giusto.
+          Ogni {W.zone} ha un <b>{W.threat}</b> che si scopre al turno con il suo numero (1, 2, 3). Chiede da 1 a 3 <b>talenti</b>: una carta prende{' '}
+          <b>+{CONFIG.affinity.perTalent} {W.pres} per ogni talento richiesto che ha</b>, al massimo +{CONFIG.affinity.max}. È il personaggio giusto nel posto
+          giusto. I talenti di una carta si leggono nella sua scheda; molte carte non ne hanno. In tutto sono 12, in quattro famiglie:
         </p>
         <div className="kv small">
           {FAMILIES.map((f) => (
@@ -64,7 +64,7 @@ export function Guide({ compact }: { compact?: boolean }) {
             </div>
           ))}
         </div>
-        <p className="small muted">La famiglia di una carta è quella con la somma più alta delle sue tre abilità.</p>
+        <p className="small muted">Ogni carta ha anche una famiglia, scritta nella sua scheda: serve ai filtri e a qualche effetto, non dà {W.pres}.</p>
         <p>
           Quasi tutti gli {W.threats} hanno anche <b>una regola per il loro {W.zone}</b>, uguale per te e per il bot: per esempio «Qui le carte
           con Costo 4 o più hanno +1 {W.pres}», «Quando si scopre, ogni giocatore pesca una carta» o «Le carte qui non possono essere
@@ -72,8 +72,8 @@ export function Guide({ compact }: { compact?: boolean }) {
           partita tocca <b>⚑ regola</b> sotto l'{W.threat} per leggerla.
         </p>
         <p>
-          Alcuni effetti cambiano le abilità di una carta in gioco, quelle chieste da un {W.threat}, o fanno valere doppio l'affinità. Nella
-          scheda di una carta in gioco le abilità cambiate hanno ▲ o ▼ e il numero che conta adesso.
+          Alcuni effetti danno o tolgono un talento a una carta in gioco, cambiano i talenti chiesti da un {W.threat}, o fanno valere doppio
+          l'affinità. Nella scheda di una carta in gioco i talenti che il suo {W.zone} chiede hanno ✓, quelli dati hanno ▲ e quelli tolti ▼.
         </p>
       </Sec>
       <Sec title="Fine della partita">
@@ -249,10 +249,10 @@ export function Guide({ compact }: { compact?: boolean }) {
             Esce un numero da 1 a 6, a caso, e gli effetti legati lo usano: «se esce 5 o 6…», oppure tanta {W.pres} quanto il risultato. Non
             c'entra con i {W.dice} che spendi per giocare. «Puoi rilanciarlo una volta»: vedi il risultato e scegli se tenerlo.
           </span>
-          <b>Abilità cambiata</b>
+          <b>Talento dato o tolto</b>
           <span>
-            «+3 Forza» alza l'abilità di quella carta finché resta in gioco, sempre fra 1 e 10. Non dà {W.pres} da sola: serve se arriva a{' '}
-            {CONFIG.affinity.min} e l'{W.threat} del {W.zone} chiede quell'abilità.
+            «Dà il talento Forza» vale finché quella carta resta in gioco. Non dà {W.pres} da solo: serve se l'{W.threat} del suo {W.zone} chiede
+            quel talento.
           </span>
           <b>Con affinità / senza affinità</b>
           <span>
@@ -614,19 +614,19 @@ export function Guide({ compact }: { compact?: boolean }) {
             6 o 1, e «Quando l'avversario lancia un dado». Il bot non sa che cosa uscirà: sceglie guardando la media dei risultati.
           </li>
           <li>
-            <b>Affinità e abilità</b>: «Cambia un'abilità» alza o abbassa una delle 12 abilità di carte in gioco, o tutte quelle chieste
-            dall'{W.threat} del loro {W.zone}; «Cambia le abilità chieste da un {W.threat}» ne aggiunge una (fino a 4), le sostituisce o ne toglie
-            una; «L'affinità vale doppio, o non conta» vale finché la carta è in gioco. Nuovi filtri «con affinità» e «senza affinità»,
+            <b>Affinità e talenti</b>: «Dà o toglie un talento» cambia i talenti di carte in gioco, uno preciso o tutti quelli chiesti
+            dall'{W.threat} del loro {W.zone}; «Cambia i talenti chiesti da un {W.threat}» ne aggiunge uno (fino a 4), li sostituisce o ne toglie
+            uno; «L'affinità vale doppio, o non conta» vale finché la carta è in gioco. Nuovi filtri «con affinità» e «senza affinità»,
             condizioni «se questa carta ha (o non ha) affinità qui», conteggio «per ogni punto di affinità di questa carta», inneschi «Quando
             si scopre un {W.threat}» e «Quando si scopre l'{W.threat} di questo {W.zone}» (chi è già in gioco quando si scopre).
           </li>
           <li>
-            <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, le 12 abilità, la storia,
+            <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, famiglia, talenti, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.
           </li>
           <li>
-            <b>Cambiare gli {W.threats}</b>: nella scheda «{W.threats}» dell'EDITOR scegli per ognuno le abilità che chiede (da 1 a 3) e fino a
+            <b>Cambiare gli {W.threats}</b>: nella scheda «{W.threats}» dell'EDITOR scegli per ognuno i talenti che chiede (da 1 a 3) e fino a
             2 regole per il suo {W.zone}, fra 14 modelli: {W.pres} in più o in meno a certe carte, punti sul totale, chi vince in parità,
             affinità doppia o nulla, carte bloccate, costi diversi, cosa succede quando si scopre, a fine turno o quando arriva una carta. Nome
             e luogo restano quelli. «Ripristina originale» lo rimette com'era.

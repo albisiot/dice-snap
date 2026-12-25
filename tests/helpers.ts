@@ -2,18 +2,17 @@ import { buildDb } from '../src/engine/effects/compile';
 import { createGame } from '../src/engine/game';
 import { addToHand, putIntoPlay } from '../src/engine/core';
 import { THREATS } from '../src/data/threats';
-import type { CardDef, Db, EffectSpec, G, Side, Stats, Threat } from '../src/engine/types';
+import type { Ability, CardDef, Db, EffectSpec, Family, G, Side, Threat } from '../src/engine/types';
 
-export const flat = (v = 5): Stats => ({ str: v, spd: v, res: v, int: v, wil: v, per: v, luk: v, mag: v, psy: v, cmb: v, tec: v, stl: v });
-
-export function mk(code: string, cost: number, presence: number, effects: EffectSpec[] = [], stats: Partial<Stats> = {}): CardDef {
+export function mk(code: string, cost: number, presence: number, effects: EffectSpec[] = [], talents: Ability[] = [], family: Family = 'body'): CardDef {
   return {
     code,
     name: code,
     epithet: '',
     faction: 'neutral',
     rarity: 1,
-    stats: { ...flat(), ...stats },
+    family,
+    talents,
     cost,
     presence,
     effects,
