@@ -7,7 +7,7 @@ import type { BotReply, BotRequest } from '../engine/botJob';
 import type { MatchRecord } from '../engine/match';
 import type { G, Side } from '../engine/types';
 
-type Job = { run: () => BotPlan; resolve: (plan: BotPlan) => void; reject: (e: unknown) => void };
+type Job = { run: () => BotPlan; resolve: (plan: BotPlan) => void; reject: (e: unknown) => void; /** Pensato in anticipo: si lascia perdere. */ drop?: () => void };
 
 /** undefined: non ancora creato; null: non disponibile, si pensa sulla pagina. */
 let worker: Worker | null | undefined;
@@ -27,6 +27,9 @@ function onPage(job: Job) {
   }, 40);
 }
 
+/** Il worker non ha risposto: si pensa sulla pagina, ma non in anticipo (lo schermo si fermerebbe mentre stai scegliendo). */
+const fallBack = (job: Job) => (job.drop ? job.drop() : onPage(job));
+
 /** Il worker non funziona: da qui in poi si pensa sulla pagina, anche per le richieste già spedite. */
 function giveUp() {
   worker?.terminate();
@@ -34,7 +37,7 @@ function giveUp() {
   sentCards = null;
   const jobs = [...waiting.values()];
   waiting.clear();
-  jobs.forEach(onPage);
+  jobs.forEach(fallBack);
 }
 
 /**
@@ -64,7 +67,7 @@ function getWorker(): Worker | null {
     waiting.delete(e.data.id);
     // Se nel worker qualcosa va storto si riprova sulla pagina: se sbaglia anche lì, l'errore si vede nella partita.
     if ('plan' in e.data) job.resolve(e.data.plan);
-    else onPage(job);
+    else fallBack(job);
   };
   worker.onerror = (e) => {
     e.preventDefault();
@@ -92,23 +95,43 @@ export function prepareBot(rec: MatchRecord) {
   }
 }
 
+function send(job: Job, rec: MatchRecord, g: G, side: Side, level: BotLevel, known?: BotPlan) {
+  const w = getWorker();
+  if (!w) return fallBack(job);
+  const id = nextId++;
+  waiting.set(id, job);
+  try {
+    sendCatalog(w, rec);
+    const req: BotRequest = { type: 'plan', id, s: g.s, side, level, known };
+    w.postMessage(req);
+  } catch {
+    // Lo stato non si riesce a copiare (non dovrebbe succedere): questa volta si pensa sulla pagina.
+    waiting.delete(id);
+    sentCards = null;
+    fallBack(job);
+  }
+}
+
+/** Le giocate pensate in anticipo, una per stato della partita. null: non è riuscito, si ripensa da capo. */
+const early = new WeakMap<G, { side: Side; level: BotLevel; plan: Promise<BotPlan | null> }>();
+
+/**
+ * Il bot comincia a pensare mentre tu scegli ancora: a «Fine turno» la sua giocata di solito è già pronta. Non sa che cosa
+ * stai scegliendo, e la giocata è la stessa che farebbe dopo. Solo nel worker.
+ */
+export function thinkAhead(rec: MatchRecord, g: G, side: Side, level: BotLevel) {
+  if (early.has(g)) return;
+  const plan = new Promise<BotPlan | null>((resolve) => {
+    const drop = () => resolve(null);
+    send({ run: () => chooseBotPlays(g, side, level), resolve, reject: drop, drop }, rec, g, side, level);
+  });
+  early.set(g, { side, level, plan });
+}
+
 /** La giocata del bot per side: la stessa di chooseBotPlays, pensata nel worker quando si può. */
 export function askBot(rec: MatchRecord, g: G, side: Side, level: BotLevel, known?: BotPlan): Promise<BotPlan> {
-  return new Promise((resolve, reject) => {
-    const job: Job = { run: () => chooseBotPlays(g, side, level, known), resolve, reject };
-    const w = getWorker();
-    if (!w) return onPage(job);
-    const id = nextId++;
-    waiting.set(id, job);
-    try {
-      sendCatalog(w, rec);
-      const req: BotRequest = { type: 'plan', id, s: g.s, side, level, known };
-      w.postMessage(req);
-    } catch {
-      // Lo stato non si riesce a copiare (non dovrebbe succedere): questa volta si pensa sulla pagina.
-      waiting.delete(id);
-      sentCards = null;
-      onPage(job);
-    }
-  });
+  const now = () =>
+    new Promise<BotPlan>((resolve, reject) => send({ run: () => chooseBotPlays(g, side, level, known), resolve, reject }, rec, g, side, level, known));
+  const ready = known ? undefined : early.get(g);
+  return ready?.side === side && ready.level === level ? ready.plan.then((p) => p ?? now()) : now();
 }

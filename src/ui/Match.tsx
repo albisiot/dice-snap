@@ -8,11 +8,11 @@ import { CONFIG } from '../engine/config';
 import { threatTexts } from '../engine/effects/threats';
 import { ABILITY_NAMES, ABILITY_SHORT, W } from '../engine/theme';
 import type { CardDef, Choice, ForceMode, Frame, G, Move, Play } from '../engine/types';
-import { buildView, forViewer, peekPlan, renderLog, type Closing, type HandView, type SideView, type UnitView } from '../engine/view';
+import { affinityIfPlayed, buildView, forViewer, peekPlan, renderLog, type Closing, type HandView, type SideView, type UnitView } from '../engine/view';
 import { MOMENTS } from '../engine/effects/templates';
 import { frameMs, revealFx } from './revealFx';
-import { askBot, prepareBot } from './botClient';
-import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, UnitCard, handMarkLines, questText } from './common';
+import { askBot, prepareBot, thinkAhead } from './botClient';
+import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, Talents, UnitCard, handMarkLines, questText } from './common';
 import { Guide } from './later';
 import { saveMatch } from './store';
 
@@ -235,6 +235,10 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
       live = false;
     };
   }, [g, iSeeFirst, peekReady, rec]);
+  // Se il bot non deve vedere la tua giocata, comincia a pensare mentre scegli: a «Fine turno» di solito è già pronto.
+  useEffect(() => {
+    if (phase === 'plan' && !seesFirst(g, HUMAN) && !seesFirst(g, BOT)) thinkAhead(rec, g, BOT, rec.level);
+  }, [g, phase, rec]);
   /** Vedi prima la giocata avversaria, ma il bot non l'ha ancora scelta: «Fine turno» aspetta. */
   const waitingPeek = iSeeFirst && !peekReady && peekFailed !== g.s.turn;
   const peek = useMemo(() => (peekReady && phase !== 'reveal' ? peekPlan(g, HUMAN, foeFirst!.plan) : null), [g, foeFirst, peekReady, phase]);
@@ -255,6 +259,8 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
       : sel !== null && validatePlays(g, HUMAN, [...pending, { hid: sel, zone: z }], acts, moves) === null;
   const movingUnit = moveSel !== null ? findUnit(g, moveSel) : undefined;
   const selectedCard = sel !== null ? handById.get(sel) : undefined;
+  /** Con una carta scelta: l'affinità che prenderebbe in ogni rione dove può andare. */
+  const affinity = selectedCard && phase === 'plan' ? view.zones.map((z) => (zoneValid(z.idx) ? affinityIfPlayed(g, HUMAN, selectedCard, z.idx) : 0)) : [];
 
   // Giocate obbligate «a caso» o «del bot»: le carte le sceglie il gioco, la mano resta ferma.
   const autoplay = phase === 'plan' && (view.forced.includes('random') || view.forced.includes('bot'));
@@ -654,7 +660,9 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                       <div className="tline">
                       <div className="abil">
                         {zv.threat.abilities.map((a) => (
-                          <span key={a}>{ABILITY_SHORT[a]}</span>
+                          <span key={a} className={affinity[zv.idx] > 0 && card(selectedCard!.code).talents.includes(a) ? 'has' : undefined}>
+                            {ABILITY_SHORT[a]}
+                          </span>
                         ))}
                       </div>
                       <button
@@ -685,6 +693,11 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                   {zv.totals[0]}
                   {zv.frozen[0] && <span className="frozen" aria-label="totale fermo">❄</span>}
                 </div>
+                {affinity[zv.idx] > 0 && (
+                  <b className="zaff" title={`Affinità: qui questa carta prende +${affinity[zv.idx]} ${W.pres}`}>
+                    +{affinity[zv.idx]}
+                  </b>
+                )}
               </div>
               {renderEvents(zv.idx, 0)}
               {renderSlots(zv.idx, 0)}
@@ -697,7 +710,17 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
         {phase === 'thinking' && 'Il bot sceglie le sue carte…'}
         {phase === 'reveal' && fxCaption()}
         {phase === 'plan' && error && <span className="error">{error}</span>}
-        {phase === 'plan' && !error && sel !== null && 'Tocca un rione evidenziato per giocare la carta.'}
+        {phase === 'plan' && !error && sel !== null && (
+          <>
+            {affinity.some((n) => n > 0) ? (
+              <>
+                Tocca un {W.zone} evidenziato. In <b className="zaff-key">verde</b> l'affinità.
+              </>
+            ) : (
+              `Tocca un ${W.zone} evidenziato per giocare la carta.`
+            )}
+          </>
+        )}
         {phase === 'plan' && !error && movingUnit && (
           <>
             Tocca il {W.zone} dove spostare {movingUnit.name}.{' '}
@@ -730,7 +753,10 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
             {selectedCard && phase === 'plan' && (
               <div className="panel selpanel marks" ref={selPanelRef}>
                 <div className="row">
-                  <b className="grow">{card(selectedCard.code).name}</b>
+                  <div className="grow">
+                    <b>{card(selectedCard.code).name}</b>
+                    {card(selectedCard.code).talents.length > 0 && <Talents card={card(selectedCard.code)} />}
+                  </div>
                   <button className="btn small" onClick={() => setDetail({ kind: 'hand', hid: selectedCard.hid })}>
                     Dettagli
                   </button>
@@ -1097,7 +1123,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               className="btn danger"
               disabled={!!view.noQuit}
               onClick={() => {
-                if (confirm('Abbandonare la partita? Conterà come una sconfitta e non si potrà riprendere.')) {
+                if (confirm('Abbandonare la partita? Non si potrà riprendere.')) {
                   saveMatch(null);
                   onExit();
                 }

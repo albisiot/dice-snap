@@ -5,6 +5,7 @@ import { PART_OF, cardName } from '../engine/effects/templates';
 import { ABILITY_NAMES, FACTION_ONE, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
 import { ABILITIES, type Ability, type CardDef, type Faction, type Quest, type Rarity, type Threat } from '../engine/types';
 import type { ExtraView, UnitView } from '../engine/view';
+import { useBack } from './back';
 import type { CardFx } from './revealFx';
 
 export const RARITY_COLOR: Record<Rarity, string> = {
@@ -322,7 +323,7 @@ export function UnitCard({
         <FxBadges fx={fx} />
         <div className="name">{u.name}</div>
         <span className="pres">{u.pres}</span>
-        <div className="name muted">{W.token}</div>
+        <div className="name kind">{W.token}</div>
       </div>
     );
   }
@@ -427,7 +428,7 @@ export function EffectLines({ card, part }: { card: CardDef; part?: string | nul
 }
 
 /** I talenti di una carta. req: quelli che chiede l'Imprevisto del suo rione; changed: quelli dati (1) o tolti (−1) dagli effetti. */
-function Talents({ card, req, changed }: { card: CardDef; req: Ability[]; changed: Partial<Record<Ability, 1 | -1>> }) {
+export function Talents({ card, req = [], changed = {} }: { card: CardDef; req?: Ability[]; changed?: Partial<Record<Ability, 1 | -1>> }) {
   const list = [...card.talents, ...ABILITIES.filter((a) => changed[a] === 1)];
   return (
     <div className="talents">
@@ -513,6 +514,7 @@ export function BigCard({ card, threat, extra, changed = {} }: { card: CardDef; 
 }
 
 export function Modal({ onClose, children, title }: { onClose: () => void; children: ReactNode; title?: string }) {
+  useBack(onClose, 2);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);

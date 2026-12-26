@@ -2,8 +2,9 @@
 import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { CONFIG } from '../engine/config';
 import { cardPlainText } from '../engine/effects/compile';
-import { FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES } from '../engine/theme';
-import { FAMILIES, type CardDef, type Faction, type Family, type Rarity } from '../engine/types';
+import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES } from '../engine/theme';
+import { FAMILIES, FAMILY_ABILITIES, type Ability, type CardDef, type Faction, type Family, type Rarity } from '../engine/types';
+import { useBack } from './back';
 import { BigCard, Die, HandCard, Modal, RARITY_COLOR } from './common';
 import { newId, type Deck } from './store';
 
@@ -17,39 +18,52 @@ export function CardBrowser({ cards, picked, onPick, mine = NONE }: { cards: Car
   const [fac, setFac] = useState<Faction | ''>('');
   const [fam, setFam] = useState<Family | ''>('');
   const [cost, setCost] = useState<number>(-1);
+  const [tal, setTal] = useState<Ability | ''>('');
   const [q, setQ] = useState('');
   const [info, setInfo] = useState<CardDef | null>(null);
   // Mentre scrivi, la casella si aggiorna subito; l'elenco (centinaia di carte) si ridisegna appena c'è tempo,
   // e se scrivi un'altra lettera prima che abbia finito ricomincia da quella.
   const query = useDeferredValue(q);
-  // Nome ed effetti di ogni carta in minuscolo, preparati alla prima ricerca e poi riusati (prima si rifacevano a ogni lettera).
+  // Nome, talenti ed effetti di ogni carta in minuscolo, preparati alla prima ricerca e poi riusati (prima si rifacevano a ogni lettera).
   const searchText = useMemo(() => new Map<string, string>(), [cards]);
   const list = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const textOf = (c: CardDef) => {
       let t = searchText.get(c.code);
       if (t === undefined) {
-        t = `${c.name}\n${cardPlainText(c)}`.toLowerCase();
+        t = `${c.name}\n${c.talents.map((a) => ABILITY_NAMES[a]).join(', ')}\n${cardPlainText(c)}`.toLowerCase();
         searchText.set(c.code, t);
       }
       return t;
     };
     return cards
-      .filter((c) => (!onlyMine || mineSet.has(c.code)) && (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || c.family === fam) && (cost < 0 || (cost === 6 ? c.cost >= 6 : c.cost === cost)))
+      .filter((c) => (!onlyMine || mineSet.has(c.code)) && (!rar || c.rarity === rar) && (!fac || c.faction === fac) && (!fam || c.family === fam) && (!tal || c.talents.includes(tal)) && (cost < 0 || (cost === 6 ? c.cost >= 6 : c.cost === cost)))
       .filter((c) => !needle || textOf(c).includes(needle))
       .sort((a, b) => a.rarity - b.rarity || a.cost - b.cost || a.name.localeCompare(b.name));
-  }, [cards, rar, fac, fam, cost, query, onlyMine, mineSet, searchText]);
+  }, [cards, rar, fac, fam, cost, tal, query, onlyMine, mineSet, searchText]);
 
   return (
     <div className="page" style={{ padding: 0 }}>
       <div className="filters">
-        <input placeholder="Cerca nome o effetto…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, minWidth: 140 }} />
-        <select value={cost} onChange={(e) => setCost(Number(e.target.value))}>
+        <input placeholder="Cerca nome, talento o effetto…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, minWidth: 140 }} />
+        <select value={cost} onChange={(e) => setCost(Number(e.target.value))} aria-label="Costo">
           <option value={-1}>Ogni Costo</option>
           {[0, 1, 2, 3, 4, 5, 6].map((c) => (
             <option key={c} value={c}>
               Costo {c === 6 ? '6 o più' : c}
             </option>
+          ))}
+        </select>
+        <select value={tal} onChange={(e) => setTal(e.target.value as Ability | '')} aria-label="Talento">
+          <option value="">Ogni talento</option>
+          {FAMILIES.map((f) => (
+            <optgroup key={f} label={FAMILY_NAMES[f]}>
+              {FAMILY_ABILITIES[f].map((a) => (
+                <option key={a} value={a}>
+                  {ABILITY_NAMES[a]}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       </div>
@@ -151,6 +165,13 @@ function Curve({ cards }: { cards: CardDef[] }) {
 export function DeckEditor({ deck, cards, mine, onSave, onCancel }: { deck: Deck; cards: CardDef[]; mine?: CardDef[]; onSave: (d: Deck) => void; onCancel: () => void }) {
   const [name, setName] = useState(deck.name);
   const [list, setList] = useState<string[]>(deck.cards.filter((c) => cards.some((x) => x.code === c)));
+  const [start] = useState(list);
+  /** La freccia in alto e il tasto Indietro: le modifiche non salvate non si perdono senza dirlo. */
+  const leave = () => {
+    const dirty = name !== deck.name || list.length !== start.length || list.some((c) => !start.includes(c));
+    if (!dirty || confirm('Il mazzo ha modifiche non salvate. Uscire senza salvare?')) onCancel();
+  };
+  useBack(leave, 1);
   const byCode = new Map(cards.map((c) => [c.code, c]));
   // Stabili fra un disegno e l'altro: scrivendo il nome del mazzo la griglia delle carte non si ridisegna.
   const picked = useMemo(() => new Set(list), [list]);
@@ -164,7 +185,7 @@ export function DeckEditor({ deck, cards, mine, onSave, onCancel }: { deck: Deck
   return (
     <div className="app">
       <div className="topbar">
-        <button className="icon-btn" onClick={onCancel} aria-label="Indietro">
+        <button className="icon-btn" onClick={leave} aria-label="Indietro">
           ←
         </button>
         <h2>Mazzo</h2>

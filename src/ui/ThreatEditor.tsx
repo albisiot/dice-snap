@@ -8,6 +8,7 @@ import { MAX_THREAT_EFFECTS, THREAT_TEMPLATES, THREAT_TEMPLATE_MAP, threatEffect
 import { ABILITY_NAMES, FAMILY_NAMES, W } from '../engine/theme';
 import { FAMILIES, FAMILY_ABILITIES, type Ability, type Threat, type ThreatEffectSpec } from '../engine/types';
 import type { ShareRequest } from './ShareDialogs';
+import { useDraft } from './back';
 import { revealEditorForm } from './common';
 
 const GROUPS = [...new Set(THREAT_TEMPLATES.map((t) => t.group))];
@@ -28,6 +29,8 @@ export function ThreatEditor({
   onChange,
   onShare,
   onMsg,
+  onDirty,
+  mayLeave,
 }: {
   /** Gli Imprevisti con le modifiche valide. */
   threats: Threat[];
@@ -35,6 +38,10 @@ export function ThreatEditor({
   onChange: (m: ThreatOverrides) => void;
   onShare: (req: ShareRequest) => void;
   onMsg: (m: string) => void;
+  /** Dice se ci sono modifiche non salvate. */
+  onDirty: (dirty: boolean) => void;
+  /** Si può lasciare l'Imprevisto aperto? (chiede, se ci sono modifiche non salvate) */
+  mayLeave: () => boolean;
 }) {
   const [id, setId] = useState(threats[0].id);
   const current = threats.find((t) => t.id === id) ?? threats[0];
@@ -49,6 +56,7 @@ export function ThreatEditor({
               key={t.id}
               className={`ed-item ${t.id === current.id ? 'on' : ''}`}
               onClick={(e) => {
+                if (t.id !== current.id && !mayLeave()) return;
                 setId(t.id);
                 revealEditorForm(e.currentTarget);
               }}
@@ -72,6 +80,7 @@ export function ThreatEditor({
         key={current.id + JSON.stringify(threatMods[current.id] ?? null)}
         threat={current}
         modified={modified}
+        onDirty={onDirty}
         onSave={(abilities, effects) => {
           const o = diffFrom(official(current.id), abilities, effects);
           const next = { ...threatMods };
@@ -95,12 +104,14 @@ export function ThreatEditor({
 function ThreatForm({
   threat,
   modified,
+  onDirty,
   onSave,
   onReset,
   onShare,
 }: {
   threat: Threat;
   modified: boolean;
+  onDirty: (dirty: boolean) => void;
   onSave: (abilities: Ability[], effects: ThreatEffectSpec[]) => void;
   onReset: () => void;
   onShare: () => void;
@@ -110,6 +121,8 @@ function ThreatForm({
   const [effects, setEffects] = useState<ThreatEffectSpec[]>(() => (threat.effects ?? []).map((e) => ({ template: e.template, params: threatWithDefaults(THREAT_TEMPLATE_MAP[e.template], e.params) })));
   const error = validateAbilities(abilities, minAbilities(threat.id)) ?? validateThreatEffects(effects);
   const dirty = !same(abilities, threat.abilities) || !same(effects, threat.effects ?? []);
+
+  const markSaved = useDraft(JSON.stringify([abilities, effects]), onDirty);
 
   const toggle = (a: Ability) => setAbilities(abilities.includes(a) ? abilities.filter((x) => x !== a) : [...abilities, a]);
   const update = (i: number, e: ThreatEffectSpec) => setEffects(effects.map((x, k) => (k === i ? e : x)));
@@ -135,7 +148,12 @@ function ThreatForm({
             Ripristina originale
           </button>
         )}
-        <button className="btn primary small" disabled={!!error || !dirty} onClick={() => onSave(abilities, effects)}>
+        <button className="btn primary small" disabled={!!error || !dirty}
+          onClick={() => {
+            markSaved();
+            onSave(abilities, effects);
+          }}
+        >
           Salva
         </button>
       </div>

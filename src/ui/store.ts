@@ -47,8 +47,10 @@ function save(key: string, value: unknown) {
 export const STARTER: Deck = { id: 'starter', name: 'Mazzo pronto', cards: STARTER_DECK };
 
 export function loadDecks(): Deck[] {
-  const list = load<Deck[]>(KEYS.decks, []);
-  return list.length ? list : [STARTER];
+  const list = load<unknown>(KEYS.decks, []);
+  // Un mazzo salvato male si salta: non deve impedire all'app di aprirsi.
+  const ok = Array.isArray(list) ? (list as Deck[]).filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string' && Array.isArray(d.cards)) : [];
+  return ok.length ? ok : [STARTER];
 }
 export const saveDecks = (d: Deck[]) => save(KEYS.decks, d);
 
@@ -63,14 +65,17 @@ export const saveCustom = (c: CardDef[]) => save(KEYS.custom, c.length ? c : nul
 export const loadThreatMods = () => load<unknown>(KEYS.threats, {});
 export const saveThreatMods = (m: Record<string, unknown>) => save(KEYS.threats, Object.keys(m).length ? m : null);
 
-/** La partita in corso. La sua copia del catalogo può essere di quando le carte avevano 12 abilità: si converte ai talenti. */
+/**
+ * La partita in corso, o null se non c'è o le manca un pezzo. La sua copia del catalogo può essere di quando le carte
+ * avevano 12 abilità: si converte ai talenti.
+ */
 export function loadMatch(): MatchRecord | null {
   const m = load<MatchRecord | null>(KEYS.match, null);
-  return m && Array.isArray(m.cards) ? { ...m, cards: m.cards.map(upgradeCard) } : m;
+  return m && [m.cards, m.threats, m.decks, m.turns].every(Array.isArray) ? { ...m, cards: m.cards.map(upgradeCard) } : null;
 }
 export const saveMatch = (m: MatchRecord | null) => save(KEYS.match, m);
 
-export const loadSettings = () => load<Settings>(KEYS.settings, { deckId: 'starter', level: 'normal', speed: 1 });
+export const loadSettings = (): Settings => ({ deckId: 'starter', level: 'normal', speed: 1, ...load<Partial<Settings>>(KEYS.settings, {}) });
 export const saveSettings = (s: Settings) => save(KEYS.settings, s);
 
 export function newId() {

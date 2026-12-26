@@ -54,7 +54,9 @@ export function Guide({ compact }: { compact?: boolean }) {
         <p>
           Ogni {W.zone} ha un <b>{W.threat}</b> che si scopre al turno con il suo numero (1, 2, 3). Chiede da 1 a 3 <b>talenti</b>: una carta prende{' '}
           <b>+{CONFIG.affinity.perTalent} {W.pres} per ogni talento richiesto che ha</b>, al massimo +{CONFIG.affinity.max}. È il personaggio giusto nel posto
-          giusto. I talenti di una carta si leggono nella sua scheda; molte carte non ne hanno. In tutto sono 12, in quattro famiglie:
+          giusto. Quando scegli una carta dalla mano vedi i suoi talenti e, in <b>verde</b> sui {W.zones}, il +1 o +2 che prenderebbe lì. Molte
+          carte non hanno talenti; per trovare quelle che ne hanno uno preciso usa il filtro «Ogni talento» in «Carte» e nei mazzi. In tutto
+          sono 12, in quattro famiglie:
         </p>
         <div className="kv small">
           {FAMILIES.map((f) => (
@@ -343,7 +345,11 @@ export function Guide({ compact }: { compact?: boolean }) {
           <li>
             <b>Facile</b> gioca a caso fra le giocate valide; <b>Normale</b> sceglie la giocata che migliora di più il tabellone adesso;{' '}
             <b>Difficile</b> confronta più piani e li gioca fino alla fine della partita in tanti «mondi possibili», immaginando le carte che
-            potresti avere in mano: non guarda la tua mano né l'ordine del tuo mazzo.
+            potresti avere in mano: non guarda la tua mano né l'ordine del tuo mazzo. Pensa mentre scegli tu, senza sapere che cosa scegli.
+          </li>
+          <li>
+            <b>Tasto Indietro</b> del telefono: chiude la finestra aperta o torna alla schermata prima. Da una partita torna al menu, e la partita
+            resta salvata; se un mazzo o una carta ha modifiche non salvate, prima chiede.
           </li>
           <li>
             <b>Come app, anche senza rete</b>: dal telefono, nella schermata iniziale tocca «Installa l'app» (Android, Chrome, Edge). Su iPhone e

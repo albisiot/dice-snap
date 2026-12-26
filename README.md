@@ -283,7 +283,14 @@ in corso restano salvati sul dispositivo (localStorage).
 - **Bot Difficile che guarda avanti**: confronta il piano goloso con altri trovati da una ricerca a fascio e li gioca fino
   alla fine della partita in più mondi possibili (mano avversaria immaginata, mazzi rimescolati), senza sbirciare.
 - **Il bot pensa a parte**: sceglie le sue carte in un Web Worker, così lo schermo non si blocca nemmeno quando il
-  Difficile ci mette qualche secondo su un telefono. Se il worker non parte, il bot pensa sulla pagina come prima.
+  Difficile ci mette qualche secondo su un telefono. Comincia mentre scegli tu (senza sapere che cosa scegli), così a
+  «Fine turno» di solito ha già finito. Se il worker non parte, il bot pensa sulla pagina come prima.
+- **Affinità in vista**: scelta una carta dalla mano si vedono i suoi talenti e, su ogni rione dove può andare, il +1 o +2
+  che prenderebbe; in «Carte» e nei mazzi c'è un filtro per talento, e la ricerca trova anche i talenti.
+- **Tasto Indietro**: chiude la finestra aperta o torna alla schermata prima invece di uscire dal gioco; se un mazzo, una
+  carta o un Imprevisto ha modifiche non salvate, prima chiede.
+- **Se qualcosa si rompe**: una partita salvata che non si apre mostra un messaggio con «Ricomincia» invece di una pagina
+  vuota; mazzi e carte non si toccano.
 
 ## Comandi
 
@@ -338,7 +345,8 @@ src/engine/   motore delle regole, puro e deterministico (nessun Date.now o Math
 src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json), carte create (custom.ts),
               modifiche agli Imprevisti (threatMods.ts)
 src/ui/       schermate React; share.ts (link di condivisione), pwa.ts (app installabile),
-              botWorker.ts e botClient.ts (il bot nel Web Worker, con il ripiego sulla pagina)
+              botWorker.ts e botClient.ts (il bot nel Web Worker, con il ripiego sulla pagina),
+              back.ts (il tasto Indietro), Safe.tsx (il messaggio al posto di una schermata rotta)
 tests/        test (Vitest)
 scripts/      simulatore, icone, service worker
 ```

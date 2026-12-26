@@ -12,6 +12,7 @@ import { DRAW_ACTIONS, GS_ACTIONS, GS_PLACE, MOMENTS, TEMPLATE_LIST, TEMPLATES, 
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
 import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
 import { FAMILIES, FAMILY_ABILITIES, type Ability, type CardDef, type EffectSpec, type Faction, type Family, type Rarity, type Threat } from '../engine/types';
+import { useBack, useDraft } from './back';
 import { BigCard, Die, Emblem, RARITY_COLOR, revealEditorForm } from './common';
 import type { ShareRequest } from './ShareDialogs';
 import { ThreatEditor } from './ThreatEditor';
@@ -190,6 +191,17 @@ export function Editor({
   const [confirmReset, setConfirmReset] = useState(false);
   const nThreats = Object.keys(threatMods).length;
   const fileRef = useRef<HTMLInputElement>(null);
+  /** La carta o l'Imprevisto aperto ha modifiche non salvate. */
+  const dirty = useRef(false);
+  const onDirty = (d: boolean) => {
+    dirty.current = d;
+  };
+  /** Prima di lasciare quello che è aperto: se ci sono modifiche non salvate, chiede. */
+  const mayLeave = () => !dirty.current || confirm('Hai modifiche non salvate: se continui si perdono. Continuare?');
+  const leave = () => {
+    if (mayLeave()) onBack();
+  };
+  useBack(leave, 1);
 
   const needle = q.trim().toLowerCase();
   const list = allCards.filter(
@@ -280,7 +292,7 @@ export function Editor({
   return (
     <div className="app wide">
       <div className="topbar">
-        <button className="icon-btn" onClick={onBack} aria-label="Indietro">
+        <button className="icon-btn" onClick={leave} aria-label="Indietro">
           ←
         </button>
         <h2>EDITOR</h2>
@@ -306,10 +318,10 @@ export function Editor({
       </div>
       <div className="page">
         <div className="ed-tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'cards'} className={`chip ${tab === 'cards' ? 'on' : ''}`} onClick={() => setTab('cards')}>
+          <button role="tab" aria-selected={tab === 'cards'} className={`chip ${tab === 'cards' ? 'on' : ''}`} onClick={() => tab !== 'cards' && mayLeave() && setTab('cards')}>
             Carte
           </button>
-          <button role="tab" aria-selected={tab === 'threats'} className={`chip ${tab === 'threats' ? 'on' : ''}`} onClick={() => setTab('threats')}>
+          <button role="tab" aria-selected={tab === 'threats'} className={`chip ${tab === 'threats' ? 'on' : ''}`} onClick={() => tab !== 'threats' && mayLeave() && setTab('threats')}>
             {W.threats}
             {nThreats > 0 ? ` (${nThreats === 1 ? '1 modificato' : `${nThreats} modificati`})` : ''}
           </button>
@@ -355,7 +367,7 @@ export function Editor({
             )}
             {msg && <div className="panel small">{msg}</div>}
             {threatErrors.length > 0 && <div className="error small">Modifiche agli {W.threats} ignorate: {threatErrors.join(' ')}</div>}
-            <ThreatEditor threats={threats} threatMods={threatMods} onChange={onThreatChange} onShare={onShare} onMsg={setMsg} />
+            <ThreatEditor threats={threats} threatMods={threatMods} onChange={onThreatChange} onShare={onShare} onMsg={setMsg} onDirty={onDirty} mayLeave={mayLeave} />
           </>
         ) : (
           <>
@@ -385,6 +397,7 @@ export function Editor({
             <button
               className="btn primary"
               onClick={(e) => {
+                if (!mayLeave()) return;
                 addCard(null);
                 revealEditorForm(e.currentTarget);
               }}
@@ -410,6 +423,7 @@ export function Editor({
                   key={c.code}
                   className={`ed-item ${c.code === current.code ? 'on' : ''}`}
                   onClick={(e) => {
+                    if (c.code !== current.code && !mayLeave()) return;
                     setCode(c.code);
                     revealEditorForm(e.currentTarget);
                   }}
@@ -437,6 +451,7 @@ export function Editor({
             original={isCustom ? undefined : base.find((c) => c.code === current.code)}
             modified={!isCustom && !!overrides[current.code]}
             allCards={allCards}
+            onDirty={onDirty}
             onShare={() =>
               isCustom
                 ? onShare({ title: `«${current.name}»`, custom: customFor([current.code], custom) })
@@ -485,6 +500,7 @@ function CardForm({
   original,
   modified,
   allCards,
+  onDirty,
   onShare,
   onSave,
   onSaveCustom,
@@ -498,6 +514,8 @@ function CardForm({
   modified: boolean;
   /** Tutte le carte (per «una carta precisa» e per i nomi già usati). */
   allCards: CardDef[];
+  /** Dice se ci sono modifiche non salvate. */
+  onDirty: (dirty: boolean) => void;
   onShare: () => void;
   onSave: (o: CardOverride) => void;
   onSaveCustom: (c: CardDef) => void;
@@ -525,6 +543,7 @@ function CardForm({
   const [presence, setPresence] = useState(card.presence);
   const [isEvent, setIsEvent] = useState(card.kind === 'event');
   const [effects, setEffects] = useState<EditEffect[]>(card.effects.filter((e) => e.template !== 'none').map(fromSpec));
+  const markSaved = useDraft(JSON.stringify([name, epithet, faction, rarity, family, talents, lore, team, next, cost, presence, isEvent, effects]), onDirty);
   const specs = toSpecs(effects);
   const kind = isEvent ? ('event' as const) : undefined;
   const pres = isEvent ? 0 : presence;
@@ -540,9 +559,12 @@ function CardForm({
   const save = () => {
     if (isCustom) {
       const r = checkCustomCard(preview, { names: otherNames });
-      if (r.card) onSaveCustom(r.card);
+      if (!r.card) return;
+      markSaved();
+      onSaveCustom(r.card);
       return;
     }
+    markSaved();
     const o: CardOverride = { cost, presence: pres, effects: specs };
     if (isEvent !== (original.kind === 'event')) o.kind = isEvent ? 'event' : 'character';
     if (teamV !== (original.team ?? '')) o.team = teamV;

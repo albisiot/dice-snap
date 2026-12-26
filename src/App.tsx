@@ -7,11 +7,13 @@ import type { CardDef } from './engine/types';
 import { rememberCardNames } from './engine/effects/templates';
 import { validateDeck } from './engine/game';
 import { newMatch, prepareMatch, type MatchRecord } from './engine/match';
+import { backState, useBack } from './ui/back';
 import { CardsScreen, DeckList } from './ui/Decks';
 import { Home } from './ui/Home';
 // EDITOR e Guida stanno in file a parte, caricati quando servono (vedi ui/later.tsx).
 import { Editor, Guide } from './ui/later';
 import { Match } from './ui/Match';
+import { BrokenMatch, Safe } from './ui/Safe';
 import { codeFromText, decodeShare, overridesFor, remapOverrides } from './ui/share';
 import { ImportDialog, PasteDialog, ShareDialog, type Decoded, type ShareRequest } from './ui/ShareDialogs';
 import {
@@ -59,7 +61,7 @@ export function App() {
     const check = () => {
       const code = codeFromText(location.hash.replace(/^#/, ''));
       if (!location.hash.includes('alea=')) return;
-      history.replaceState(null, '', location.pathname + location.search);
+      history.replaceState(backState(), '', location.pathname + location.search);
       if (!code) {
         setNotice({ text: 'Il link di condivisione non è valido.', error: true });
         return;
@@ -170,6 +172,12 @@ export function App() {
   };
 
   const back = () => setScreen('home');
+  const exitMatch = () => {
+    setRecord(loadMatch());
+    back();
+  };
+  // Il tasto Indietro del telefono fa come la freccia in alto; la partita resta salvata.
+  useBack(screen === 'match' ? exitMatch : back, 0, screen !== 'home');
 
   const shareDeck = (d: Deck) =>
     setSharing({
@@ -242,16 +250,9 @@ export function App() {
 
   if (screen === 'match' && record) {
     return view(
-      <Match
-        key={matchKey}
-        record={record}
-        speed={settings.speed}
-        onExit={() => {
-          setRecord(loadMatch());
-          back();
-        }}
-        onRematch={startMatch}
-      />,
+      <Safe key={matchKey} fallback={(e) => <BrokenMatch error={e} onRestart={deckError ? undefined : startMatch} onBack={exitMatch} />}>
+        <Match record={record} speed={settings.speed} onExit={exitMatch} onRematch={startMatch} />
+      </Safe>,
     );
   }
   if (screen === 'decks') {

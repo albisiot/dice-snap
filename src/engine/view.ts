@@ -1,11 +1,11 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other, sizeOf, talentMod, threatFx } from './core';
+import { baseOf, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other, sizeOf, talentMod, threatFx } from './core';
 import { isHiddenFor } from './deciders';
 import { PART_NAMES } from './effects/templates';
 import { canActivateNow, canMoveNow, activationCost, forcedModes, forcedZone, handCostAnywhere, seesFirst, zoneClosing } from './game';
-import { ABILITIES, type Ability, type ForceMode, type G, type LogLine, type Move, type Play, type Quest, type Result, type Seen, type Side, type Threat, type Unit } from './types';
+import { ABILITIES, type Ability, type ForceMode, type G, type HandCard, type LogLine, type Move, type Play, type Quest, type Result, type Seen, type Side, type Threat, type Unit } from './types';
 
 /** Un testo che una carta ha in più, preso da un'altra: tutto, o solo la parte di un momento («All'arrivo», «Sempre»…). */
 export interface ExtraView {
@@ -302,6 +302,19 @@ export interface PeekView {
   moves: { name: string; zone: number }[];
   /** Le sue carte le sceglie il caso allo svelamento: non si vedono prima. */
   random: boolean;
+}
+
+/** L'affinità che una carta della mano prenderebbe adesso in un rione, contando chi la raddoppia o la annulla (0 per gli Eventi). */
+export function affinityIfPlayed(g: G, side: Side, hc: HandCard, zone: number): number {
+  const c = card(g, hc.code);
+  if (c.kind === 'event') return 0;
+  const probe: Unit = { uid: -1, code: hc.code, name: c.name, owner: side, side, zone, base: c.presence, bonus: 0, order: Infinity, arrivedTurn: g.s.turn, silenced: !!hc.muted, costMod: 0, data: {} };
+  if (hc.textOf) probe.text = hc.textOf;
+  if (hc.extra?.length) probe.extra = [...hc.extra];
+  // Si guarda la carta come se fosse già lì, senza toccare la partita: base senza bonus, quindi il resto è affinità.
+  // Le carte ancora coperte per chi gioca non contano: il numero non deve svelare che cosa sono.
+  const units = [...g.s.units.filter((u) => !isHiddenFor(g, u, side)), probe];
+  return baseOf({ ...g, s: { ...g.s, units } }, probe) - probe.base;
 }
 
 /** Una carta avversaria giocata in quel rione resterebbe coperta per chi guarda? */

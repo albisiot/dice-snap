@@ -978,7 +978,19 @@ h4 {
   padding: 7px 10px 9px;
 }
 
-.selpanel .row > b {
+/* I talenti stanno accanto a «Dettagli», sotto il nome: il pannello non si alza e il tabellone resta grande. */
+.selpanel .talents {
+  gap: 4px;
+  margin-top: 1px;
+}
+
+.selpanel .talents .chip {
+  padding: 0 5px;
+  font-size: 11.5px;
+}
+
+.selpanel .row .grow > b {
+  display: block;
   font: 700 18px/1.15 var(--cond);
   letter-spacing: 0.02em;
 }
@@ -1173,6 +1185,10 @@ h4 {
 .ucard.token {
   background-image: repeating-linear-gradient(45deg, rgba(15, 47, 87, 0.16) 0 2px, transparent 2px 7px);
   border-style: dashed;
+}
+
+.ucard .name.kind {
+  font-weight: 500;
 }
 
 .slots[class*='side-'] .ucard.token {
@@ -1586,6 +1602,7 @@ h4 {
 
 /* La targa dell'Imprevisto, fra i due lati. */
 .zcenter {
+  position: relative;
   text-align: center;
   padding: 5px 2px;
   border-radius: 0;
@@ -1638,6 +1655,30 @@ h4 {
   border: 1px solid rgba(143, 216, 255, 0.55);
   padding: 0 3px;
   color: #cfe8ff;
+}
+
+/* Con una carta della mano scelta: l'affinità che prenderebbe qui, e i talenti che gliela danno. */
+.zcenter .abil span.has {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.zcenter .zaff {
+  position: absolute;
+  /* Accanto al tuo totale; sui telefoni, contro il bordo. */
+  right: max(4px, calc(50% - 54px));
+  bottom: 6px;
+  padding: 3px 5px;
+  background: var(--ok);
+  color: var(--ink);
+  font: 700 13px/1.1 var(--mono);
+  pointer-events: none;
+}
+
+.zaff-key {
+  color: var(--ok);
 }
 
 /* I totali: tasselli tondi, corallo per l'avversario e giallo per te; chi è in vantaggio ha l'anello. */
@@ -1872,6 +1913,18 @@ h4 {
 }
 
 /* ---------- catalogo e mazzi ---------- */
+
+/* Il messaggio al posto di una schermata che si è rotta. */
+.broken {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.broken h2,
+.broken p {
+  margin: 0;
+}
 
 .filters {
   display: flex;

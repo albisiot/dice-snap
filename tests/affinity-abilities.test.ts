@@ -6,7 +6,7 @@ import { cardTexts, specText, validateEffects } from '../src/engine/effects/comp
 import { condConflict } from '../src/engine/effects/helpers';
 import { playTurn, resolveTurn, startTurn } from '../src/engine/game';
 import type { Ability, CardDef, EffectSpec, Frame, G, Side, Threat } from '../src/engine/types';
-import { buildView } from '../src/engine/view';
+import { affinityIfPlayed, buildView } from '../src/engine/view';
 import { revealFx } from '../src/ui/revealFx';
 import { dbWith, game, mk, place, playFromHand } from './helpers';
 
@@ -28,6 +28,56 @@ const unit = (g: G, code: string, side: Side = 0) => g.s.units.find((u) => u.cod
 const pres = (g: G, code: string, side: Side = 0) => computeBoard(g).pres.get(unit(g, code, side).uid);
 
 const talent = (ab: string, p: Params = {}) => e('ability', { target: 'self', ab, ...p });
+
+describe('affinità prevista di una carta della mano', () => {
+  const ahead = (g: G, code: string, zone = 0) => affinityIfPlayed(g, 0, g.s.sides[0].hand.find((h) => h.code === code)!, zone);
+  const before = (code: string, setup?: (g: G) => void, others: CardDef[] = [], threats?: Threat[]) => {
+    const g = game(dbWith([STRONG, HALF, mk('NO', 1, 2), ...others], threats));
+    setup?.(g);
+    playFromHand(g, 0, code, 0);
+    return g;
+  };
+
+  it('è quella che prende davvero quando arriva', () => {
+    for (const code of ['ST', 'HA', 'NO']) {
+      const g = before(code);
+      const n = ahead(g, code);
+      expect(n).toBe({ ST: 2, HA: 1, NO: 0 }[code]);
+      resolveTurn(g, [[{ hid: g.s.sides[0].hand.find((h) => h.code === code)!.hid, zone: 0 }], []]);
+      expect(affinityOf(g, unit(g, code))).toBe(n);
+    }
+  });
+
+  it('non cambia la partita, e nei rioni ancora coperti è 0', () => {
+    const g = before('ST');
+    const was = structuredClone(g.s);
+    expect(ahead(g, 'ST', 1)).toBe(0);
+    ahead(g, 'ST');
+    expect(g.s).toEqual(was);
+  });
+
+  it('conta chi la raddoppia o la annulla, dalle carte e dagli Imprevisti', () => {
+    const lens = (code: string, who: string, mode: string) => mk(code, 1, 2, [e('o_affinity', { who, mode })]);
+    const cards = [lens('X2', 'own_here', 'double'), lens('X0', 'foe_here', 'none')];
+    expect(ahead(before('ST', (g) => void place(g, 0, 0, 'X2'), cards), 'ST')).toBe(4);
+    expect(ahead(before('ST', (g) => void place(g, 1, 0, 'X0'), cards), 'ST')).toBe(0);
+    const twice = THREATS.map((t) => ({ ...t, effects: t.id === 'T02' ? [{ template: 't_affinity', params: { mode: 'double' } }] : undefined })) as Threat[];
+    expect(ahead(before('ST', undefined, [], twice), 'ST')).toBe(4);
+  });
+
+  it("non svela una carta avversaria ancora coperta: per ora si vede l'affinità normale", () => {
+    const cover = (g: G) => {
+      place(g, 1, 0, 'X0').data.covered = 1;
+    };
+    const g = before('ST', cover, [mk('X0', 1, 2, [e('o_affinity', { who: 'foe_here', mode: 'none' })])]);
+    expect(ahead(g, 'ST')).toBe(2);
+  });
+
+  it('un Evento non ne prende', () => {
+    const event = { ...mk('EV', 1, 0, [], ['str']), kind: 'event' as const };
+    expect(ahead(before('EV', undefined, [event]), 'EV')).toBe(0);
+  });
+});
 
 describe('dare e togliere un talento', () => {
   it('dà l’affinità con l’Imprevisto che lo chiede', () => {

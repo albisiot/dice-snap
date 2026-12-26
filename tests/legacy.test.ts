@@ -87,10 +87,10 @@ describe('la partita in corso salvata allora', () => {
     expect(replay(got).s).toEqual(replay(rec).s);
   });
 
-  it('nessuna partita, o una rovinata, non dà errore', () => {
+  it('nessuna partita, o una rovinata: non c’è niente da riprendere', () => {
     stored(null);
     expect(loadMatch()).toBeNull();
     stored({ version: 1 });
-    expect(loadMatch()).toEqual({ version: 1 });
+    expect(loadMatch()).toBeNull();
   });
 });
