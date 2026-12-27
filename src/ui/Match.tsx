@@ -10,9 +10,10 @@ import { ABILITY_NAMES, ABILITY_SHORT, W } from '../engine/theme';
 import type { CardDef, Choice, ForceMode, Frame, G, Move, Play } from '../engine/types';
 import { affinityIfPlayed, buildView, forViewer, peekPlan, renderLog, type Closing, type HandView, type SideView, type UnitView } from '../engine/view';
 import { MOMENTS } from '../engine/effects/templates';
-import { frameMs, revealFx } from './revealFx';
+import { frameMs, revealFx, shownFrames } from './revealFx';
 import { askBot, prepareBot, thinkAhead } from './botClient';
 import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, Talents, UnitCard, handMarkLines, questText } from './common';
+import { DiceRain, Sparks } from './effects';
 import { Guide } from './later';
 import { saveMatch } from './store';
 
@@ -371,7 +372,8 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     saveMatch(r.g.s.phase === 'over' ? null : newRec); // a partita finita non c'è nulla da riprendere
     setChoice(null);
     nextG.current = r.g;
-    setFrames(r.frames.length ? r.frames : [{ text: '', state: r.g.s }]);
+    const steps = shownFrames(r.frames, (s) => buildView({ s, db: g.db, decide: g.decide, rt: freshRuntime(true) }, HUMAN));
+    setFrames(steps.length ? steps : [{ text: '', state: r.g.s }]);
     setFrameIdx(0);
     setPhase('reveal');
   }
@@ -485,10 +487,10 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     const extra = side === HUMAN && phase !== 'reveal' ? pendingByZone(z).filter((p) => !isEventHid(p.hid)) : [];
     // Una carta GIGANTE prende una linea intera: i posti si riempiono come nel motore.
     const cells: { node: ReactNode; large: boolean }[] = [];
-    const put = (key: string, node: ReactNode, large: boolean, ghost = false) =>
+    const put = (key: string, node: ReactNode, large: boolean, ghost = false, uid?: number) =>
       cells.push({
         node: (
-          <div className={`slot ${large ? 'large' : ''} ${ghost ? 'ghost' : ''}`} key={key} style={{ border: 0, background: 'transparent' }} aria-hidden={ghost || undefined}>
+          <div className={`slot ${large ? 'large' : ''} ${ghost ? 'ghost' : ''}`} key={key} data-uid={uid} style={{ border: 0, background: 'transparent' }} aria-hidden={ghost || undefined}>
             {node}
           </div>
         ),
@@ -503,6 +505,8 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
       put(
         `u${u.uid}`,
         <UnitCard
+          // Una carta toccata in due passi di fila ricomincia la sua animazione.
+          key={fx?.units.has(u.uid) ? `fx${frameIdx}` : 'fermo'}
           u={u}
           card={c}
           act={act}
@@ -513,6 +517,8 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
           onClick={() => sel === null && moveSel === null && setDetail({ kind: 'unit', uid: u.uid })}
         />,
         u.large,
+        false,
+        u.uid,
       );
     }
     for (const p of extra) {
@@ -540,7 +546,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     // Le carte appena uscite restano un attimo al loro posto, per far vedere che cosa è successo.
     for (const gh of fx?.ghosts ?? [])
       if (gh.u.zone === z && gh.u.side === side)
-        put(`g${gh.u.uid}`, <UnitCard u={gh.u} card={gh.u.code ? card(gh.u.code) : undefined} fx={gh.fx} fxColor={fxColor} />, gh.u.large, true);
+        put(`g${gh.u.uid}`, <UnitCard u={gh.u} card={gh.u.code ? card(gh.u.code) : undefined} fx={gh.fx} fxColor={fxColor} />, gh.u.large, true, gh.u.uid);
     // Chi non trova più posto (solo i «fantasmi» di un rione pieno) non si vede.
     const slots = packSlots(cells, (c) => c.large);
     const line = (i: number) => (slots[i]?.large ? [slots[i].node] : [i, i + 1].map((k) => slots[k]?.node ?? <div className="slot" key={`e${k}`} />));
@@ -623,12 +629,13 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               className={`zone ${valid === true ? 'valid' : ''} ${valid === false ? 'invalid' : ''} ${zv.destroyed ? 'destroyed' : ''}`}
               onClick={() => valid && clickZone(zv.idx)}
             >
+              {fx?.leads.has(zv.idx) && <i key={`w${frameIdx}`} className={`zwave ${fx.leads.get(zv.idx) === HUMAN ? 'me' : 'foe'}`} aria-hidden />}
               <span className="ztab" title={`${W.Zone} ${zv.idx + 1}`}>
                 R-{String(zv.idx + 1).padStart(2, '0')}
               </span>
               {renderSlots(zv.idx, 1)}
               {renderEvents(zv.idx, 1)}
-              <div className={`zcenter ${!zv.destroyed && !zv.threat ? 'covered' : ''}`}>
+              <div className={`zcenter ${!zv.destroyed && !zv.threat ? 'covered' : ''} ${fx?.turned.has(zv.idx) ? 'fx-turn' : ''}`}>
                 <div
                   key={`t1-${frameIdx}`}
                   className={`total foe ${lead === 1 ? 'lead' : ''} ${tFx(zv.idx, 1)}`}
@@ -654,7 +661,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     <div className="tname">Distrutto</div>
                   ) : zv.threat ? (
                     <>
-                      <div key={`tz${frameIdx}`} className={`tname ${fx?.zones.has(zv.idx) ? 'fx-cnt touch' : ''}`}>
+                      <div key={`tz${frameIdx}`} className={`tname ${fx?.zones.has(zv.idx) && !fx.turned.has(zv.idx) ? 'fx-cnt touch' : ''}`}>
                         {zv.threat.name}
                       </div>
                       <div className="tline">
@@ -705,6 +712,8 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
           );
         })}
       </div>
+
+      {fx && frame?.fx?.did && <Sparks key={`s${frameIdx}`} fx={fx} from={frame.fx.uid} color={fxColor} />}
 
       <div className={`caption ${frame?.fx ? 'fx' : ''}`} key={phase === 'reveal' ? `c${frameIdx}` : 'c'}>
         {phase === 'thinking' && 'Il bot sceglie le sue carte…'}
@@ -853,6 +862,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                   return (
                     <HandCard
                       key={`g${h.hid}`}
+                      hid={h.hid}
                       card={card(h.code)}
                       cost={h.cost}
                       presence={card(h.code).presence + h.presMod}
@@ -876,7 +886,8 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                 const cost = own ? nextCostAnywhere(g, HUMAN, own, pending) : h.cost;
                 return (
                   <HandCard
-                    key={h.hid}
+                    key={fx?.hand.has(h.hid) ? `${h.hid}-${frameIdx}` : h.hid}
+                    hid={h.hid}
                     card={c}
                     cost={cost}
                     presence={c.presence + h.presMod}
@@ -1137,7 +1148,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
       )}
 
       {phase === 'over' && result && showResult && (
-        <Modal onClose={() => setShowResult(false)} title="Fine della partita">
+        <Modal onClose={() => setShowResult(false)} title="Fine della partita" behind={won && <DiceRain />}>
           <div className={`result-banner ${won ? 'win' : lost ? 'lose' : ''}`}>
             <h2>{won ? 'Vittoria!' : lost ? 'Sconfitta' : 'Parità'}</h2>
             <p className="muted">

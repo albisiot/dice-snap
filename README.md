@@ -346,7 +346,9 @@ src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json), carte cre
               modifiche agli Imprevisti (threatMods.ts)
 src/ui/       schermate React; share.ts (link di condivisione), pwa.ts (app installabile),
               botWorker.ts e botClient.ts (il bot nel Web Worker, con il ripiego sulla pagina),
-              back.ts (il tasto Indietro), Safe.tsx (il messaggio al posto di una schermata rotta)
+              back.ts (il tasto Indietro), Safe.tsx (il messaggio al posto di una schermata rotta),
+              revealFx.ts (che cosa animare a ogni passo dello svelamento; le animazioni sono in styles.css),
+              effects.tsx (le scintille fra le carte e la pioggia di Dadi della vittoria)
 tests/        test (Vitest)
 scripts/      simulatore, icone, service worker
 ```

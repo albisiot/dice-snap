@@ -119,6 +119,7 @@ export function HandCard({
   extra,
   mine,
   fx,
+  hid,
   onClick,
 }: {
   card: CardDef;
@@ -145,6 +146,8 @@ export function HandCard({
   mine?: boolean;
   /** Durante lo svelamento: che cosa le è appena successo (pescata, Costo o Influenza cambiati). */
   fx?: CardFx;
+  /** Il numero della carta in mano, per farle arrivare la scintilla di un effetto. */
+  hid?: number;
   onClick?: () => void;
 }) {
   const c = cost ?? card.cost;
@@ -155,7 +158,8 @@ export function HandCard({
   const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || temp || branded || !!doubled || !!created || locked || !!muted || !!textOf || !!extra?.length || !!mine;
   return (
     <div
-      className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''} ${fx?.main ? `fx-${fx.main}` : ''}`}
+      className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''} ${fx?.main ? `fx-${fx.main}` : ''} ${fx?.hit ? 'fx-hit' : ''}`}
+      data-hid={hid}
       style={{ '--fac': FACTION_COLOR[card.faction], '--rar': RARITY_COLOR[card.rarity] } as CSSProperties}
       onClick={onClick}
       role="button"
@@ -329,10 +333,12 @@ export function UnitCard({
   }
   if (!card) return null;
   const pres = u ? (u.pres ?? 0) : card.presence;
+  // Appena svelata: si gira, e brilla del colore della sua rarità.
+  const played = fx?.main === 'played';
   return (
     <div
-      className={`card ucard ${pending || peek ? 'pending' : ''} ${peek ? 'peek' : ''} ${flash ? 'flash' : ''} ${fxCls}`}
-      style={fxStyle}
+      className={`card ucard ${pending || peek ? 'pending' : ''} ${peek ? 'peek' : ''} ${u?.silenced ? 'dull' : ''} ${flash ? 'flash' : ''} ${played ? `rar-${card.rarity}` : ''} ${fxCls}`}
+      style={played ? ({ ...fxStyle, '--rar': RARITY_COLOR[card.rarity] } as CSSProperties) : fxStyle}
       onClick={onClick}
       title={peek ? `${card.name}: l'avversario la giocherà qui` : card.name}
     >
@@ -383,7 +389,8 @@ export function UnitCard({
 function fxClass(fx?: CardFx): string {
   if (!fx) return '';
   const nothing = fx.badges.some((b) => b.k === 'nothing');
-  return `${fx.main ? `fx-${fx.main}` : ''} ${fx.src ? 'fx-src' : ''} ${fx.src && nothing ? 'fx-none' : ''}`;
+  const goal = fx.badges.some((b) => b.k === 'goal');
+  return `${fx.main ? `fx-${fx.main}` : ''} ${fx.src ? 'fx-src' : ''} ${fx.src && nothing ? 'fx-none' : ''} ${goal ? 'fx-goal' : ''} ${fx.hit ? 'fx-hit' : ''}`;
 }
 
 function fxVars(fx?: CardFx, color?: string): CSSProperties | undefined {
@@ -401,7 +408,8 @@ export function FxBadges({ fx }: { fx?: CardFx }) {
     <span className="fxbs" aria-hidden>
       {fx.badges.slice(0, 3).map((b, i) => (
         <span key={i} className={`fxb fxb-${b.k}`}>
-          {b.t}
+          {/* L'icona non va mai a capo da sola. */}
+          {b.t.replace(' ', '\u00a0')}
         </span>
       ))}
     </span>
@@ -513,7 +521,7 @@ export function BigCard({ card, threat, extra, changed = {} }: { card: CardDef; 
   );
 }
 
-export function Modal({ onClose, children, title }: { onClose: () => void; children: ReactNode; title?: string }) {
+export function Modal({ onClose, children, title, behind }: { onClose: () => void; children: ReactNode; title?: string; /** Una decorazione fra lo sfondo e la finestra. */ behind?: ReactNode }) {
   useBack(onClose, 2);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -522,6 +530,7 @@ export function Modal({ onClose, children, title }: { onClose: () => void; child
   }, [onClose]);
   return (
     <div className="modal-back" onClick={onClose}>
+      {behind}
       <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="row" style={{ padding: '10px 12px 0' }}>
           <b className="grow">{title}</b>

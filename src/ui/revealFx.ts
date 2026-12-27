@@ -47,6 +47,8 @@ export interface CardFx {
   badges: FxBadge[];
   /** Spostata: di quanti rioni (per farla arrivare dal lato giusto). */
   dx?: number;
+  /** La colpisce l'effetto di un'altra carta: le arriva una scintilla, e la sua animazione parte quando arriva. */
+  hit?: boolean;
 }
 
 export interface Ghost {
@@ -89,6 +91,10 @@ export interface RevealFx {
   turns: number;
   /** Rioni con l'Imprevisto cambiato, svelato o visto. */
   zones: Set<number>;
+  /** Fra questi, quelli dove se ne scopre uno nuovo: la targa si gira come una carta. */
+  turned: Set<number>;
+  /** Rioni passati in testa a qualcuno: rione → chi è in vantaggio adesso. */
+  leads: Map<number, Side>;
 }
 
 /** Il segno di ogni tipo, con l'icona: lo stesso che spiega la Guida. */
@@ -120,7 +126,7 @@ export const FX_SIGNS: {
     k: 'exile',
     icon: '✷',
     name: 'Esiliata',
-    help: 'la carta diventa viola, si sfoca e vola via verso l’alto',
+    help: 'un velo viola copre la carta, che si sfoca e vola via verso l’alto',
   },
   {
     k: 'back',
@@ -144,13 +150,13 @@ export const FX_SIGNS: {
     k: 'mute',
     icon: '⊘',
     name: 'Senza effetto',
-    help: 'la carta perde i colori e riceve il timbro ⊘',
+    help: 'la carta perde i colori e un taglio barra il suo cerchio (⊘): resta così finché non ha effetto',
   },
   {
     k: 'tag',
     icon: '◎',
     name: 'Contrassegnata',
-    help: 'la carta si scuote e riceve il segno ◎, che resta finché è in gioco',
+    help: 'un mirino si stringe sulla carta, che riceve il segno ◎ e lo tiene finché è in gioco',
   },
   {
     k: 'swap',
@@ -162,7 +168,7 @@ export const FX_SIGNS: {
     k: 'morph',
     icon: '✧',
     name: 'Trasformata o unita',
-    help: 'la carta cambia colore e ondeggia',
+    help: 'la carta ondeggia e un riflesso azzurro e rosa la attraversa',
   },
   {
     k: 'die',
@@ -216,7 +222,7 @@ export const FX_SIGNS: {
     k: 'seen',
     icon: '👁',
     name: 'Carta vista',
-    help: '«Visti +1»: hai visto una carta dell’avversario e il pulsante «Visti» lampeggia; «Spiata»: l’avversario ha visto una tua carta',
+    help: '«Visti +1»: hai visto una carta dell’avversario e il pulsante «Visti» lampeggia; «Spiata»: l’avversario ha visto una tua carta; «Scoperta»: una carta coperta dell’avversario si gira',
   },
   {
     k: 'later',
@@ -275,6 +281,12 @@ const NO_UNIT: UnitView = {
   delays: [],
   talents: {},
 };
+
+/** Più animazioni sulla stessa carta: vale la prima di queste. */
+const ORDER: FxKind[] = ['move', 'swap', 'morph', 'new', 'played', 'mute', 'down', 'up', 'tag', 'die'];
+/** Quello che un effetto fa a un'altra carta, sul tabellone e nella mano: le si manda una scintilla. */
+const HIT_UNIT = new Set<FxKind>(['up', 'down', 'elim', 'exile', 'back', 'gone', 'new', 'mute', 'tag', 'swap', 'morph']);
+const HIT_HAND = new Set<FxKind>(['cost', 'hup', 'hdown', 'hmark', 'discard']);
 
 /** Il risultato dell'ultimo dado lanciato da quella carta in questo passo, se ne ha lanciato uno. */
 const rolledBy = (evs: FrameEv[], uid: number) => evs.filter((e) => e.type === 'rolled' && e.uid === uid).at(-1)?.amount;
@@ -354,8 +366,14 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
         f.badges.push({ k: 'swap', t: '⇅ Cambia lato' });
       }
       // Stessa carta con un testo in più: l'ha ottenuto, non si è trasformata.
-      const got = p.code === u.code && !u.hidden && p.textOf === u.textOf && (u.extra.length > p.extra.length || (u.twice && !p.twice));
-      if (p.code !== u.code || got || es.some((e) => e.type === 'transformed' || e.type === 'text_changed' || e.type === 'fused')) {
+      const got = p.code === u.code && !p.hidden && !u.hidden && p.textOf === u.textOf && (u.extra.length > p.extra.length || (u.twice && !p.twice));
+      // Coperta e ora no (o il contrario): è sempre la stessa carta, si è solo girata.
+      const turned = p.hidden !== u.hidden;
+      if (turned && !u.hidden) {
+        kinds.push('played');
+        f.badges.push({ k: 'seen', t: '👁 Scoperta' });
+      }
+      if ((p.code !== u.code && !turned) || got || es.some((e) => e.type === 'transformed' || e.type === 'text_changed' || e.type === 'fused')) {
         kinds.push('morph');
         f.badges.push({
           k: 'morph',
@@ -366,7 +384,7 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
         kinds.push('morph');
         f.badges.push({ k: 'morph', t: '⬛ GIGANTE' });
       }
-      if (!p.silenced && u.silenced) {
+      if (!p.silenced && u.silenced && !p.hidden) {
         kinds.push('mute');
         f.badges.push({ k: 'mute', t: '⊘ Senza effetto' });
       }
@@ -375,7 +393,7 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
         kinds.push('morph');
         f.badges.push({ k: 'morph', t: '✧ Effetto tornato' });
       }
-      if (u.tagged && !p.tagged) {
+      if (u.tagged && !p.tagged && !p.hidden) {
         kinds.push('tag');
         f.badges.push({ k: 'tag', t: '◎ Segnata' });
       }
@@ -386,7 +404,7 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
       }
       // Più talenti cambiati insieme: un segno solo, o non ci starebbero.
       const diff = (a: Ability) => (u.talents[a] ?? 0) - (p.talents[a] ?? 0);
-      for (const [mark, names] of [['+', ABILITIES.filter((a) => diff(a) > 0)], ['−', ABILITIES.filter((a) => diff(a) < 0)]] as const)
+      if (!turned) for (const [mark, names] of [['+', ABILITIES.filter((a) => diff(a) > 0)], ['−', ABILITIES.filter((a) => diff(a) < 0)]] as const)
         if (names.length) f.badges.push({ k: 'talent', t: `${mark}${names.length > 1 ? `${names.length} talenti` : ABILITY_SHORT[names[0]]}` });
     }
     // Il dado lanciato da questa carta: il risultato va davanti a quello che ne segue.
@@ -396,8 +414,7 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
       f.badges.unshift({ k: 'die', t: `🎲 ${die}` });
     }
     // Una sola animazione per carta: la più importante.
-    const order: FxKind[] = ['move', 'swap', 'morph', 'new', 'played', 'mute', 'down', 'up', 'tag', 'die'];
-    f.main = order.find((k) => kinds.includes(k)) ?? null;
+    f.main = ORDER.find((k) => kinds.includes(k)) ?? null;
   }
 
   // Le carte uscite dal tabellone restano un attimo, come «fantasmi», per mostrare che cosa è successo.
@@ -565,6 +582,27 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
     }
   });
 
+  // Chi è colpito dall'effetto di un'altra carta. Se il motore dice quali carte ha toccato, solo quelle: le altre
+  // cambiano di riflesso (per esempio perché è uscita la carta che le aiutava).
+  if (fx?.did) {
+    const touched = new Set(evs.flatMap((e) => [e.uid, e.other]).filter((x): x is number => x !== undefined && x !== fx.uid));
+    const known = [...touched].some((uid) => before.has(uid) || now.has(uid));
+    const mark = (uid: number, f: CardFx) => {
+      if (uid !== fx.uid && f.main && HIT_UNIT.has(f.main) && (!known || touched.has(uid))) f.hit = true;
+    };
+    for (const [uid, f] of units) mark(uid, f);
+    for (const x of ghosts) mark(x.u.uid, x.fx);
+    for (const f of [...hand.values(), ...handGhosts.map((x) => x.fx)]) if (f.main && HIT_HAND.has(f.main) && (f.main !== 'cost' || !known)) f.hit = true;
+  }
+
+  const turned = new Set<number>();
+  const leads = new Map<number, Side>();
+  view.zones.forEach((z, i) => {
+    const p = prevView.zones[i];
+    if (z.threat && !z.destroyed && z.threat.name !== p.threat?.name) turned.add(i);
+    if (z.leader !== null && z.leader !== '?' && z.leader !== p.leader) leads.set(i, z.leader);
+  });
+
   // Le carte senza niente da mostrare non servono.
   for (const [uid, f] of units) if (!f.main && !f.src && f.badges.length === 0) units.delete(uid);
 
@@ -585,7 +623,23 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
     diceNext,
     turns: view.lastTurn - prevView.lastTurn,
     zones,
+    turned,
+    leads,
   };
+}
+
+/** In questo passo non si vede cambiare niente. */
+const isStill = (fx: RevealFx) =>
+  !fx.units.size && !fx.ghosts.length && !fx.hand.size && !fx.handGhosts.length && !fx.totals.size && !fx.zones.size && !fx.leads.size &&
+  !fx.foeHand && !fx.dice && !fx.deck && !fx.foeDeck && !fx.foeHandTouched && !fx.seen && !fx.diceNext && !fx.turns;
+
+/** I passi da mostrare: un «Fine del turno» in cui non cambia niente sarebbe solo un'attesa, e si salta. */
+export function shownFrames(frames: Frame[], viewOf: (s: State) => SideView): Frame[] {
+  return frames.filter((f, i) => {
+    if (i === 0 || f.fx || f.text !== 'Fine del turno') return true;
+    const p = frames[i - 1].state;
+    return !isStill(revealFx(viewOf(p), viewOf(f.state), f, p));
+  });
 }
 
 /** Quanto resta sullo schermo un passo (a velocità normale): di più se un effetto ha fatto qualcosa da guardare. */

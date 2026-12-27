@@ -15,6 +15,9 @@
   --me: #ffd35c;
   --foe: #ff9b8a;
   --foe-ink: #2a0f0f;
+  /* Le carte senza effetto, sbiadite. */
+  --me-dull: #bdb396;
+  --foe-dull: #c4a9a3;
   --ok: #9be7b0;
   --warn: #ffc46b;
   --bad: #ffb3a6;
@@ -929,10 +932,6 @@ h4 {
   color: #f3dcff;
 }
 
-.ucard.fx-tag {
-  animation: fxhmark calc(0.8s * var(--fxs)) ease-out;
-}
-
 /* Il compito di una carta esiliata a inizio partita: sotto il numero del mazzo, senza allargare la riga. */
 .deck-col {
   display: flex;
@@ -1132,6 +1131,40 @@ h4 {
   max-height: 20px;
   overflow: hidden;
   width: 100%;
+}
+
+/* Senza effetto: carta sbiadita e cerchio barrato (⊘), finché dura. */
+.slots.side-me {
+  --side: var(--me);
+}
+
+.slots.side-foe {
+  --side: var(--foe);
+}
+
+.slots.side-me .ucard.dull:not(.pending):not(.hidden) {
+  background-color: var(--me-dull);
+  border-color: var(--me-dull);
+}
+
+.slots.side-foe .ucard.dull:not(.pending):not(.hidden) {
+  background-color: var(--foe-dull);
+  border-color: var(--foe-dull);
+}
+
+.slots[class*='side-'] .ucard.dull:not(.pending):not(.hidden) .emblem {
+  border: 1.5px solid currentColor;
+}
+
+.ucard.dull .emblem::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: calc(50% - 1px);
+  height: 2px;
+  background: currentColor;
+  transform: rotate(-45deg);
 }
 
 .ucard .pres {
@@ -1912,6 +1945,40 @@ h4 {
   color: var(--foe);
 }
 
+/* Vittoria: una pioggia di Dadi fra lo sfondo e la finestra. */
+.modal-back > .modal {
+  position: relative;
+  z-index: 1;
+}
+
+.dicerain {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dicerain span {
+  position: absolute;
+  top: -50px;
+  opacity: 0;
+  animation: dicefall var(--fall) var(--wait) cubic-bezier(0.4, 0.1, 0.8, 0.7);
+}
+
+@keyframes dicefall {
+  0% {
+    transform: translateY(0) rotate(0);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(calc(100vh + 60px)) rotate(var(--spin));
+    opacity: 0;
+  }
+}
+
 /* ---------- catalogo e mazzi ---------- */
 
 /* Il messaggio al posto di una schermata che si è rotta. */
@@ -2445,6 +2512,13 @@ h4 {
     linear-gradient(115deg, transparent 44%, rgba(255, 60, 60, 0.95) 46%, transparent 49%),
     linear-gradient(62deg, transparent 52%, rgba(255, 60, 60, 0.9) 54%, transparent 57%),
     rgba(160, 0, 0, 0.35);
+  animation: fxcrack calc(0.25s * var(--fxs)) ease-out;
+}
+
+@keyframes fxcrack {
+  0% {
+    opacity: 0;
+  }
 }
 
 @keyframes fxelim {
@@ -2462,25 +2536,49 @@ h4 {
   }
 }
 
-/* Esiliata: diventa viola, si sfoca e vola via. */
+/* Esiliata: un velo viola la copre, si sfoca e vola via. */
 .ucard.fx-exile {
   animation: fxexile calc(1s * var(--fxs)) ease-in forwards;
+}
+
+.ucard.fx-exile::after {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  z-index: 2;
+  background: linear-gradient(#9a72ff, #4a25a8);
+  opacity: 0;
+  animation: fxveil calc(1s * var(--fxs)) ease-out forwards;
+}
+
+@keyframes fxveil {
+  0% {
+    opacity: 0;
+  }
+  40%,
+  100% {
+    opacity: 0.8;
+  }
 }
 
 @keyframes fxexile {
   0% {
     transform: translateY(0);
-    filter: none;
+    filter: blur(0);
     opacity: 1;
+    box-shadow: 0 0 0 0 rgba(160, 123, 255, 0);
   }
   40% {
-    filter: hue-rotate(220deg) saturate(2) drop-shadow(0 0 8px #a07bff);
+    transform: translateY(0);
+    filter: blur(0);
     opacity: 1;
+    box-shadow: 0 0 16px 4px rgba(160, 123, 255, 0.95);
   }
   100% {
     transform: translateY(-70%) scale(0.8);
-    filter: hue-rotate(220deg) blur(3px);
+    filter: blur(3px);
     opacity: 0;
+    box-shadow: 0 0 16px 4px rgba(160, 123, 255, 0.95);
   }
 }
 
@@ -2571,20 +2669,214 @@ h4 {
   }
 }
 
-/* Senza effetto: perde i colori. */
+/* Senza effetto: un lampo, i colori se ne vanno e il cerchio viene barrato (resta così: vedi .ucard.dull). */
 .ucard.fx-mute {
   animation: fxmute calc(0.9s * var(--fxs)) ease-out;
 }
 
+.ucard.fx-mute .emblem {
+  animation: fxstamp calc(0.7s * var(--fxs)) ease-out;
+}
+
 @keyframes fxmute {
   0% {
-    filter: none;
+    background-color: var(--side);
+    border-color: var(--side);
+    filter: brightness(1);
   }
   30% {
-    filter: brightness(1.6);
+    background-color: var(--side);
+    border-color: var(--side);
+    filter: brightness(1.3);
   }
   100% {
-    filter: grayscale(1) brightness(0.8);
+    filter: brightness(1);
+  }
+}
+
+@keyframes fxstamp {
+  0%,
+  25% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(0.85);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* Contrassegnata: un mirino si stringe sulla carta. */
+.ucard.fx-tag::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border: 3px solid #6a2c8f;
+  border-radius: 50%;
+  background:
+    linear-gradient(#6a2c8f, #6a2c8f) 50% 0 / 2px 9px no-repeat,
+    linear-gradient(#6a2c8f, #6a2c8f) 50% 100% / 2px 9px no-repeat,
+    linear-gradient(#6a2c8f, #6a2c8f) 0 50% / 9px 2px no-repeat,
+    linear-gradient(#6a2c8f, #6a2c8f) 100% 50% / 9px 2px no-repeat;
+  box-shadow: 0 0 0 1.5px #f3dcff, inset 0 0 0 1.5px #f3dcff;
+  opacity: 0;
+  animation: fxaim calc(0.95s * var(--fxs)) ease-out;
+}
+
+@keyframes fxaim {
+  0% {
+    transform: scale(2.4) rotate(-60deg);
+    opacity: 0;
+  }
+  45%,
+  75% {
+    transform: scale(0.8) rotate(0);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+}
+
+/* Obiettivo completato: la carta brilla di bianco. */
+.ucard.fx-goal::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  z-index: 2;
+  background: #fff;
+  box-shadow: 0 0 20px 7px #fff;
+  opacity: 0;
+  animation: fxgoal calc(1s * var(--fxs)) ease-out;
+}
+
+@keyframes fxgoal {
+  25% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.3;
+  }
+  65% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Appena svelata: si gira dal dorso e brilla del colore della sua rarità, sempre di più dal Rame all'Ossidiana. */
+.ucard.fx-played:not(.hidden) {
+  animation:
+    fxflip calc(0.6s * var(--fxs)) ease-in-out,
+    fxglow calc(0.75s * var(--fxs)) ease-out;
+}
+
+.ucard.fx-played:not(.hidden)::after {
+  content: '◆';
+  position: absolute;
+  inset: -1.5px;
+  z-index: 7;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--side);
+  background: repeating-linear-gradient(45deg, rgba(234, 243, 255, 0.16) 0 1.5px, transparent 1.5px 7px), var(--panel2);
+  color: var(--side);
+  font: 600 20px var(--mono);
+  opacity: 0;
+  animation: fxcover calc(0.6s * var(--fxs)) step-end;
+}
+
+@keyframes fxflip {
+  0% {
+    transform: perspective(420px) rotateY(180deg) scale(0.86);
+  }
+  50% {
+    transform: perspective(420px) rotateY(90deg) scale(1.1);
+  }
+  100% {
+    transform: perspective(420px) rotateY(0) scale(1);
+  }
+}
+
+/* Il dorso (della carta o della targa) si vede solo nella prima metà del giro. */
+@keyframes fxcover {
+  0% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.ucard.rar-1 {
+  --glow: 0px;
+}
+
+.ucard.rar-2 {
+  --glow: 3px;
+}
+
+.ucard.rar-3 {
+  --glow: 5px;
+}
+
+.ucard.rar-4 {
+  --glow: 8px;
+}
+
+.ucard.rar-5 {
+  --glow: 12px;
+}
+
+@keyframes fxglow {
+  0%,
+  45% {
+    box-shadow: 0 0 0 0 var(--rar);
+  }
+  70% {
+    box-shadow: 0 0 calc(var(--glow) * 2) var(--glow) var(--rar);
+  }
+  100% {
+    box-shadow: 0 0 calc(var(--glow) * 3) 0 transparent;
+  }
+}
+
+/* Oro e Ossidiana: in più, un riflesso attraversa la carta. */
+.ucard.rar-4.fx-played::before,
+.ucard.rar-5.fx-played::before,
+.ucard.fx-morph::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, 0.95) 50%, transparent 65%) 130% 0 / 300% 100% no-repeat;
+  opacity: 0;
+}
+
+.ucard.rar-4.fx-played::before,
+.ucard.rar-5.fx-played::before {
+  animation: fxsheen calc(0.45s * var(--fxs)) calc(0.3s * var(--fxs)) ease-in-out;
+}
+
+@keyframes fxsheen {
+  0% {
+    background-position: 130% 0;
+    opacity: 1;
+  }
+  100% {
+    background-position: -30% 0;
+    opacity: 1;
   }
 }
 
@@ -2602,25 +2894,30 @@ h4 {
   }
 }
 
-/* Trasformata o unita: cambia colore e ondeggia. */
+/* Trasformata o unita: ondeggia, e un riflesso azzurro e rosa la attraversa. */
 .ucard.fx-morph {
   animation: fxmorph calc(0.9s * var(--fxs)) ease-in-out;
 }
 
+.ucard.fx-morph::before {
+  background-image: linear-gradient(115deg, transparent 26%, #35c9e8 40%, #fff 50%, #f04fae 60%, transparent 74%);
+  animation: fxsheen calc(0.9s * var(--fxs)) ease-in-out;
+}
+
 @keyframes fxmorph {
   0% {
-    filter: hue-rotate(0);
     transform: scale(1);
   }
   30% {
-    transform: scale(1.1, 0.92);
+    transform: scale(1.14, 0.88);
   }
   60% {
-    filter: hue-rotate(300deg) saturate(1.8);
-    transform: scale(0.94, 1.08);
+    transform: scale(0.9, 1.1);
+  }
+  80% {
+    transform: scale(1.04, 0.97);
   }
   100% {
-    filter: hue-rotate(360deg);
     transform: scale(1);
   }
 }
@@ -2662,12 +2959,154 @@ h4 {
   animation: fxdown calc(0.7s * var(--fxs)) ease-out;
 }
 
-/* Le scritte che salgono sulle carte. */
+/* Colpita dall'effetto di un'altra carta: aspetta che le arrivi la scintilla. */
+.match .ucard.fx-hit,
+.match .slot.ghost .ucard.fx-hit,
+.match .ucard.fx-hit::before,
+.match .ucard.fx-hit::after,
+.match .ucard.fx-hit .pres,
+.match .ucard.fx-hit .emblem,
+.match .hcard.fx-hit,
+.match .hcard.fx-hit .die,
+.match .hcard.fx-hit .hmarks,
+.fx-hit > .fxbs > .fxb {
+  animation-delay: calc(0.24s * var(--fxs));
+  animation-fill-mode: both;
+}
+
+/* Le scintille: dalla carta che fa l'effetto a quelle che lo ricevono, del colore del suo momento. */
+.sparks {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.spark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 48px;
+  height: 10px;
+  margin: -5px 0 0 -24px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, transparent, var(--fxc, var(--gold2)) 55%, #fff);
+  filter: drop-shadow(0 0 6px var(--fxc, var(--gold2))) drop-shadow(0 0 1px #06162c);
+  opacity: 0;
+  animation: fxspark calc(0.32s * var(--fxs)) ease-in;
+}
+
+@keyframes fxspark {
+  0% {
+    transform: translate(var(--x0), var(--y0)) rotate(var(--a)) scaleX(0.3);
+    opacity: 0;
+  }
+  20%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--x1), var(--y1)) rotate(var(--a)) scaleX(1);
+    opacity: 0;
+  }
+}
+
+/* Un rione cambia padrone: un'onda del suo colore lo attraversa, partendo dal suo lato. */
+.zwave {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  animation: fxwavebox calc(0.75s * var(--fxs)) ease-out;
+}
+
+.zwave.me {
+  --wave: 255, 211, 92;
+  --from: 230%;
+  --to: -130%;
+}
+
+.zwave.foe {
+  --wave: 255, 125, 104;
+  --from: -130%;
+  --to: 230%;
+}
+
+.zwave::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 45%;
+  background: linear-gradient(transparent, rgba(var(--wave), 0.75) 50%, transparent);
+  animation: fxwave calc(0.75s * var(--fxs)) ease-in-out;
+}
+
+@keyframes fxwavebox {
+  0%,
+  80% {
+    opacity: 1;
+    box-shadow: inset 0 0 0 2px rgb(var(--wave)), inset 0 0 14px rgba(var(--wave), 0.8);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes fxwave {
+  0% {
+    transform: translateY(var(--from));
+  }
+  100% {
+    transform: translateY(var(--to));
+  }
+}
+
+/* Si scopre un Imprevisto: la targa si gira come una carta. */
+.zcenter.fx-turn {
+  animation: fxturn calc(0.7s * var(--fxs)) ease-in-out;
+}
+
+.zcenter.fx-turn::after {
+  content: '?';
+  position: absolute;
+  inset: -1.5px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--label);
+  background: repeating-linear-gradient(45deg, rgba(234, 243, 255, 0.14) 0 1.5px, transparent 1.5px 7px), var(--panel2);
+  color: var(--gold);
+  font: 600 34px var(--mono);
+  /* Sul dorso: girato al contrario, così il «?» si legge dritto. */
+  transform: scaleX(-1);
+  pointer-events: none;
+  opacity: 0;
+  animation: fxcover calc(0.7s * var(--fxs)) step-end;
+}
+
+@keyframes fxturn {
+  0% {
+    transform: perspective(600px) rotateY(180deg);
+  }
+  50% {
+    transform: perspective(600px) rotateY(90deg) scale(1.08);
+  }
+  100% {
+    transform: perspective(600px) rotateY(0);
+  }
+}
+
+/* Le scritte sulle carte: sopra il numero, che resta leggibile; se sono più di una crescono verso l'alto. */
 .fxbs {
   position: absolute;
-  left: 50%;
-  top: 18%;
-  transform: translateX(-50%);
+  left: -9px;
+  right: -9px;
+  bottom: 70%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2676,20 +3115,33 @@ h4 {
   pointer-events: none;
 }
 
+/* In mano stanno sotto Costo e Influenza; i segni (veleno, condanna…) hanno già il loro posto lì. */
+.hcard > .fxbs {
+  top: 46px;
+  bottom: auto;
+}
+
+.hcard.fx-hmark > .fxbs {
+  top: auto;
+  bottom: 9px;
+}
+
 .board.compact .fxb {
-  font-size: 9px;
-  padding: 2px 4px;
+  font-size: 9.5px;
+  padding: 2px 3px;
+}
+
+.board.compact .fxb-up,
+.board.compact .fxb-down {
+  font-size: 11px;
 }
 
 .fxb {
-  font-size: 10px;
-  font-weight: 900;
-  line-height: 1;
+  max-width: 100%;
+  font: 600 10.5px/1.05 var(--cond);
+  text-align: center;
   padding: 2px 5px;
   border-radius: var(--radius);
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-weight: 600;
   color: #fff;
   background: #333a46;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
@@ -2720,13 +3172,13 @@ h4 {
 .fxb-up,
 .fxb-hup {
   background: #1f8a3a;
-  font-size: 12px;
+  font: 600 12px/1 var(--mono);
 }
 
 .fxb-down,
 .fxb-hdown {
   background: #b3262e;
-  font-size: 12px;
+  font: 600 12px/1 var(--mono);
 }
 
 .fxb-elim {
@@ -2876,6 +3328,7 @@ h4 {
 
 .zevent-fx > .fxbs {
   top: calc(100% + 2px);
+  bottom: auto;
 }
 
 /* Totali dei rioni, mano avversaria e Dadi che cambiano. */
@@ -2989,6 +3442,23 @@ h4 {
   .hcard.fx-discard,
   .hcard.fx-hgone {
     opacity: 0.4;
+  }
+
+  .ucard[class*='fx-'] .emblem,
+  .ucard.fx-elim::after,
+  .hcard[class*='fx-'] .die,
+  .hcard[class*='fx-'] .hmarks,
+  .zcenter.fx-turn {
+    animation: none;
+  }
+
+  .ucard[class*='fx-']:not(.fx-elim)::before,
+  .ucard[class*='fx-']:not(.fx-elim)::after,
+  .zcenter.fx-turn::after,
+  .sparks,
+  .zwave,
+  .dicerain {
+    display: none;
   }
 }
 

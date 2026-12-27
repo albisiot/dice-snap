@@ -103,7 +103,13 @@ export function Guide({ compact }: { compact?: boolean }) {
           Ogni effetto è un passo a sé. La carta che lo fa si accende con un anello del colore del suo momento, e sotto il tabellone leggi chi è, quando
           agisce e che cosa fa. Se l'effetto scatta ma non cambia niente, l'anello è grigio e tratteggiato e compare «✕ Niente».
         </p>
-        <p className="small muted">Poi ogni carta toccata dall'effetto mostra il suo segno:</p>
+        <p className="small">
+          Una carta giocata si gira e si scopre: più è rara, più brilla. Anche la targa dell'{W.threat} si gira quando se ne scopre uno nuovo. Quando un{' '}
+          {W.zone} passa in testa a qualcuno lo attraversa un'onda: gialla se sei tu, corallo se è l'avversario.
+        </p>
+        <p className="small muted">
+          Dalla carta che fa l'effetto parte una scintilla verso ogni altra carta che lo riceve, e quella mostra il suo segno:
+        </p>
         <div className="kv small fxlegend">
           {FX_SIGNS.map((s) => (
             <div key={s.k} style={{ display: 'contents' }}>
