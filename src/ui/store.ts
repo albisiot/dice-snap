@@ -2,6 +2,7 @@
 import { STARTER_DECK, type Overrides } from '../data/catalog';
 import { upgradeCard } from '../data/legacy';
 import type { BotLevel } from '../engine/bot';
+import type { TrialScene } from '../engine/game';
 import type { MatchRecord } from '../engine/match';
 import type { CardDef } from '../engine/types';
 
@@ -12,6 +13,8 @@ const KEYS = {
   settings: 'alea.settings.v1',
   custom: 'alea.custom.v1',
   threats: 'alea.threats.v1',
+  drafts: 'alea.drafts.v1',
+  scene: 'alea.scene.v1',
 } as const;
 
 export interface Deck {
@@ -77,6 +80,21 @@ export const saveMatch = (m: MatchRecord | null) => save(KEYS.match, m);
 
 export const loadSettings = (): Settings => ({ deckId: 'starter', level: 'normal', speed: 1, ...load<Partial<Settings>>(KEYS.settings, {}) });
 export const saveSettings = (s: Settings) => save(KEYS.settings, s);
+
+/** Una modifica dell'EDITOR non ancora salvata (vedi drafts.ts). data: il modulo com'era, in JSON. */
+export interface KeptDraft {
+  kind: 'card' | 'threat';
+  code: string;
+  name: string;
+  at: number;
+  data: string;
+}
+export const loadDraftList = () => load<unknown>(KEYS.drafts, []);
+export const saveDraftList = (d: KeptDraft[]) => save(KEYS.drafts, d.length ? d : null);
+
+/** La situazione scelta per le prove dell'EDITOR. */
+export const loadScene = () => load<unknown>(KEYS.scene, null);
+export const saveScene = (s: TrialScene | null) => save(KEYS.scene, s);
 
 export function newId() {
   return Math.random().toString(36).slice(2, 9);

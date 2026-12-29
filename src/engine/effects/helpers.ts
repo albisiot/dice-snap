@@ -208,6 +208,31 @@ export function withFilter(key: string, kind: string, n: number): string {
   return `${key.split('|')[0]}|${kind}:${n}`;
 }
 
+/** «In quale rione»: dove guardano i bersagli «qui» (e le azioni su un rione) quando non è il rione di questa carta. */
+export const AT_TEXT: Record<string, string> = {
+  center: 'nel rione centrale',
+  pickz: 'in un rione a tua scelta',
+  losing: 'in un rione dove stai perdendo',
+  winning: 'in un rione dove stai vincendo',
+  other: 'in un altro rione a caso',
+  left: 'nel rione a sinistra',
+  right: 'nel rione a destra',
+  ev_zone: 'nel rione di quella carta',
+  prev_zone: 'nel rione della carta colpita',
+};
+/** Un bersaglio «qui» si può cercare anche in un altro rione: «foe_weakest_here» + «center» → «foe_weakest_here@center». */
+export const isHere = (key: string) => /_here(_self)?$/.test(key);
+/** I rioni dove c'è almeno una carta per quel bersaglio. */
+export const zonesWith = (g: G, self: Unit, target: string, ev?: Ev): number[] =>
+  [0, 1, 2].filter((z) => z < CONFIG.zones && !g.s.zones[z]?.destroyed && candidates(g, self, inZone(target, z), ev).length > 0);
+/** Il bersaglio cercato nel rione z: «foe_weakest_here|cost_le:3» → «foe_weakest_here@1|cost_le:3». */
+export const inZone = (target: string, z: number | string): string => {
+  const [base, f] = target.split('|');
+  return `${base.split('@')[0]}@${z}${f === undefined ? '' : `|${f}`}`;
+};
+/** Il bersaglio senza filtri, «Quante carte» e rione. */
+export const bareTarget = (key: string): string => key.split(/[|#@]/)[0];
+
 /** Le carte candidate per un bersaglio (filtrate, prima di scegliere la più forte/debole). */
 function candidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
   const [base, f] = key.split('|');
@@ -269,7 +294,10 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
   const s = g.s;
   const mine = self.side;
   const foe = other(mine);
-  const z = self.zone;
+  // «own_weakest_here@1»: «qui» è il rione 1, non quello di questa carta.
+  const at = key.indexOf('@');
+  const z = at < 0 ? self.zone : Number(key.slice(at + 1));
+  if (at >= 0) key = key.slice(0, at);
   switch (key) {
     case 'self':
       return s.units.includes(self) ? [self] : [];
@@ -407,7 +435,7 @@ const costOfUnit = (g: G, u: Unit) => (u.code ? Math.max(0, card(g, u.code).cost
 
 /** Come si sceglie fra i candidati: la più forte, la più debole, la più economica, a caso, l'ultima arrivata, oppure tutte. */
 function pickMode(key: string): 'strong' | 'weak' | 'cheap' | 'costly' | 'random' | 'last' | 'first' | 'played' | 'moved' | 'all' {
-  const base = key.split('|')[0];
+  const base = key.split(/[|@]/)[0];
   if (base === 'own_first_here') return 'first';
   if (base === 'own_last_here' || base === 'any_last_here') return 'last';
   if (base === 'own_last_played' || base === 'foe_last_played') return 'played';
@@ -997,7 +1025,7 @@ export function bestOption<T>(g: G, side: Side, items: T[], apply: (g: G, item: 
 
 export const CONDITIONS: Opt[] = [
   { v: 'always', label: 'sempre' },
-  { v: 'count_cmp', label: 'se un conteggio arriva a un numero (scegli sotto)' },
+  { v: 'count_cmp', label: 'se un conteggio arriva a un numero, o ne supera un altro (scegli sotto)' },
   { v: 'winning_here', label: 'se stai vincendo questo rione' },
   { v: 'losing_here', label: 'se stai perdendo questo rione' },
   { v: 'only_card', label: 'se è la tua unica carta qui' },
@@ -1083,11 +1111,76 @@ export const CONDITIONS: Opt[] = [
   { v: 'fused_now', label: "se in questo turno una tua carta si è unita con un'altra" },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ v: `only_turn_${n}`, label: `nel turno ${n}` })),
   ...[2, 3, 4, 5].map((n) => ({ v: `upto_turn_${n}`, label: `fino al turno ${n}` })),
+  ...[2, 3, 5, 6].map((n) => ({ v: `from_turn_${n}`, label: `dal turno ${n} in poi` })),
   ...ABILITIES.map((a) => ({ v: `threat_${a}`, label: `se l'${W.threat} di questo rione chiede ${ABILITY_NAMES[a]}` })),
 ];
 
-const oneLabel = (key: string) =>
-  key.startsWith('cnt~') ? cmpLabel(key) : key.startsWith('roll~') ? rollLabel(key) : (CONDITIONS.find((c) => c.v === key)?.label ?? key);
+/** Le condizioni al contrario che non si scrivono solo aggiungendo «non». */
+const NOT_LABEL: Record<string, string> = {
+  foe_here: 'se qui non ci sono carte avversarie',
+  no_foe_here: "se qui c'è almeno una carta avversaria",
+  foe_single: 'se le carte avversarie qui non sono esattamente una',
+  foe_not_played_here: "se l'avversario ha giocato qui in questo turno",
+  own_played_here: 'se non hai giocato altre carte qui in questo turno',
+  own_not_played_here: "se hai giocato un'altra carta qui in questo turno",
+  other_family: "se qui non hai carte di un'altra famiglia",
+  leading_more: "se conduci al massimo tanti rioni quanti l'avversario",
+  trailing: "se conduci almeno tanti rioni quanti l'avversario",
+  turn4: 'fino al turno 3',
+  last_turn: "prima dell'ultimo turno",
+  objective: "se non hai ancora completato l'obiettivo di questa carta",
+  self_plain: 'se questa carta ha affinità qui',
+  hand_empty: 'se hai carte in mano',
+  hand_max1: 'se hai almeno 2 carte in mano',
+  foe_hand_more: "se l'avversario ha al massimo tante carte in mano quante te",
+  played_alone: 'se in questo turno non hai giocato esattamente una carta',
+  played_3: 'se in questo turno hai giocato meno di 3 carte',
+  event_turn: 'se in questo turno non hai giocato Eventi',
+  created_turn: 'se in questo turno non hai giocato carte create',
+  empty_zone: 'se hai carte tue in tutti i rioni',
+  foe_more_here: "se qui l'avversario ha al massimo tante carte quante te",
+  created_here: 'se qui non hai carte create',
+  discarded_any: 'se non hai ancora scartato carte in questa partita',
+  own_elim_any: 'se nessuna tua carta è stata eliminata in questa partita',
+  prev_costly: 'se la carta colpita costa 3 o meno',
+  prev_cheap: 'se la carta colpita costa 3 o più',
+  prev_strong: `se la carta colpita ha ${W.pres} scritta 3 o meno`,
+  roll_even: 'se esce un numero dispari',
+  roll_odd: 'se esce un numero pari',
+  turn_even: 'nei turni dispari',
+  turn_odd: 'nei turni pari',
+  not_new: 'se è arrivata in questo turno',
+  played_arrive_now: "se in questo turno non hai giocato carte con un «All'arrivo»",
+  played_cheap_now: 'se in questo turno non hai giocato carte di Costo 1 o meno',
+  played_costly_now: 'se in questo turno non hai giocato carte di Costo 4 o più',
+  foe_played_stronger: `se in questo turno l'avversario non ha giocato carte con più ${W.pres} di questa`,
+  moved_now: 'se in questo turno non è stata spostata nessuna carta',
+  moved_last: 'se nel turno prima non è stata spostata nessuna carta',
+  own_moved_any: 'se nessuna tua carta è stata spostata in questa partita',
+  own_move_now: 'se in questo turno non hai spostato tue carte',
+  foe_discarded_any: "se l'avversario non ha ancora scartato carte in questa partita",
+  stole_any: `se nessuna tua carta ha rubato ${W.pres} in questa partita`,
+  discarded_now: 'se in questo turno non hai scartato carte',
+  played_last_none: 'se nel turno prima hai giocato almeno una carta',
+  played_last_any: 'se nel turno prima non hai giocato carte',
+  spent_all_every: `se in almeno un turno prima di questo non hai speso tutti i ${W.dice}`,
+  fused_now: "se in questo turno nessuna tua carta si è unita con un'altra",
+};
+/** Il verbo davanti a cui va il «non». */
+const VERB = /(^| )(l'hai|l'avevi|ti sono|si è|c'è|è|sei|stai|hai|ha|hanno|sono|avete|conduci|costa|chiede|esce)(?= )/;
+/** La condizione al contrario: «se non stai vincendo questo rione», «prima dell'ultimo turno». */
+function notLabel(key: string): string {
+  if (NOT_LABEL[key]) return NOT_LABEL[key];
+  const m = /^(only|upto|from)_turn_(\d)$/.exec(key);
+  if (m) return m[1] === 'only' ? `non nel turno ${m[2]}` : m[1] === 'upto' ? `dal turno ${Number(m[2]) + 1} in poi` : m[2] === '2' ? 'nel turno 1' : `fino al turno ${Number(m[2]) - 1}`;
+  return oneLabel(key).replace(VERB, '$1non $2');
+}
+/** Una condizione al contrario si scrive «not~winning_here». */
+export const NOT = 'not~';
+export const bareCond = (key: string) => (key.startsWith(NOT) ? key.slice(NOT.length) : key);
+
+const oneLabel = (key: string): string =>
+  key.startsWith(NOT) ? notLabel(bareCond(key)) : key.startsWith('cnt~') ? cmpLabel(key) : key.startsWith('roll~') ? rollLabel(key) : (CONDITIONS.find((c) => c.v === key)?.label ?? key);
 
 /** «roll~5~6» → «se esce 5 o 6»; «roll~1~4» → «se esce da 1 a 4»; «roll~6~6» → «se esce 6». */
 function rollLabel(key: string): string {
@@ -1095,7 +1188,7 @@ function rollLabel(key: string): string {
   return a === b ? `se esce ${a}` : b === a + 1 ? `se esce ${a} o ${b}` : `se esce da ${a} a ${b}`;
 }
 /** Condizioni sul dado lanciato: valgono dopo «Lancia un dado», o reagendo a un lancio. */
-export const isRollKey = (k: string) => k.startsWith('roll') || k.startsWith('cnt~roll~');
+export const isRollKey = (k: string) => /^(not~)?roll|^cnt~roll~|~@roll$/.test(k);
 
 /** I conteggi che una condizione può confrontare con un numero, con il nome al plurale («le tue altre carte qui»). */
 export const CMP_COUNTS: (Opt & { one?: boolean })[] = [
@@ -1127,20 +1220,52 @@ export const CMP_COUNTS: (Opt & { one?: boolean })[] = [
   { v: 'prev_cost', label: "il Costo della carta colpita dall'effetto prima", one: true },
   { v: 'prev_pres', label: `l'${W.pres} scritta della carta colpita dall'effetto prima`, one: true },
   { v: 'roll', label: 'il risultato del dado lanciato', one: true },
+  { v: 'foe_elim', label: 'le carte avversarie eliminate' },
+  { v: 'foe_deck', label: "le carte nel mazzo dell'avversario" },
+  { v: 'foe_discarded', label: "le carte che l'avversario ha scartato in questa partita" },
+  { v: 'foe_led', label: "i rioni che conduce l'avversario" },
+  { v: 'foe_played', label: "le carte che l'avversario ha giocato in questo turno" },
+  { v: 'foe_leftover_n', label: `i ${W.dice} avanzati all'avversario` },
+  { v: 'self_pres', label: `l'${W.pres} di questa carta`, one: true },
+  { v: 'total_here', label: `la tua ${W.pres} in questo rione`, one: true },
+  { v: 'foe_total_here', label: `l'${W.pres} avversaria in questo rione`, one: true },
 ];
+/** Con che cosa si confronta: un numero, o un altro conteggio. */
+export const CMP_WITH: Opt[] = [{ v: 'n', label: 'un numero' }, ...CMP_COUNTS];
 /** Condizioni sulla carta colpita dall'effetto prima: valgono solo in un effetto legato con «Se lo fai». */
-export const isPrevKey = (k: string) => k.startsWith('prev_') || k.startsWith('cnt~prev_');
+export const isPrevKey = (k: string) => /^(not~)?prev_|^cnt~prev_|~@prev_/.test(k);
 /** Come si confronta il conteggio con N. */
 export const CMP_OPS: Opt[] = [
   { v: 'ge', label: 'almeno' },
   { v: 'le', label: 'al massimo' },
   { v: 'eq', label: 'esattamente' },
+  { v: 'gt', label: 'più di' },
+  { v: 'lt', label: 'meno di' },
 ];
-/** «cnt~own_here~ge~2» → «se le tue altre carte qui sono almeno 2». */
+/** «di» e «a» davanti all'articolo: «delle carte», «ai rioni», «dell'Influenza». */
+const joinArt = (prep: 'di' | 'a', s: string) => {
+  const m = /^(il|lo|la|i|gli|le) |^(l')/.exec(s);
+  if (!m) return `${prep} ${s}`;
+  const art = m[1] ?? m[2];
+  const [de, al] = { il: ['del', 'al'], lo: ['dello', 'allo'], la: ['della', 'alla'], i: ['dei', 'ai'], gli: ['degli', 'agli'], le: ['delle', 'alle'], "l'": ["dell'", "all'"] }[art as 'il'];
+  return `${prep === 'di' ? de : al}${art === "l'" ? '' : ' '}${s.slice(m[0].length)}`;
+};
+/** «cnt~own_here~ge~2» → «se le tue altre carte qui sono almeno 2»; «cnt~own_elim~gt~@foe_elim» → «se le tue carte eliminate sono più delle carte avversarie eliminate». */
 export function cmpLabel(key: string): string {
   const [, k, c, n] = key.split('~');
   const def = CMP_COUNTS.find((x) => x.v === k);
-  const op = CMP_OPS.find((x) => x.v === c)?.label ?? 'almeno';
+  if (n?.startsWith('@')) {
+    const b = CMP_COUNTS.find((x) => x.v === n.slice(1))?.label ?? n;
+    const how = def?.one
+      ? { ge: `almeno pari ${joinArt('a', b)}`, le: `al massimo pari ${joinArt('a', b)}`, eq: `pari ${joinArt('a', b)}`, gt: `più di ${b}`, lt: `meno di ${b}` }
+      : { ge: `almeno quanto ${b}`, le: `al massimo quanto ${b}`, eq: `pari ${joinArt('a', b)}`, gt: `più ${joinArt('di', b)}`, lt: `meno ${joinArt('di', b)}` };
+    if (def?.one) {
+      how.gt = `maggiore ${joinArt('di', b)}`;
+      how.lt = `minore ${joinArt('di', b)}`;
+    }
+    return `se ${def?.label ?? k} ${def?.one ? 'è' : 'sono'} ${how[c as 'ge'] ?? how.ge}`;
+  }
+  const op = def?.one && (c === 'gt' || c === 'lt') ? { gt: 'maggiore di', lt: 'minore di' }[c] : (CMP_OPS.find((x) => x.v === c)?.label ?? 'almeno');
   return `se ${def?.label ?? k} ${def?.one ? 'è' : 'sono'} ${op} ${Number(n) || 0}`;
 }
 
@@ -1194,11 +1319,31 @@ const OPPOSITE: [string, string][] = [
   ['prev_costly', 'prev_cheap'],
   ['played_last_none', 'played_last_any'],
 ];
+/** Le coppie in cui è sempre vera una delle due: «se qui c'è una carta avversaria» è il contrario di «se qui non ci sono». */
+const EITHER = [
+  ['foe_here', 'no_foe_here'],
+  ['foe_played_here', 'foe_not_played_here'],
+  ['own_played_here', 'own_not_played_here'],
+  ['center', 'edge'],
+  ['turn_even', 'turn_odd'],
+  ['roll_even', 'roll_odd'],
+  ['played_last_none', 'played_last_any'],
+];
+/** La stessa condizione scritta in un modo solo: «non: turni pari» è «turni dispari». */
+function plainCond(key: string): string {
+  if (!key.startsWith(NOT)) return key;
+  const k = bareCond(key);
+  const pair = EITHER.find((p) => p.includes(k));
+  return pair ? pair.find((x) => x !== k)! : key;
+}
 
 /** Due condizioni che non possono mai essere vere insieme (o uguali): il messaggio, altrimenti null. */
 export function condConflict(first: string, second: string): string | null {
   if (!second || second === 'always' || !first || first === 'always') return null;
+  first = plainCond(first);
+  second = plainCond(second);
   if (first === second) return 'Le due condizioni sono uguali: scegline due diverse.';
+  if (bareCond(first) === bareCond(second)) return `«${oneLabel(first)}» e «${oneLabel(second)}» non possono essere vere insieme.`;
   const pair = (a: string, b: string) => OPPOSITE.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
   const t1 = turnOf(first);
   const t2 = turnOf(second);
@@ -1215,19 +1360,42 @@ export function condPrefix(key: string): string {
   return l.charAt(0).toUpperCase() + l.slice(1) + ', ';
 }
 
+/**
+ * «Finché questa carta è in gioco e stai vincendo questo rione»: la condizione dell'Influenza che vale solo mentre è vera.
+ * who: come si chiama la carta che la dà (nel suo testo «questa carta»). I turni vanno davanti, come nelle altre condizioni.
+ */
+export function whileText(key: string, who = 'questa carta'): string {
+  const base = `finché ${who} è in gioco`;
+  if (!key || key === 'always') return base;
+  if (key.includes('/')) return `${base}, ${key.split('/').map((k) => oneLabel(k).replace(/^se /, 'quando ')).join(' oppure ')}`;
+  const labels = key.split('&').map(oneLabel);
+  const time = labels.filter((l) => !l.startsWith('se '));
+  const ifs = labels.filter((l) => l.startsWith('se ')).map((l) => l.slice(3).replace(/^questa carta /, ''));
+  const all = [base, ...ifs];
+  const last = all.length > 1 ? all.pop()! : '';
+  return [...time, all.join(', ') + (last ? ` ${/^[èe]/.test(last) ? 'ed' : 'e'} ${last}` : '')].join(', ');
+}
+
 export function cond(g: G, self: Unit, key: string): boolean {
   if (!key || key === 'always') return true;
   if (key.includes('/')) return key.split('/').some((k) => cond(g, self, k));
   if (key.includes('&')) return key.split('&').every((k) => cond(g, self, k));
+  if (key.startsWith(NOT)) {
+    const k = bareCond(key);
+    // Al contrario vale solo se c'è di che parlare: un dado lanciato, una carta colpita.
+    if ((isRollKey(k) && g.rt.roll === undefined) || (isPrevKey(k) && !g.rt.prev.length)) return false;
+    return !cond(g, self, k);
+  }
   if (key.startsWith('cnt~')) {
     const [, k, c, nn] = key.split('~');
+    const with2 = nn?.startsWith('@') ? nn.slice(1) : '';
     // Senza una carta colpita prima, le condizioni su di lei non valgono.
-    if (k.startsWith('prev_') && !g.rt.prev.some((h) => h.code && g.db.cards[h.code])) return false;
-    const v = count(g, self, k);
-    const n = Number(nn) || 0;
+    if ((k.startsWith('prev_') || with2.startsWith('prev_')) && !g.rt.prev.some((h) => h.code && g.db.cards[h.code])) return false;
     // Senza un dado lanciato, le condizioni sul suo risultato non valgono.
-    if (k === 'roll' && g.rt.roll === undefined) return false;
-    return c === 'le' ? v <= n : c === 'eq' ? v === n : v >= n;
+    if ((k === 'roll' || with2 === 'roll') && g.rt.roll === undefined) return false;
+    const v = count(g, self, k);
+    const n = with2 ? count(g, self, with2) : Number(nn) || 0;
+    return c === 'le' ? v <= n : c === 'eq' ? v === n : c === 'gt' ? v > n : c === 'lt' ? v < n : v >= n;
   }
   if (isRollKey(key)) {
     const v = g.rt.roll;
@@ -1453,6 +1621,7 @@ export function cond(g: G, self: Unit, key: string): boolean {
   }
   if (key.startsWith('only_turn_')) return s.turn === Number(key.slice(10));
   if (key.startsWith('upto_turn_')) return s.turn <= Number(key.slice(10));
+  if (key.startsWith('from_turn_')) return s.turn >= Number(key.slice(10));
   if (key.startsWith('threat_')) {
     const a = key.slice(7) as Ability;
     return inZone && s.revealed[z] && s.threats[z].abilities.includes(a);
@@ -1822,6 +1991,18 @@ export function count(g: G, self: Unit, key: string): number {
       return self.code ? (s.sides[mine].charges?.[self.code] ?? 0) : 0;
     case 'foe_discarded':
       return s.sides[foe].discarded;
+    case 'foe_led':
+      return baseLeaders(g).filter((l) => l === foe).length;
+    case 'foe_played':
+      return s.sides[foe].playedZones.length;
+    case 'foe_leftover_n':
+      return s.sides[foe].leftover;
+    case 'self_pres':
+      return s.units.includes(self) ? baseOf(g, self) : (g.db.cards[self.code ?? '']?.presence ?? 0);
+    case 'total_here':
+      return inZone ? baseTotals(g)[z][mine] : 0;
+    case 'foe_total_here':
+      return inZone ? baseTotals(g)[z][foe] : 0;
   }
   return 0;
 }
@@ -1852,6 +2033,7 @@ export const ZONE_SCOPES: Opt[] = [
   { v: 'others', label: 'negli altri rioni' },
   { v: 'left', label: 'nel rione a sinistra' },
   { v: 'right', label: 'nel rione a destra' },
+  { v: 'center', label: 'nel rione centrale' },
 ];
 
 export function inScope(self: Unit, zone: number, scope: string): boolean {
@@ -1861,6 +2043,8 @@ export function inScope(self: Unit, zone: number, scope: string): boolean {
   if (scope === 'left') return zone === self.zone - 1;
   if (scope === 'right') return zone === self.zone + 1;
   if (scope === 'center') return zone === 1;
+  // Un rione già scelto: «z2».
+  if (/^z\d$/.test(scope)) return zone === Number(scope[1]);
   return true;
 }
 

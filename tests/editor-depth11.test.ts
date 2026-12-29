@@ -327,7 +327,8 @@ describe('EDITOR', () => {
       const defs = t.params.reduce((a, x) => ({ ...a, [x.key]: x.def }), {} as Record<string, unknown>);
       const has = (k: string) => t.params.some((x) => x.key === k);
       for (const d of t.params.filter((x) => keys.includes(x.key) && x.options)) {
-        for (const o of d.options!) {
+        // «Nel rione della carta colpita» vale solo legata all'effetto prima.
+        for (const o of d.options!.filter((x) => x.v !== 'prev_zone')) {
           for (const n of [1, 2]) {
             const params = { [d.key]: o.v, n, ...(has('rn') ? { rn: 2 } : {}), ...(has('hn') ? { hn: 2 } : {}), ...(has('pres') ? { pres: 2 } : {}) };
             expect(validateEffects([e(id, params)]), `${id} ${d.key}=${o.v}`).toBeNull();

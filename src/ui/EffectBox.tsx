@@ -7,7 +7,7 @@ import { RARITY_NAMES } from '../engine/theme';
 import type { CardDef, EffectSpec } from '../engine/types';
 import { filterGroup, optionGroup, splitFields, templateGroup, triggerGroup } from './editorGroups';
 import { Pick, type PickOption } from './editorParts';
-import { MOMENT_ORDER, canFilter, canLimit, isLinked, setLink, setMoment, setTemplate, templatesFor, type EditEffect } from './editorSpecs';
+import { MOMENT_ORDER, canFilter, canLimit, isLinked, setLink, setMoment, setTemplate, templatesFor, whyNot, type EditEffect } from './editorSpecs';
 
 /** Tutte le carte, per i campi «quale carta»: prima quelle create da te, poi per Costo. */
 export const cardOptions = (cards: CardDef[], mine: (code: string) => boolean): PickOption[] =>
@@ -78,6 +78,8 @@ export function EffectBox({
 
   const update = (patch: Partial<EditEffect>, field: string) => onChange(effects.map((e, k) => (k === i ? { ...e, ...patch } : e)), `${ed.id}.${field}`);
   const setParam = (key: string, v: string | number) => update({ params: { ...ed.params, [key]: v } }, `p.${key}`);
+  /** Perché una scelta adesso non varrebbe: l'elenco la mostra spenta, con il motivo. */
+  const why = (patch: (v: string) => Partial<EditEffect>) => (v: string) => whyNot(effects, i, patch(v), kind);
 
   const actions = (): PickOption[] =>
     templatesFor(moment, kind)
@@ -92,7 +94,16 @@ export function EffectBox({
     const v = String(ed.params[d.key]);
     if (d.type === 'card') return <Pick key={d.key} label={d.label} value={v} current={cardName(v)} options={cards} onChange={(x) => setParam(d.key, x)} />;
     const group = optionGroup(d);
-    return <Pick key={d.key} label={d.label} value={v} options={group ? d.options!.map((o) => ({ ...o, group: group(o.v) })) : d.options!} onChange={(x) => setParam(d.key, x)} />;
+    return (
+      <Pick
+        key={d.key}
+        label={d.label}
+        value={v}
+        options={group ? d.options!.map((o) => ({ ...o, group: group(o.v) })) : d.options!}
+        onChange={(x) => setParam(d.key, x)}
+        check={why((x) => ({ params: { ...ed.params, [d.key]: x } }))}
+      />
+    );
   };
 
   const limitField = act && (linked ? LIMIT_MOMENTS.includes(moment) : canLimit(moment));
@@ -170,7 +181,7 @@ export function EffectBox({
               </label>
             )}
             {!linked && act && ed.moment === 'react' && (
-              <Pick label="Quando scatta" value={ed.trigger} options={TRIGGERS.map((tr) => ({ v: tr.v, label: tr.label, group: triggerGroup(tr.v) }))} onChange={(trigger) => update({ trigger }, 'trigger')} />
+              <Pick label="Quando scatta" value={ed.trigger} options={TRIGGERS.map((tr) => ({ v: tr.v, label: tr.label, group: triggerGroup(tr.v) }))} onChange={(trigger) => update({ trigger }, 'trigger')} check={why((trigger) => ({ trigger }))} />
             )}
             {!linked && act && ed.moment === 'hidden' && (
               <>
@@ -180,7 +191,7 @@ export function EffectBox({
                 )}
               </>
             )}
-            {filterable && <Pick label="Solo se quella carta è…" value={ed.ef} options={filterOptions('qualsiasi carta')} onChange={(ef) => update({ ef }, 'ef')} />}
+            {filterable && <Pick label="Solo se quella carta è…" value={ed.ef} options={filterOptions('qualsiasi carta')} onChange={(ef) => update({ ef }, 'ef')} check={why((ef) => ({ ef }))} />}
             {filterable && FILTER_N.includes(ed.ef) && <NumberField label="N del filtro (0–12)" min={0} max={12} value={ed.en} onChange={(en) => update({ en }, 'en')} />}
             {filterable && CARD_FILTERS.includes(ed.ef) && <Pick label="Quale carta (per il filtro)" value={ed.ec} current={cardName(ed.ec)} options={cards} onChange={(ec) => update({ ec }, 'ec')} />}
             {!linked && act && ed.moment === 'delay' && (
@@ -191,7 +202,16 @@ export function EffectBox({
                 onChange={(v) => update({ delay: Number(v) }, 'delay')}
               />
             )}
-            <Pick label="Che cosa fa" long value={ed.template} current={t?.label ?? ed.template} options={actions} onChange={(tid) => onChange(setTemplate(effects, i, tid, kind))} />
+            <Pick
+              label="Che cosa fa"
+              long
+              value={ed.template}
+              current={t?.label ?? ed.template}
+              options={actions}
+              onChange={(tid) => onChange(setTemplate(effects, i, tid, kind))}
+              // Le altre azioni si sistemano da sole quando si scelgono; questa vale solo dopo «Se lo fai».
+              check={(tid) => (tid === 'rerun_prev' ? whyNot(effects, i, { template: tid, params: {} }, kind) : null)}
+            />
             {!linked && ed.moment === 'activate' && (
               <>
                 <NumberField label="Costo di attivazione (0–6)" min={0} max={6} value={ed.onCost} onChange={(onCost) => update({ onCost }, 'onCost')} />
@@ -214,7 +234,7 @@ export function EffectBox({
                 Altre opzioni{used > 0 && <span className="used"> · {used} in uso</span>}
               </summary>
               <div className="params">
-                {second && <Pick label="…e anche" value={ed.ef2} options={filterOptions('nessun altro filtro')} onChange={(ef2) => update({ ef2 }, 'ef2')} />}
+                {second && <Pick label="…e anche" value={ed.ef2} options={filterOptions('nessun altro filtro')} onChange={(ef2) => update({ ef2 }, 'ef2')} check={why((ef2) => ({ ef2 }))} />}
                 {second && FILTER_N.includes(ed.ef2) && <NumberField label="N del secondo filtro (0–12)" min={0} max={12} value={ed.en2} onChange={(en2) => update({ en2 }, 'en2')} />}
                 {second && CARD_FILTERS.includes(ed.ef2) && <Pick label="Quale carta (secondo filtro)" value={ed.ec2} current={cardName(ed.ec2)} options={cards} onChange={(ec2) => update({ ec2 }, 'ec2')} />}
                 {fields.rare.map(param)}

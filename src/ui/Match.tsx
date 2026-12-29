@@ -12,7 +12,7 @@ import { affinityIfPlayed, buildView, forViewer, peekPlan, renderLog, type Closi
 import { MOMENTS } from '../engine/effects/templates';
 import { frameMs, revealFx, shownFrames } from './revealFx';
 import { askBot, prepareBot, thinkAhead } from './botClient';
-import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, Talents, UnitCard, handMarkLines, questText } from './common';
+import { BigCard, Die, EffectLines, FxBadges, HandCard, Modal, Talents, UnitCard, handMarkLines, heldLine, questText } from './common';
 import { DiceRain, Sparks } from './effects';
 import { Guide } from './later';
 import { saveMatch } from './store';
@@ -1026,6 +1026,11 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
               <p>
                 Una {W.token} con {detailUnit.pres} {W.pres}. Non ha effetti; occupa un posto come una carta.
               </p>
+              {detailUnit.held.map((h, i) => (
+                <p key={i} className={h.on ? '' : 'muted'}>
+                  ◐ {heldLine(h)}.
+                </p>
+              ))}
             </div>
           ) : (
             <BigCard
@@ -1060,6 +1065,11 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     <div key={i} style={{ color: '#dcea8a' }}>
                       ⏳ {d.at === view.turn ? 'Scatta alla fine di questo turno' : `Scatta alla fine del turno ${d.at}`}
                       {d.at > view.lastTurn ? ' (la partita finisce prima)' : ''}: {d.body}
+                    </div>
+                  ))}
+                  {detailUnit.held.map((h, i) => (
+                    <div key={i} style={{ color: h.on ? '#ffe08a' : undefined }} className={h.on ? '' : 'muted'}>
+                      ◐ {heldLine(h)}.
                     </div>
                   ))}
                   {detailUnit.created && <div className="muted">Carta creata durante la partita.</div>}

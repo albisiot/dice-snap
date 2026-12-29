@@ -223,7 +223,7 @@ describe('EDITOR', () => {
       const defs = t.params.reduce((a, x) => ({ ...a, [x.key]: x.def }), {} as Record<string, string | number>);
       for (const d of t.params.filter((x) => x.type === 'enum' && !['cond', 'cond2', 'each', 'tf', 'nf', 'hf'].includes(x.key))) {
         // «la stessa carta» vale solo legata all'effetto prima.
-        for (const o of d.options!.filter((x) => x.v !== 'prev_unit')) {
+        for (const o of d.options!.filter((x) => x.v !== 'prev_unit' && x.v !== 'prev_zone')) {
           const params = { [d.key]: o.v };
           expect(validateEffects([e(id, params)]), `${id} ${d.key}=${o.v}`).toBeNull();
           expect(t.text({ ...defs, ...params }), `${id} ${d.key}=${o.v}`).not.toMatch(/undefined|NaN|  |\.\./);

@@ -7,21 +7,36 @@ import {
   addShield,
   addToken,
   affinityOf,
+  atRandom,
+  boostHand,
   card,
   changePresence,
+  changeSide,
+  canMoveInto,
   computeBoard,
+  discardFromDeck,
+  discardFromHand,
   drawCard,
   eliminate,
+  exile,
+  freeSlots,
+  fxOf,
+  handUntouchable,
+  inPlay,
   isFrontLine,
   isUntouchable,
   log,
+  moveUnit,
+  presenceOf,
+  returnToHand,
   sideName,
+  silence,
   unitFamily,
   unitsIn as allIn,
 } from '../core';
 import { FACTION_NAMES, FAMILY_NAMES, TOKEN_NAMES, W } from '../theme';
 import { FAMILIES, type Faction, type G, type Side, type Threat, type ThreatEffectSpec, type ThreatFx, type Unit } from '../types';
-import { num, str, type Opt, type P } from './helpers';
+import { CARD_FILTERS, FILTER_N, TARGET_FILTERS, codePasses, filterPhrase, num, str, unitPasses, type Opt, type P } from './helpers';
 import type { ParamDef } from './templates';
 
 export const MAX_THREAT_EFFECTS = 3;
@@ -33,7 +48,7 @@ export interface ThreatTemplate {
   id: string;
   label: string;
   /** Gruppo nell'EDITOR. */
-  group: 'Sempre' | 'Giocare qui' | 'Quando si scopre' | 'A fine turno' | 'Quando arriva una carta';
+  group: 'Sempre' | 'Giocare qui' | 'Quando si scopre' | 'A fine turno' | 'Quando arriva una carta' | 'Azioni (scegli quando)';
   params: ParamDef[];
   text(p: P): string;
   build(p: P): ThreatFx;
@@ -87,8 +102,20 @@ const WHO: { v: string; one: string; many: string; test: (g: G, u: Unit) => bool
     test: (g: G, u: Unit) => !!u.code && card(g, u.code).faction === f,
   })),
 ];
-const whoOf = (v: string) => WHO.find((w) => w.v === v) ?? WHO[0];
-const WHO_OPTS: Opt[] = WHO.map((w) => ({ v: w.v, label: w.many }));
+/** Gli altri filtri delle carte, uguali a quelli dell'EDITOR delle carte (senza quelli che guardano l'Influenza del momento: qui si calcola proprio quella). */
+const MORE_FILTERS = TARGET_FILTERS.map((f) => f.v).filter(
+  (v) => !['none', 'card', 'token', 'pres_le', 'pres_ge', 'boosted', 'weakened', 'play_nth', 'discounted', 'marked', ...CARD_FILTERS].includes(v) && !/^(band|fam)_/.test(v) && !WHO.some((w) => w.v === v),
+);
+const filterLabel = (v: string) => TARGET_FILTERS.find((f) => f.v === v)!.label;
+/** Le carte che una regola «Sempre» riguarda: «ogni carta con Costo 3 o meno» (n: il numero del filtro). */
+const whoOf = (v: string, n = 0): (typeof WHO)[number] =>
+  WHO.find((w) => w.v === v) ??
+  (MORE_FILTERS.includes(v)
+    ? { v, one: `ogni carta ${filterPhrase(v, n, false)}`, many: `le carte ${filterPhrase(v, n, true)}`, test: (g, u) => unitPasses(g, u, v, n, (x) => x.base + x.bonus) }
+    : WHO[0]);
+const WHO_OPTS: Opt[] = [...WHO.map((w) => ({ v: w.v, label: w.many })), ...MORE_FILTERS.map((v) => ({ v, label: `le carte ${filterLabel(v)}` }))];
+/** Il numero dei filtri «con Costo N o meno». */
+const whoN = (key: string, show: (p: P) => boolean = () => true): ParamDef => int('wn', 'N del filtro', 0, 12, 3, (p) => show(p) && FILTER_N.includes(str(p, key)));
 
 /** Quali carte si possono giocare a un costo diverso o non giocare. */
 const PLAYS: { v: string; one: string; test: (g: G, code: string) => boolean }[] = [
@@ -98,12 +125,17 @@ const PLAYS: { v: string; one: string; test: (g: G, code: string) => boolean }[]
   { v: 'events', one: 'un Evento', test: (g, c) => card(g, c).kind === 'event' },
   { v: 'chars', one: 'un personaggio', test: (g, c) => card(g, c).kind !== 'event' },
 ];
-const playOf = (v: string) => PLAYS.find((w) => w.v === v) ?? PLAYS[0];
+/** I filtri che valgono anche per una carta ancora in mano: Costo, tipo di effetto, banda, famiglia, rarità, talento. */
+const PLAY_FILTERS = TARGET_FILTERS.map((f) => f.v).filter((v) => /^(cost_|pres_|band_|fam_|rar_|tal_)|^(ongoing|arrive|endturn|discard_fx|activate|has_fx|no_fx|movable)$/.test(v));
+const playOf = (v: string, n = 0): (typeof PLAYS)[number] =>
+  PLAYS.find((w) => w.v === v) ?? (PLAY_FILTERS.includes(v) ? { v, one: `una carta ${filterPhrase(v, n, false)}`, test: (g, c) => codePasses(g, c, v, n) } : PLAYS[0]);
+const PLAY_OPTS: Opt[] = [...PLAYS.map((w) => ({ v: w.v, label: w.one })), ...PLAY_FILTERS.map((v) => ({ v, label: `una carta ${filterLabel(v)}` }))];
 
 /** La carta più forte o più debole di un giocatore qui (a pari Influenza, l'ultima arrivata). */
-function pick(g: G, zone: number, side: Side, which: 'strongest' | 'weakest' | 'newest'): Unit | null {
-  const list = unitsIn(g, zone, side);
+const pick = (g: G, zone: number, side: Side, which: 'strongest' | 'weakest' | 'newest'): Unit | null => pickOf(g, unitsIn(g, zone, side), which);
+function pickOf(g: G, list: Unit[], which: 'strongest' | 'weakest' | 'newest' | 'oldest'): Unit | null {
   if (!list.length) return null;
+  if (which === 'oldest') return list.reduce((a, b) => (b.order < a.order ? b : a));
   if (which === 'newest') return list.reduce((a, b) => (b.order > a.order ? b : a));
   const pres = computeBoard(g).pres;
   const p = (u: Unit) => pres.get(u.uid) ?? 0;
@@ -124,6 +156,161 @@ function onceThisTurn(g: G, zone: number, side: Side, key: string): boolean {
 
 const count = (g: G, zone: number, side: Side) => unitsIn(g, zone, side).length;
 
+// ---------- Azioni: quando, su quali carte, che cosa ----------
+
+const WHENS: Opt[] = [
+  { v: 'end', label: 'a fine turno' },
+  { v: 'start', label: 'a inizio turno' },
+  { v: 'reveal', label: 'quando si scopre' },
+  { v: 'arrive', label: 'quando arriva una carta qui' },
+];
+const WHEN_TEXT: Record<string, string> = { end: 'A fine turno', start: 'A inizio turno', reveal: 'Quando si scopre', arrive: 'Quando arriva una carta qui' };
+/** L'azione nel suo momento. */
+const at = (when: string, run: (g: G, z: number, come?: Unit) => void): ThreatFx =>
+  when === 'start' ? { startTurn: run } : when === 'reveal' ? { revealed: run } : when === 'arrive' ? { arrive: (g, z, u) => run(g, z, u) } : { endTurn: run };
+
+const CARD_ACTS: Opt[] = [
+  { v: 'elim', label: 'la elimina' },
+  { v: 'pres', label: `le dà o le toglie ${W.pres} (per sempre)` },
+  { v: 'double', label: `ne raddoppia l'${W.pres}` },
+  { v: 'shield', label: 'le dà uno Scudo (assorbe la prossima perdita)' },
+  { v: 'move', label: 'la sposta in un altro rione a caso' },
+  { v: 'hand', label: 'la rimanda in mano' },
+  { v: 'side', label: "la fa passare all'altro giocatore (se ha posto)" },
+  { v: 'silence', label: "le toglie l'effetto" },
+  { v: 'again', label: "le fa rifare il suo «All'arrivo»" },
+  { v: 'exile', label: 'la esilia (fuori dalla partita)' },
+];
+const CARD_OF: Opt[] = [
+  { v: 'each', label: 'una per giocatore' },
+  { v: 'any', label: 'una sola, di chiunque' },
+  { v: 'lead', label: 'di chi conduce qui' },
+  { v: 'trail', label: 'di chi è indietro qui' },
+];
+/** «alla carta più debole», «dell'ultima carta arrivata», «a ogni carta». */
+const prep = (a: 'a' | 'di', t: string) =>
+  t.startsWith('la ') ? `${a === 'a' ? 'alla' : 'della'} ${t.slice(3)}` : t.startsWith("l'") ? `${a === 'a' ? "all'" : "dell'"}${t.slice(2)}` : `${a} ${t}`;
+function cardActText(act: string, n: number, what: string): string {
+  // «…la più debole qui, fra quelle con Costo 2 o meno, perde l'effetto»: la virgola si chiude se la frase continua.
+  const t = what.includes(',') && ['move', 'side', 'silence', 'again'].includes(act) ? `${what},` : what;
+  switch (act) {
+    case 'pres':
+      return `${signed(n)} ${W.pres} ${prep('a', t)}`;
+    case 'double':
+      return `raddoppia l'${W.pres} ${prep('di', t)}`;
+    case 'shield':
+      return `uno Scudo ${prep('a', t)} (assorbe la prossima perdita)`;
+    case 'move':
+      return `sposta ${t} in un altro ${W.zone} a caso`;
+    case 'hand':
+      return `rimanda in mano ${t}`;
+    case 'side':
+      return `${t} passa all'altro giocatore (se ha posto)`;
+    case 'silence':
+      return `${t} perde l'effetto`;
+    case 'again':
+      return `${t} rifà il suo «All'arrivo»`;
+    case 'exile':
+      return `esilia ${t} (lascia la partita per sempre)`;
+  }
+  return `elimina ${t}`;
+}
+function cardAct(g: G, u: Unit, act: string, n: number) {
+  switch (act) {
+    case 'pres':
+      return void changePresence(g, u, n, null);
+    case 'double':
+      return void changePresence(g, u, Math.max(0, presenceOf(g, u)), null);
+    case 'shield':
+      return void addShield(g, u, 1);
+    case 'move': {
+      const to = atRandom(g, [0, 1, 2].filter((z) => canMoveInto(g, u, z, null)));
+      if (to !== undefined) moveUnit(g, u, to, null);
+      return;
+    }
+    case 'hand':
+      return void returnToHand(g, u, null);
+    case 'side':
+      return void changeSide(g, u, null);
+    case 'silence':
+      return silence(g, u, null);
+    case 'exile':
+      return void exile(g, u, null);
+    case 'again': {
+      const arrive = fxOf(g, u)?.arrive;
+      // Niente ripetizioni dentro le ripetizioni (una carta che ne mette in gioco un'altra qui, e così via).
+      if (!arrive || g.rt.repeating > 0) return;
+      g.rt.repeating++;
+      try {
+        arrive(g, u);
+      } finally {
+        g.rt.repeating--;
+      }
+      return;
+    }
+  }
+  eliminate(g, u, null);
+}
+/** Le carte su cui agisce: una per giocatore, una sola di chiunque, o quelle di chi conduce (o è indietro). */
+function cardsFor(g: G, z: number, which: string, of: string, pass: (u: Unit) => boolean, come?: Unit): Unit[] {
+  if (which === 'it') return come && inPlay(g, come) && come.zone === z && !isUntouchable(g, come) && pass(come) ? [come] : [];
+  const lead = of === 'lead' || of === 'trail' ? computeBoard(g).leader[z] : null;
+  if ((of === 'lead' || of === 'trail') && lead === null) return [];
+  const pools = of === 'each' ? SIDES.map((s) => unitsIn(g, z, s)) : [of === 'any' ? unitsIn(g, z) : unitsIn(g, z, of === 'lead' ? lead! : lead === 0 ? 1 : 0)];
+  return pools.flatMap((all) => {
+    const list = all.filter(pass);
+    if (which === 'all') return list;
+    const u = which === 'random' ? atRandom(g, list) : which === 'oldest' ? pickOf(g, list, 'oldest') : pickOf(g, list, which as 'weakest');
+    return u ? [u] : [];
+  });
+}
+
+const PLAYER_ACTS: Opt[] = [
+  { v: 'draw', label: 'pesca N carte' },
+  { v: 'discard', label: 'scarta N carte a caso' },
+  { v: 'dice', label: `+N ${W.dice} nel prossimo turno` },
+  { v: 'drain', label: `−N ${W.dice} nel prossimo turno` },
+  { v: 'token', label: `mette qui una ${W.token} da N` },
+  { v: 'hand', label: `+N ${W.pres} alle carte che ha in mano` },
+  { v: 'mill', label: 'scarta le prime N carte del suo mazzo' },
+];
+function playerAct(g: G, z: number, side: Side, act: string, n: number, name: string) {
+  const hand = () => g.s.sides[side].hand.filter((h) => !handUntouchable(g, side, h));
+  switch (act) {
+    case 'discard':
+      for (let i = 0; i < n; i++) {
+        const h = atRandom(g, hand());
+        if (h) discardFromHand(g, side, h.hid, null);
+      }
+      return;
+    case 'dice':
+      return addChargeNext(g, side, n);
+    case 'drain':
+      return addChargeNext(g, side, -n);
+    case 'token':
+      return void addToken(g, side, z, name, n);
+    case 'hand':
+      for (const h of hand()) boostHand(g, side, h, n);
+      return;
+    case 'mill':
+      return discardFromDeck(g, side, n, null);
+  }
+  for (let i = 0; i < n; i++) drawCard(g, side);
+}
+/** I giocatori su cui agisce. */
+function sidesFor(g: G, z: number, of: string, come?: Unit): Side[] {
+  if (of === 'it') return come ? [come.side] : [];
+  if (of === 'lead' || of === 'trail') {
+    const lead = computeBoard(g).leader[z];
+    return lead === null ? [] : [of === 'lead' ? lead : lead === 0 ? 1 : 0];
+  }
+  const [a, b] = SIDES.map((s) => count(g, z, s));
+  if (of === 'more') return a === b ? [] : [a > b ? 0 : 1];
+  if (of === 'fewer') return a === b ? [] : [a < b ? 0 : 1];
+  if (of === 'empty') return SIDES.filter((s) => count(g, z, s) === 0);
+  return SIDES;
+}
+
 // ---------- I modelli ----------
 
 export const THREAT_TEMPLATES: ThreatTemplate[] = [
@@ -131,13 +318,13 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
     id: 't_pres',
     label: `${W.pres} in più o in meno a certe carte`,
     group: 'Sempre',
-    params: [en('who', 'A quali carte', WHO_OPTS), int('amount', 'Quanto (−3…+3, non 0)', -3, 3, 1)],
+    params: [en('who', 'A quali carte', WHO_OPTS), whoN('who'), int('amount', 'Quanto (−3…+3, non 0)', -3, 3, 1)],
     text: (p) => {
-      const w = whoOf(str(p, 'who'));
+      const w = whoOf(str(p, 'who'), num(p, 'wn'));
       return `Qui ${w.v === 'all' ? `ogni carta ha` : `${w.many} hanno`} ${signed(num(p, 'amount'))} ${W.pres}.`;
     },
     build: (p) => {
-      const w = whoOf(str(p, 'who'));
+      const w = whoOf(str(p, 'who'), num(p, 'wn'));
       const n = num(p, 'amount');
       return { pres: (g, _z, u) => (w.test(g, u) ? n : 0) };
     },
@@ -259,16 +446,17 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
       en(
         'who',
         'Quali carte',
-        PLAYS.map((w) => ({ v: w.v, label: w.one })),
+        PLAY_OPTS,
       ),
+      whoN('who'),
       int('amount', 'Quanto (−2…+2, non 0)', -2, 2, 1),
     ],
     text: (p) => {
       const n = num(p, 'amount');
-      return `Giocare qui ${playOf(str(p, 'who')).one} costa ${Math.abs(n)} ${n > 0 ? 'in più' : 'in meno'}.`;
+      return `Giocare qui ${playOf(str(p, 'who'), num(p, 'wn')).one} costa ${Math.abs(n)} ${n > 0 ? 'in più' : 'in meno'}.`;
     },
     build: (p) => {
-      const w = playOf(str(p, 'who'));
+      const w = playOf(str(p, 'who'), num(p, 'wn'));
       const n = num(p, 'amount');
       return { cost: (g, _z, _side, code) => (w.test(g, code) ? n : 0) };
     },
@@ -283,8 +471,11 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
         { v: 'cheap_n', label: 'le carte con Costo N o meno' },
         { v: 'costly_n', label: 'le carte con Costo N o più' },
         { v: 'from_turn', label: 'niente, dal turno N in poi' },
+        { v: 'some', label: 'altre carte (scegli quali)' },
       ]),
-      int('n', 'N', 1, 9, 5, (p) => str(p, 'kind') !== 'events'),
+      int('n', 'N', 1, 9, 5, (p) => !['events', 'some'].includes(str(p, 'kind'))),
+      en('who', 'Quali carte', PLAY_OPTS.filter((x) => PLAY_FILTERS.includes(x.v)), 'ongoing', (p) => str(p, 'kind') === 'some'),
+      whoN('who', (p) => str(p, 'kind') === 'some'),
     ],
     text: (p) => {
       const n = num(p, 'n');
@@ -295,6 +486,8 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
           return `Qui non si possono giocare carte con Costo ${n} o più.`;
         case 'from_turn':
           return `Dal turno ${n} in poi qui non si può più giocare.`;
+        case 'some':
+          return `Qui non si possono giocare carte ${filterPhrase(str(p, 'who'), num(p, 'wn'), true)}.`;
         default:
           return 'Qui non si possono giocare Eventi.';
       }
@@ -302,6 +495,10 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
     build: (p) => {
       const n = num(p, 'n');
       const kind = str(p, 'kind');
+      if (kind === 'some') {
+        const w = playOf(str(p, 'who'), num(p, 'wn'));
+        return { blocked: (g, _z, _side, code) => w.test(g, code) };
+      }
       return {
         blocked: (g, _z, _side, code) => {
           const c = card(g, code);
@@ -483,10 +680,179 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
       },
     }),
   },
+  {
+    id: 't_cards',
+    label: 'Fa qualcosa alle carte qui',
+    group: 'Azioni (scegli quando)',
+    params: [
+      en('when', 'Quando', WHENS),
+      en('act', 'Che cosa fa', CARD_ACTS),
+      int('amount', 'Quanto (−4…+4, non 0)', -4, 4, -1, (p) => str(p, 'act') === 'pres'),
+      en('which', 'A quale carta', [
+        { v: 'weakest', label: 'la più debole' },
+        { v: 'strongest', label: 'la più forte' },
+        { v: 'random', label: 'una a caso' },
+        { v: 'newest', label: "l'ultima arrivata" },
+        { v: 'oldest', label: 'la prima arrivata' },
+        { v: 'all', label: 'tutte' },
+        { v: 'it', label: 'quella che arriva (solo «Quando arriva una carta qui»)' },
+      ]),
+      en('of', 'Di chi', CARD_OF, 'each', (p) => str(p, 'which') !== 'it'),
+      en('f', 'Solo carte…', TARGET_FILTERS.filter((f) => !['play_nth', ...CARD_FILTERS].includes(f.v)), 'none'),
+      whoN('f'),
+    ],
+    text: (p) => {
+      const f = str(p, 'f');
+      const has = !!f && f !== 'none';
+      const said = (many: boolean) => (has ? filterPhrase(f, num(p, 'wn'), many) : '');
+      const which = str(p, 'which');
+      const it = which === 'it';
+      const of = { each: ' di ogni giocatore', any: '', lead: ' di chi conduce', trail: ' di chi è indietro' }[str(p, 'of')] ?? '';
+      const what = it
+        ? 'quella carta'
+        : which === 'all'
+          ? `ogni carta qui${str(p, 'of') === 'each' || !of ? '' : `${of}${has ? ',' : ''}`}${has ? ` ${said(false)}` : ''}`
+          : `${{ weakest: 'la carta più debole', strongest: 'la carta più forte', random: 'una carta a caso', newest: "l'ultima carta arrivata", oldest: 'la prima carta arrivata' }[which]} qui${of}${has ? `, fra quelle ${said(true)}` : ''}`;
+      const head = it ? `Quando arriva qui una carta${has ? ` ${said(false)}` : ''}` : WHEN_TEXT[str(p, 'when')];
+      return `${head}, ${cardActText(str(p, 'act'), num(p, 'amount'), what)}.`;
+    },
+    build: (p) => {
+      const act = str(p, 'act');
+      const which = str(p, 'which');
+      const f = str(p, 'f') || 'none';
+      const run = (g: G, z: number, come?: Unit) => {
+        const pres = computeBoard(g).pres;
+        const pass = (u: Unit) => unitPasses(g, u, f, num(p, 'wn'), (x) => pres.get(x.uid) ?? 0);
+        const list = cardsFor(g, z, which, str(p, 'of'), pass, come);
+        if (list.length) log(g, `${tname(g, z)}: agisce su ${list.map((_, i) => `{${i}}`).join(', ')}.`, list);
+        for (const u of list) if (inPlay(g, u)) cardAct(g, u, act, num(p, 'amount'));
+      };
+      return at(str(p, 'when'), run);
+    },
+  },
+  {
+    id: 't_players',
+    label: 'Fa qualcosa ai giocatori',
+    group: 'Azioni (scegli quando)',
+    params: [
+      en('when', 'Quando', WHENS.map((w) => (w.v === 'arrive' ? { ...w, label: 'quando un giocatore gioca una carta qui (una volta per turno)' } : w))),
+      en('act', 'Che cosa fa', PLAYER_ACTS),
+      int('n', 'Quanto (1–3)', 1, 3, 1),
+      en('of', 'A chi', [
+        { v: 'each', label: 'a ogni giocatore' },
+        { v: 'lead', label: 'a chi conduce qui' },
+        { v: 'trail', label: 'a chi è indietro qui' },
+        { v: 'more', label: 'a chi ha più carte qui' },
+        { v: 'fewer', label: 'a chi ha meno carte qui' },
+        { v: 'empty', label: 'a chi non ha carte qui' },
+        { v: 'it', label: 'a chi gioca la carta (solo «quando un giocatore gioca una carta qui»)' },
+      ]),
+      en(
+        'name',
+        `Quale ${W.token}`,
+        Object.entries(TOKEN_NAMES).map(([v, label]) => ({ v, label })),
+        undefined,
+        (p) => str(p, 'act') === 'token',
+      ),
+    ],
+    text: (p) => {
+      const who = { each: 'ogni giocatore', lead: 'chi conduce qui', trail: 'chi è indietro qui', more: 'chi ha più carte qui', fewer: 'chi ha meno carte qui', empty: 'chi non ha carte qui', it: 'quel giocatore' }[str(p, 'of')] ?? 'ogni giocatore';
+      const n = num(p, 'n');
+      const name = TOKEN_NAMES[str(p, 'name')] ?? str(p, 'name');
+      const what = {
+        draw: `pesca ${carte(n)}`,
+        discard: `scarta ${n === 1 ? 'una carta' : `${n} carte`} a caso`,
+        dice: `ha +${dadi(n)} nel prossimo turno`,
+        drain: `ha −${dadi(n)} nel prossimo turno`,
+        token: `mette qui una ${W.token} «${name}» da ${n} (se ha posto)`,
+        hand: `dà +${n} ${W.pres} alle carte che ha in mano`,
+        mill: n === 1 ? 'scarta la prima carta del suo mazzo' : `scarta le prime ${n} carte del suo mazzo`,
+      }[str(p, 'act')];
+      return `${str(p, 'when') === 'arrive' ? 'Quando un giocatore gioca una carta qui (una volta per turno)' : WHEN_TEXT[str(p, 'when')]}, ${who} ${what}.`;
+    },
+    build: (p) => {
+      const act = str(p, 'act');
+      const n = num(p, 'n');
+      const run = (g: G, z: number, come?: Unit) => {
+        const sides = sidesFor(g, z, str(p, 'of'), come);
+        // Nell'ultimo turno non c'è un turno dopo.
+        if (['dice', 'drain'].includes(act) && g.s.turn >= g.s.lastTurn) return;
+        if (sides.length) log(g, `${tname(g, z)}: tocca a ${sides.length > 1 ? 'tutti e due i giocatori' : sideName(sides[0])}.`, [], sides.length > 1 ? undefined : sides[0]);
+        for (const side of sides) playerAct(g, z, side, act, n, TOKEN_NAMES[str(p, 'name')] ?? str(p, 'name'));
+      };
+      if (str(p, 'when') !== 'arrive') return at(str(p, 'when'), run);
+      return {
+        arrive: (g, z, u, played) => {
+          if (played && onceThisTurn(g, z, u.side, `t_players:${act}:${str(p, 'of')}:${n}`)) run(g, z, u);
+        },
+      };
+    },
+  },
 ];
 
+// ---------- «Solo se…»: una condizione per le regole ----------
+
+interface ThreatCond {
+  v: string;
+  label: string;
+  text: (n: number) => string;
+  test: (g: G, z: number, n: number) => boolean;
+  /** Il numero N: di un turno o di carte. */
+  n?: 'turn' | 'cards';
+  /** Guarda chi conduce: non vale per le regole «Sempre», che servono proprio a decidere chi conduce. */
+  lead?: boolean;
+}
+const THREAT_CONDS: ThreatCond[] = [
+  { v: 'from_turn', label: 'dal turno N in poi', text: (n) => `Dal turno ${n} in poi`, test: (g, _z, n) => g.s.turn >= n, n: 'turn' },
+  { v: 'upto_turn', label: 'fino al turno N', text: (n) => `Fino al turno ${n}`, test: (g, _z, n) => g.s.turn <= n, n: 'turn' },
+  { v: 'only_turn', label: 'solo nel turno N', text: (n) => `Solo nel turno ${n}`, test: (g, _z, n) => g.s.turn === n, n: 'turn' },
+  { v: 'last_turn', label: "solo nell'ultimo turno", text: () => "Solo nell'ultimo turno", test: (g) => g.s.turn >= g.s.lastTurn },
+  { v: 'turn_even', label: 'nei turni pari', text: () => 'Nei turni pari', test: (g) => g.s.turn % 2 === 0 },
+  { v: 'turn_odd', label: 'nei turni dispari', text: () => 'Nei turni dispari', test: (g) => g.s.turn % 2 === 1 },
+  { v: 'cards_ge', label: 'se qui ci sono almeno N carte', text: (n) => (n === 1 ? "Se qui c'è almeno una carta" : `Se qui ci sono almeno ${n} carte`), test: (g, z, n) => unitsIn(g, z).length >= n, n: 'cards' },
+  { v: 'cards_le', label: 'se qui ci sono al massimo N carte', text: (n) => (n === 1 ? "Se qui c'è al massimo una carta" : `Se qui ci sono al massimo ${n} carte`), test: (g, z, n) => unitsIn(g, z).length <= n, n: 'cards' },
+  { v: 'both', label: 'se qui ci sono carte di tutti e due', text: () => 'Se qui ci sono carte di tutti e due i giocatori', test: (g, z) => count(g, z, 0) > 0 && count(g, z, 1) > 0 },
+  { v: 'full', label: 'se qui un giocatore ha tutti i posti pieni', text: () => 'Se qui un giocatore ha tutti i posti pieni', test: (g, z) => SIDES.some((s) => freeSlots(g, s, z) <= 0) },
+  { v: 'led', label: 'se qui qualcuno conduce', text: () => 'Se qui qualcuno conduce', test: (g, z) => computeBoard(g).leader[z] !== null, lead: true },
+  { v: 'tied', label: 'se qui i giocatori sono pari', text: () => 'Se qui i giocatori sono pari', test: (g, z) => computeBoard(g).leader[z] === null, lead: true },
+];
+const condOf = (v: string) => THREAT_CONDS.find((c) => c.v === v);
+/** Le regole fisse, che non si possono accendere e spegnere: valgono sempre. */
+const NO_COND = ['t_low', 't_double', 't_affinity', 't_pin', 't_no_quit'];
+function withCond(t: ThreatTemplate) {
+  if (NO_COND.includes(t.id)) return;
+  const list = THREAT_CONDS.filter((c) => !c.lead || (t.group !== 'Sempre' && t.group !== 'Giocare qui'));
+  t.params.push(
+    en('tc', 'Solo se…', [{ v: 'always', label: 'sempre' }, ...list.map((c) => ({ v: c.v, label: c.label }))], 'always'),
+    int('tt', 'N (il turno)', 1, CONFIG.turns, 4, (p) => condOf(str(p, 'tc'))?.n === 'turn'),
+    int('tk', 'N (le carte)', 0, 8, 3, (p) => condOf(str(p, 'tc'))?.n === 'cards'),
+  );
+  const { text, build } = t;
+  const n = (p: P, c: ThreatCond) => (c.n === 'turn' ? num(p, 'tt') : num(p, 'tk'));
+  t.text = (p) => {
+    const c = condOf(str(p, 'tc'));
+    if (!c) return text(p);
+    const s = text(p);
+    return `${c.text(n(p, c))}: ${s.charAt(0).toLowerCase()}${s.slice(1)}`;
+  };
+  t.build = (p) => {
+    const fx = build(p);
+    const c = condOf(str(p, 'tc'));
+    if (!c) return fx;
+    const out: Record<string, unknown> = {};
+    for (const [k, f] of Object.entries(fx)) {
+      const none = k === 'pres' || k === 'total' || k === 'cost' ? 0 : k === 'tie' ? null : k === 'blocked' ? false : undefined;
+      out[k] = typeof f === 'function' ? (g: G, z: number, ...a: unknown[]) => (c.test(g, z, n(p, c)) ? (f as (...x: unknown[]) => unknown)(g, z, ...a) : none) : f;
+    }
+    return out as ThreatFx;
+  };
+}
+THREAT_TEMPLATES.forEach(withCond);
+/** Le azioni si possono usare più volte nello stesso Imprevisto, con scelte diverse. */
+export const REPEATABLE = ['t_cards', 't_players'];
+
 export const THREAT_TEMPLATE_MAP: Record<string, ThreatTemplate> = Object.fromEntries(THREAT_TEMPLATES.map((t) => [t.id, t]));
-const NONZERO = new Set(['t_pres:amount', 't_cost:amount', 't_end_pres:amount', 't_arrive:amount']);
+const NONZERO = new Set(['t_pres:amount', 't_cost:amount', 't_end_pres:amount', 't_arrive:amount', 't_cards:amount']);
 
 export function threatWithDefaults(t: ThreatTemplate, params: P = {}): P {
   const out: P = {};
@@ -503,10 +869,10 @@ export function validateThreatEffects(effects: unknown): string | null {
     if (!e || typeof e !== 'object' || Array.isArray(e)) return 'Effetto non valido.';
     if (typeof e.template !== 'string' || !Object.hasOwn(THREAT_TEMPLATE_MAP, e.template)) return `Effetto sconosciuto: ${String(e.template).slice(0, 20)}.`;
     const t = THREAT_TEMPLATE_MAP[e.template];
-    if (seen.has(t.id)) return `«${t.label}» c'è due volte.`;
-    seen.add(t.id);
     if (e.params !== undefined && (e.params === null || typeof e.params !== 'object' || Array.isArray(e.params))) return `Parametri non validi per «${t.label}».`;
     const params = e.params ?? {};
+    if (!REPEATABLE.includes(t.id) && seen.has(t.id)) return `«${t.label}» c'è due volte.`;
+    seen.add(t.id);
     for (const k of Object.keys(params)) if (!t.params.some((d) => d.key === k)) return `Parametro sconosciuto «${k}» per «${t.label}».`;
     for (const d of t.params) {
       const v = params[d.key];
@@ -517,6 +883,14 @@ export function validateThreatEffects(effects: unknown): string | null {
         if (v === 0 && NONZERO.has(`${t.id}:${d.key}`)) return `«${d.label}»: 0 non fa niente.`;
       } else if (!d.options!.some((o) => o.v === v)) return `Valore non ammesso per «${d.label}»: ${String(v).slice(0, 20)}.`;
     }
+    if (REPEATABLE.includes(t.id) && params.when !== 'arrive' && [params.which, params.of].includes('it'))
+      return `«${t.label}»: ${t.id === 't_cards' ? '«quella che arriva»' : '«a chi gioca la carta»'} vale solo con «${t.params[0].options!.find((o) => o.v === 'arrive')!.label}».`;
+    // Le azioni si possono ripetere, ma non due volte uguali.
+    if (REPEATABLE.includes(t.id)) {
+      const text = t.text(threatWithDefaults(t, params));
+      if (seen.has(text)) return `«${t.label}» c'è due volte, con le stesse scelte.`;
+      seen.add(text);
+    }
   }
   return null;
 }
@@ -524,6 +898,44 @@ export function validateThreatEffects(effects: unknown): string | null {
 export function threatEffectText(e: ThreatEffectSpec): string {
   const t = THREAT_TEMPLATE_MAP[e.template];
   return t ? t.text(threatWithDefaults(t, e.params)) : `Effetto sconosciuto: ${e.template}`;
+}
+
+/** I campi nuovi, che si salvano solo se servono: un Imprevisto non toccato resta uguale a quello ufficiale. */
+const OPTIONAL = ['wn', 'tc', 'tt', 'tk'];
+/** Le regole come si salvano: senza i campi nascosti o rimasti com'erano. */
+export function tidyThreatEffects(effects: ThreatEffectSpec[]): ThreatEffectSpec[] {
+  return effects.map((e) => {
+    const t = THREAT_TEMPLATE_MAP[e.template];
+    if (!t) return e;
+    const all = threatWithDefaults(t, e.params);
+    const off = (d: ParamDef) => (OPTIONAL.includes(d.key) && all[d.key] === d.def) || ((OPTIONAL.includes(d.key) || (t.id === 't_block' && d.key === 'who')) && !!d.showIf && !d.showIf(all));
+    return { template: e.template, params: Object.fromEntries(Object.entries(e.params).filter(([k]) => !t.params.some((d) => d.key === k && off(d)))) };
+  });
+}
+
+/** Una regola che non può fare niente (o una condizione che non cambia niente): il motivo, per l'EDITOR. */
+export function threatIdle(e: ThreatEffectSpec): string | null {
+  const t = THREAT_TEMPLATE_MAP[e.template];
+  if (!t) return null;
+  const p = threatWithDefaults(t, e.params);
+  const c = str(p, 'tc');
+  const [turn, cards] = [num(p, 'tt'), num(p, 'tk')];
+  const when = t.group === 'Quando si scopre' ? 'reveal' : t.group === 'A fine turno' ? 'end' : str(p, 'when');
+  // Un Imprevisto si scopre nei primi tre turni.
+  if (when === 'reveal' && (c === 'last_turn' || ((c === 'from_turn' || c === 'only_turn') && turn > CONFIG.zones))) return `Gli ${W.threats} si scoprono nei turni 1, 2 e 3: con questa condizione non succede mai niente.`;
+  if (when === 'start' && (c === 'only_turn' || c === 'upto_turn') && turn === 1) return "«A inizio turno» comincia dal turno dopo quello in cui si scopre: nel turno 1 non può fare niente.";
+  if (when === 'reveal' && t.id === 't_cards') return `Quando si scopre, il ${W.zone} può essere ancora vuoto: nel primo ${W.zone} succede prima di ogni carta.`;
+  if ((when === 'start' || when === 'reveal') && ['new', 'moved_turn'].includes(str(p, 'f'))) return `A inizio turno nessuno ha ancora giocato: quasi mai ci sono carte ${filterPhrase(str(p, 'f'), 0, true)}.`;
+  // Il totale e i pareggi contano davvero solo alla fine.
+  if (['t_total', 't_tie'].includes(t.id) && ((c === 'upto_turn' && turn < CONFIG.turns) || (c === 'only_turn' && turn !== CONFIG.turns) || (c === 'turn_odd' && CONFIG.turns % 2 === 0) || (c === 'turn_even' && CONFIG.turns % 2 === 1)))
+    return 'A fine partita questa condizione non vale più, quindi per il risultato non conta: serve solo per gli effetti che guardano chi conduce.';
+  const last = c === 'last_turn' || (c === 'only_turn' && turn >= CONFIG.turns);
+  if (last && ((t.id === 't_players' && ['dice', 'drain'].includes(str(p, 'act'))) || (t.id === 't_arrive' && str(p, 'what') === 'dice'))) return `Nell'ultimo turno non c'è un turno dopo: i ${W.dice} non cambiano niente.`;
+  if (last && t.id === 't_end_lead') return "Nell'ultimo turno questa regola non fa niente.";
+  if (c === 'tied' && (t.id === 't_end_lead' || ['lead', 'trail'].includes(str(p, 'of')))) return 'Se i giocatori sono pari nessuno conduce e nessuno è indietro: non succede mai niente.';
+  if (c === 'cards_le' && cards === 0 && (t.id === 't_cards' || t.id === 't_pres' || t.id === 't_arrive' || t.id === 't_end_pres' || when === 'arrive')) return 'Con nessuna carta qui non può fare niente.';
+  if ((c === 'from_turn' && turn === 1) || (c === 'cards_ge' && cards === 0) || (c === 'upto_turn' && turn >= CONFIG.turns)) return 'Questa condizione è sempre vera: puoi toglierla.';
+  return null;
 }
 
 export const threatTexts = (t: Pick<Threat, 'effects'>): string[] => (t.effects ?? []).map(threatEffectText);
@@ -539,7 +951,7 @@ export function compileThreat(t: Pick<Threat, 'effects'>): ThreatFx | null {
     const fs = parts.map((x) => x[k]).filter(Boolean) as ((...a: never[]) => number)[];
     return fs.length ? (((...a: never[]) => fs.reduce((acc, f) => acc + f(...a), 0)) as ThreatFx[K]) : undefined;
   };
-  const all = <K extends 'revealed' | 'endTurn' | 'arrive'>(k: K) => {
+  const all = <K extends 'revealed' | 'startTurn' | 'endTurn' | 'arrive'>(k: K) => {
     const fs = parts.map((x) => x[k]).filter(Boolean) as ((...a: never[]) => void)[];
     return fs.length ? (((...a: never[]) => fs.forEach((f) => f(...a))) as ThreatFx[K]) : undefined;
   };
@@ -557,6 +969,8 @@ export function compileThreat(t: Pick<Threat, 'effects'>): ThreatFx | null {
   if (cost) out.cost = cost;
   if (revealed) out.revealed = revealed;
   if (endTurn) out.endTurn = endTurn;
+  const startTurn = all('startTurn');
+  if (startTurn) out.startTurn = startTurn;
   if (arrive) out.arrive = arrive;
   const rules = parts.flatMap((x) => x.rules ?? []);
   if (rules.length) out.rules = rules;

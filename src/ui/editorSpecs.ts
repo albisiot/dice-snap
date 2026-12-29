@@ -1,8 +1,8 @@
 // Gli effetti come li mostra l'EDITOR (tutti i campi, anche quelli non usati) e come si salvano (EffectSpec).
 import { CARDS } from '../data/catalog';
-import { EVENT_MOMENTS, EVENT_NEVER, LIMIT_MOMENTS, canDelay, fitParams, specDelay, specMoment, withDefaults } from '../engine/effects/compile';
+import { EVENT_MOMENTS, EVENT_NEVER, LIMIT_MOMENTS, canDelay, fitParams, specDelay, specMoment, whyInvalid, withDefaults } from '../engine/effects/compile';
 import { CARD_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
-import { GS_ACTIONS, HIDDEN_CARD, OFF_MOMENTS, OFF_NEVER, TEMPLATE_LIST, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type TemplateDef } from '../engine/effects/templates';
+import { GS_ACTIONS, HIDDEN_CARD, OFF_MOMENTS, OFF_NEVER, OFF_ZONES, TEMPLATE_LIST, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import type { CardDef, EffectSpec } from '../engine/types';
 
 export interface EditEffect {
@@ -49,7 +49,7 @@ export function templatesFor(m: MomentKey, kind?: CardDef['kind']): TemplateDef[
     // A inizio partita nessuna carta è in gioco: solo le azioni su mano, mazzi, Dadi e Imprevisti.
     if (m === 'gameStart') return GS_ACTIONS.includes(t.id);
     // Fuori dal tabellone: tutte, tranne quelle che hanno bisogno di questa carta in gioco.
-    if (OFF_MOMENTS.includes(m)) return !OFF_NEVER.includes(t.id);
+    if (OFF_MOMENTS.includes(m)) return !OFF_NEVER.includes(t.id) || OFF_ZONES.includes(t.id);
     return ACTION_MOMENTS.includes(m) && !(kind === 'event' && EVENT_NEVER.includes(t.id));
   };
   return TEMPLATE_LIST.filter(ok);
@@ -157,6 +157,23 @@ export function fitEffect(effects: EditEffect[], i: number, kind?: CardDef['kind
   const spec = toSpecs(effects)[i];
   const fit = fitParams(spec, kind);
   return fit === spec ? effects : effects.map((e, k) => (k === i ? { ...e, params: withDefaults(TEMPLATES[e.template], fit.params) } : e));
+}
+
+/** Perché con questa modifica l'effetto i non varrebbe (null: vale). Serve a spegnere le scelte che verrebbero rifiutate. */
+export const whyNot = (effects: EditEffect[], i: number, patch: Partial<EditEffect>, kind?: CardDef['kind']): string | null =>
+  whyInvalid(toSpecs(effects.map((e, k) => (k === i ? { ...e, ...patch } : e))), i, kind);
+
+/** Gli effetti di una bozza salvata nel browser (può essere di una versione precedente): quelli che non si leggono si saltano. */
+export function reviveEffects(list: unknown): EditEffect[] {
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((x: unknown) => {
+    const e = x as Partial<EditEffect> | null;
+    const t = e && typeof e.template === 'string' && Object.hasOwn(TEMPLATES, e.template) ? TEMPLATES[e.template] : undefined;
+    if (!e || !t || !MOMENT_ORDER.includes(e.moment as MomentKey)) return [];
+    const base = fromSpec({ template: t.id, params: {} });
+    const same = Object.fromEntries(Object.entries(base).filter(([k]) => typeof e[k as keyof EditEffect] === typeof base[k as keyof EditEffect]).map(([k]) => [k, e[k as keyof EditEffect]]));
+    return [{ ...base, ...same, id: base.id, params: withDefaults(t, (e.params ?? {}) as P) }];
+  });
 }
 
 /** Aggiunge in fondo un effetto nuovo, già valido. */

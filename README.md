@@ -128,6 +128,8 @@ in corso restano salvati sul dispositivo (localStorage).
   più Influenza di questa carta» (anche sulla carta di un innesco) e «con l'Influenza più alta» (a pari merito tutte).
   Eliminare anche carte tue precise o tutte quelle in gioco con un filtro, riportare in mano le tue carte ovunque, fondersi
   con la carta più economica o l'ultima arrivata qui, copiare l'Influenza dell'ultima carta giocata o con un filtro.
+- **Influenza a condizione**: «Dà Influenza» e «Toglie Influenza» possono valere «per sempre» oppure «a condizione», cioè
+  finché la condizione è vera e la carta che la dà è in gioco: l'Influenza si accende e si spegne da sola, e sulla carta che la riceve c'è il segno ◐.
 - **Condizioni, conteggi e filtri**: «per ogni carta scelta da te» (tue, avversarie o di chiunque; qui, negli altri
   rioni, a sinistra, a destra, nei rioni vicini, in mano; con un filtro) per «Prende Influenza per ogni…», «Influenza per
   ogni…» e «Ripeti per ogni…»; la condizione «se un conteggio arriva a un numero» (almeno, al massimo, esattamente N,
@@ -261,9 +263,22 @@ in corso restano salvati sul dispositivo (localStorage).
   il testo della carta si scrive da solo e i valori fuori limite vengono rifiutati. Azioni, bersagli, condizioni e filtri
   sono divisi in gruppi con una ricerca; le opzioni rare stanno in «Altre opzioni»; «Salva» e l'anteprima restano sempre
   in vista. «Annulla» torna indietro un passo alla volta, «Duplica» copia un effetto, un avviso segnala le combinazioni
-  che non possono mai fare niente (`src/engine/effects/idle.ts`).
+  che non possono mai fare niente (`src/engine/effects/idle.ts`). Le scelte che verrebbero rifiutate sono spente, con il
+  motivo; «Copia da un'altra carta…» prende un effetto già fatto (con quelli legati a lui); la ricerca nell'elenco guarda
+  anche il testo degli effetti. Le modifiche non salvate restano nel browser (`alea.drafts.v1`, le ultime dieci) e si
+  possono riprendere se la pagina si chiude.
+- **Condizioni rovesciate e confronti**: ogni condizione può valere quando «non è vera»; «dal turno N in poi»; un conteggio
+  si confronta con un numero o con un altro conteggio, anche avversario («se la tua Influenza qui è maggiore di quella
+  avversaria»).
+- **Rioni come bersaglio**: gli effetti che agiscono «qui» possono agire nel rione centrale, in uno a tua scelta, in uno dove
+  stai perdendo o vincendo, a sinistra, a destra, in quello della carta che ha fatto scattare la reazione. Vale anche
+  per chiudere, distruggere, segnare un rione, fermarne il totale o cambiarne l'Imprevisto.
+- **Reazioni a chi conduce**: «Quando passi in testa», «Quando perdi il comando» (in questo rione o in uno qualsiasi), «Quando
+  questa carta elimina un'altra carta», «Quando il lato avversario di questo rione si riempie», «Quando l'avversario mette
+  in gioco una carta creata».
 - **Prova dall'EDITOR**: «Prova» apre una partita con la carta del modulo già in mano e i Dadi per giocarla (o con
   l'Imprevisto nel primo rione), anche se non è salvata. La partita in corso non si tocca, e al ritorno il modulo è com'era.
+  Con ⚙ si prepara la situazione (`alea.scene.v1`): turno di partenza, Imprevisti, carte già in gioco e in mano.
 - **Scudo, regole dei rioni, mani scambiate**: uno Scudo (⛨) assorbe la prossima perdita di Influenza; in un rione può
   vincere chi ha meno Influenza, o il rione può valere doppio (serve più della metà del valore di tutti i rioni); i giocatori possono
   scambiarsi le mani, tutte o in parte. Molte azioni scattano anche dalla mano, dal mazzo o allo scarto, e le reazioni
@@ -278,6 +293,10 @@ in corso restano salvati sul dispositivo (localStorage).
   giocatore pesca una carta», «Le carte qui non possono essere spostate»). Nella scheda «Imprevisti» dell'EDITOR si
   cambiano i talenti richiesti (fino a 3) e le regole (fino a 3, dai modelli in `src/engine/effects/threats.ts`); le
   modifiche si salvano nel browser (`alea.threats.v1`), si esportano in JSON (`alea-imprevisti.json`) e viaggiano nei link.
+  Due modelli usano le azioni delle carte, sulle carte del rione o sui giocatori, a inizio o a fine turno, quando si scopre
+  o quando arriva una carta; si possono ripetere con scelte diverse. Quasi ogni regola può avere una condizione (turno,
+  numero di carte, chi conduce) e gli stessi filtri delle carte: «Dal turno 4 in poi: a fine turno, elimina la carta più
+  debole qui di ogni giocatore».
 - **Imprevisti creati**: «+ Nuovo Imprevisto» ne fa uno con nome, luogo, talenti e regole. Esce a caso come gli altri,
   oppure solo con l'effetto «Cambia un Imprevisto» di una carta. Hanno codici propri (U00, U01…) e viaggiano nei link insieme
   alle carte che li usano; se ne elimini uno, le carte che lo portavano in gioco perdono quell'effetto.

@@ -1,6 +1,6 @@
 // EDITOR degli Imprevisti: nome, luogo, talenti che chiedono (affinità) e fino a 3 regole per il loro rione; in più se ne
 // creano di nuovi. Le modifiche si ricontrollano sempre (threatsWith).
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MAX_THREAT_ABILITIES,
   THREAT_LIMITS,
@@ -17,18 +17,23 @@ import {
 } from '../data/threatMods';
 import { THREATS } from '../data/threats';
 import { CONFIG } from '../engine/config';
-import { MAX_THREAT_EFFECTS, THREAT_TEMPLATES, THREAT_TEMPLATE_MAP, threatEffectText, threatWithDefaults } from '../engine/effects/threats';
+import { MAX_THREAT_EFFECTS, REPEATABLE, THREAT_TEMPLATES, THREAT_TEMPLATE_MAP, threatEffectText, threatIdle, threatWithDefaults, tidyThreatEffects, validateThreatEffects } from '../engine/effects/threats';
 import { ABILITY_NAMES, W } from '../engine/theme';
-import type { Ability, CardDef, Threat, ThreatEffectSpec } from '../engine/types';
+import { ABILITIES, type Ability, type CardDef, type Threat, type ThreatEffectSpec } from '../engine/types';
 import { useDraft } from './back';
+import { dropDraft, useKeptDraft } from './drafts';
 import { Section, TalentPick } from './CardForm';
 import { Modal, revealEditorForm } from './common';
 import { NumberField } from './EffectBox';
-import { Pick, SaveBar, useHistory, useUndoKey } from './editorParts';
+import { filterGroup, OTHER } from './editorGroups';
+import { Pick, SaveBar, searchOptions, useHistory, useUndoKey } from './editorParts';
 import type { ShareRequest } from './ShareDialogs';
 
 const official = (id: string) => THREATS.find((t) => t.id === id);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Le regole con tutti i campi, anche quelli lasciati com'erano. */
+const fullEffects = (list: ThreatEffectSpec[] | undefined): ThreatEffectSpec[] => (list ?? []).map((e) => ({ template: e.template, params: threatWithDefaults(THREAT_TEMPLATE_MAP[e.template], e.params) }));
 
 /** Solo ciò che è diverso dall'Imprevisto ufficiale (null: nessuna modifica). */
 function diffFrom(orig: Threat, t: Threat): ThreatOverride | null {
@@ -36,7 +41,7 @@ function diffFrom(orig: Threat, t: Threat): ThreatOverride | null {
   if (t.name !== orig.name) o.name = t.name;
   if (t.place !== orig.place) o.place = t.place;
   if (!same([...t.abilities].sort(), [...orig.abilities].sort())) o.abilities = t.abilities;
-  if (!same(t.effects ?? [], orig.effects ?? [])) o.effects = t.effects ?? [];
+  if (!same(fullEffects(t.effects), fullEffects(orig.effects))) o.effects = t.effects ?? [];
   return Object.keys(o).length ? o : null;
 }
 
@@ -44,6 +49,31 @@ const rulesText = (t: Pick<Threat, 'abilities' | 'effects'>) =>
   t.effects?.length ? t.effects.map(threatEffectText).join(' ') : t.abilities.length ? 'Nessuna regola: solo affinità.' : 'Nessuna regola e nessuna affinità.';
 const talentsText = (a: Ability[]) => a.map((x) => ABILITY_NAMES[x]).join(', ') || 'nessun talento';
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+interface Draft {
+  name: string;
+  place: string;
+  special: boolean;
+  abilities: Ability[];
+  effects: ThreatEffectSpec[];
+}
+/** Il gruppo di un filtro: quelli soliti degli Imprevisti davanti, poi gli stessi delle carte. */
+const groupOf = (v: string) => {
+  const g = filterGroup(v);
+  return g === OTHER || ['all', 'cheap', 'costly', 'front', 'back', 'affine', 'plain', 'tokens', 'events', 'chars'].includes(v) ? 'Le più usate' : g;
+};
+
+/** Una bozza ritrovata: quello che non si legge resta com'è nell'Imprevisto. */
+function reviveDraft(x: Record<string, unknown>, base: Draft): Draft {
+  const effects = (Array.isArray(x.effects) ? (x.effects as ThreatEffectSpec[]) : []).filter((e) => e && typeof e.template === 'string' && Object.hasOwn(THREAT_TEMPLATE_MAP, e.template));
+  return {
+    name: typeof x.name === 'string' ? x.name : base.name,
+    place: typeof x.place === 'string' ? x.place : base.place,
+    special: x.special === true,
+    abilities: Array.isArray(x.abilities) ? (x.abilities as Ability[]).filter((a) => ABILITIES.includes(a)) : base.abilities,
+    effects: effects.slice(0, MAX_THREAT_EFFECTS).map((e) => ({ template: e.template, params: threatWithDefaults(THREAT_TEMPLATE_MAP[e.template], e.params) })),
+  };
+}
 
 export function ThreatEditor({
   threats,
@@ -55,6 +85,10 @@ export function ThreatEditor({
   onDirty,
   mayLeave,
   onTry,
+  scene,
+  onScene,
+  resume,
+  onResumed,
 }: {
   /** Gli Imprevisti ufficiali con le modifiche valide, poi quelli creati. */
   threats: Threat[];
@@ -65,17 +99,28 @@ export function ThreatEditor({
   onChange: (m: ThreatOverrides, removed?: string) => void;
   onShare: (req: ShareRequest) => void;
   onMsg: (m: string) => void;
-  /** Dice se ci sono modifiche non salvate. */
-  onDirty: (dirty: boolean) => void;
+  /** Dice se ci sono modifiche non salvate, e di quale Imprevisto. */
+  onDirty: (dirty: boolean, id: string) => void;
   /** Si può lasciare l'Imprevisto aperto? (chiede, se ci sono modifiche non salvate) */
   mayLeave: () => boolean;
   onTry: (t: Threat) => void;
+  /** Da dove comincia la prova, in breve; onScene la fa scegliere. */
+  scene: string;
+  onScene: (t: Threat) => void;
+  /** Una bozza da riprendere: di quale Imprevisto, e che cosa c'era scritto. */
+  resume: { code: string; data: Record<string, unknown> } | null;
+  onResumed: () => void;
 }) {
-  const [id, setId] = useState(threats[0].id);
+  const [id, setId] = useState(resume?.code ?? threats[0].id);
+  const [q, setQ] = useState('');
   /** Cambia quando il modulo va riaperto da capo (ripristino). */
   const [again, setAgain] = useState(0);
   const current = threats.find((t) => t.id === id) ?? threats[0];
   const nMine = threats.filter((t) => isCustomThreat(t.id)).length;
+  const found = useMemo(() => {
+    const byId = new Map(threats.map((t) => [t.id, t]));
+    return searchOptions(threats.map((t) => ({ v: t.id, label: t.name, hint: `${t.place} ${talentsText(t.abilities)} ${rulesText(t)}` })), q).map((o) => byId.get(o.v)!);
+  }, [threats, q]);
   const usedBy = useMemo(() => cards.filter((c) => threatRefs(c.effects).includes(current.id)).map((c) => c.name), [cards, current.id]);
 
   function add(from: Threat | null) {
@@ -107,8 +152,10 @@ export function ThreatEditor({
           + Nuovo {W.threat}
         </button>
         {nMine > 0 && <div className="muted small">Quelli creati da te ({nMine}) sono in fondo all'elenco.</div>}
+        <input type="search" placeholder="Cerca: nome, luogo, talento, regola…" value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Cerca un ${W.threat}`} />
         <div className="ed-list">
-          {threats.map((t) => (
+          {found.length === 0 && <div className="muted small">Nessun {W.threat} con queste parole.</div>}
+          {found.map((t) => (
             <button
               key={t.id}
               className={`ed-item ${t.id === current.id ? 'on' : ''}`}
@@ -140,8 +187,12 @@ export function ThreatEditor({
         threats={threats}
         modified={!isCustomThreat(current.id) && Object.hasOwn(threatMods, current.id)}
         usedBy={usedBy}
-        onDirty={onDirty}
+        onDirty={(on) => onDirty(on, current.id)}
         onTry={onTry}
+        scene={scene}
+        onScene={onScene}
+        resume={resume?.code === current.id ? resume.data : null}
+        onResumed={onResumed}
         onDuplicate={add}
         onSave={(t) => {
           const orig = official(current.id);
@@ -153,6 +204,7 @@ export function ThreatEditor({
           onMsg(o ? `Salvato: ${t.name}.` : `${t.name}: è uguale all'originale, nessuna modifica salvata.`);
         }}
         onReset={() => {
+          dropDraft(current.id);
           const next = { ...threatMods };
           delete next[current.id];
           onChange(next);
@@ -160,6 +212,7 @@ export function ThreatEditor({
           onMsg(`Ripristinato: ${official(current.id)?.name}.`);
         }}
         onDelete={() => {
+          dropDraft(current.id);
           const next = { ...threatMods };
           delete next[current.id];
           onChange(next, current.id);
@@ -184,6 +237,10 @@ function ThreatForm({
   onDuplicate,
   onShare,
   onTry,
+  scene,
+  onScene,
+  resume,
+  onResumed,
 }: {
   threat: Threat;
   threats: Threat[];
@@ -197,15 +254,19 @@ function ThreatForm({
   onDuplicate: (t: Threat) => void;
   onShare: () => void;
   onTry: (t: Threat) => void;
+  scene: string;
+  onScene: (t: Threat) => void;
+  resume: Record<string, unknown> | null;
+  onResumed: () => void;
 }) {
   const orig = official(threat.id);
   const isCustom = !orig;
-  const [initial] = useState(() => ({
+  const [initial] = useState<Draft>(() => ({
     name: threat.name,
     place: threat.place,
     special: !!threat.special,
     abilities: threat.abilities,
-    effects: (threat.effects ?? []).map((e): ThreatEffectSpec => ({ template: e.template, params: threatWithDefaults(THREAT_TEMPLATE_MAP[e.template], e.params) })),
+    effects: fullEffects(threat.effects),
   }));
   const { value: d, set, undo, canUndo } = useHistory(initial);
   const form = useRef<HTMLDivElement>(null);
@@ -217,16 +278,31 @@ function ThreatForm({
   const draftText = JSON.stringify(d);
   const markSaved = useDraft(draftText, onDirty);
   const [savedText, setSavedText] = useState(draftText);
+  useKeptDraft({ kind: 'threat', code: threat.id, name: d.name.trim() || threat.name }, draftText !== savedText, draftText);
+  const resumed = useRef<unknown>(null);
+  useEffect(() => {
+    if (!resume || resumed.current === resume) return;
+    resumed.current = resume;
+    set(reviveDraft(resume, initial));
+    onResumed();
+  }, [resume, set, initial, onResumed]);
 
   const { abilities, effects } = d;
   const tidy = (s: string) => s.trim().replace(/\s+/g, ' ');
-  const shown: Threat = { id: threat.id, name: tidy(d.name), place: tidy(d.place), abilities, ...(effects.length ? { effects } : {}), ...(d.special ? { special: true } : {}) };
+  const shown: Threat = { id: threat.id, name: tidy(d.name), place: tidy(d.place), abilities, ...(effects.length ? { effects: tidyThreatEffects(effects) } : {}), ...(d.special ? { special: true } : {}) };
   const error = validateThreat(shown) ?? sameThreatName(threat.id, shown.name, threats);
   const places = useMemo(() => [...new Set(threats.map((t) => t.place))].sort((a, b) => a.localeCompare(b, 'it')), [threats]);
 
   const toggle = (a: Ability) => patch({ abilities: abilities.includes(a) ? abilities.filter((x) => x !== a) : [...abilities, a] });
   const update = (i: number, e: ThreatEffectSpec, field?: string) => patch({ effects: effects.map((x, k) => (k === i ? e : x)) }, field);
-  const free = THREAT_TEMPLATES.filter((t) => !effects.some((e) => e.template === t.id));
+  const free = THREAT_TEMPLATES.filter((t) => REPEATABLE.includes(t.id) || !effects.some((e) => e.template === t.id));
+  const setParam = (i: number, key: string, v: string | number, field?: string) => {
+    const e = effects[i];
+    const params = { ...e.params, [key]: v };
+    // «Quella che arriva» e «a chi gioca la carta» hanno senso solo quando arriva una carta.
+    if (key === 'when' && v !== 'arrive') for (const d of THREAT_TEMPLATE_MAP[e.template].params) if (params[d.key] === 'it') params[d.key] = d.def;
+    update(i, { ...e, params }, field);
+  };
 
   return (
     <div className="panel ed-form" ref={form}>
@@ -327,7 +403,7 @@ function ThreatForm({
       {effects.map((e, i) => {
         const t = THREAT_TEMPLATE_MAP[e.template];
         return (
-          <div key={e.template} className="effect-box" style={{ borderLeftColor: 'var(--gold)' }}>
+          <div key={i} className="effect-box" style={{ borderLeftColor: 'var(--gold)' }}>
             <div className="row wrap">
               <b className="grow">Regola {i + 1}</b>
               <button className="btn small danger" onClick={() => patch({ effects: effects.filter((_, k) => k !== i) })}>
@@ -341,8 +417,7 @@ function ThreatForm({
                 value={e.template}
                 current={t.label}
                 options={() =>
-                  [t, ...free]
-                    .sort((a, b) => THREAT_TEMPLATES.indexOf(a) - THREAT_TEMPLATES.indexOf(b))
+                  THREAT_TEMPLATES.filter((x) => x === t || free.includes(x))
                     .map((tt) => ({ v: tt.id, label: tt.label, group: tt.group, hint: threatEffectText({ template: tt.id, params: threatWithDefaults(tt) }) }))
                 }
                 onChange={(v) => update(i, { template: v, params: threatWithDefaults(THREAT_TEMPLATE_MAP[v]) })}
@@ -357,10 +432,17 @@ function ThreatForm({
                       min={p.min}
                       max={p.max}
                       value={Number(e.params[p.key])}
-                      onChange={(n) => update(i, { ...e, params: { ...e.params, [p.key]: n } }, `${e.template}.${p.key}`)}
+                      onChange={(n) => setParam(i, p.key, n, `${i}.${e.template}.${p.key}`)}
                     />
                   ) : (
-                    <Pick key={p.key} label={p.label} value={String(e.params[p.key])} options={p.options!} onChange={(v) => update(i, { ...e, params: { ...e.params, [p.key]: v } })} />
+                    <Pick
+                      key={p.key}
+                      label={p.label}
+                      value={String(e.params[p.key])}
+                      options={['who', 'f'].includes(p.key) && p.options!.length > 12 ? p.options!.map((o) => ({ ...o, group: p.key === 'who' ? groupOf(o.v) : filterGroup(o.v) })) : p.options!}
+                      onChange={(v) => setParam(i, p.key, v)}
+                      check={['which', 'of'].includes(p.key) ? (v) => validateThreatEffects([{ template: e.template, params: { when: e.params.when, [p.key]: v } }]) : undefined}
+                    />
                   ),
                 )}
             </div>
@@ -370,6 +452,11 @@ function ThreatForm({
               </span>
               {threatEffectText(e)}
             </div>
+            {threatIdle(e) && (
+              <div className="fx-warn" role="note">
+                ⚠ {threatIdle(e)}
+              </div>
+            )}
           </div>
         );
       })}
@@ -397,6 +484,8 @@ function ThreatForm({
         onUndo={undo}
         onOpen={() => setFull(true)}
         onTry={() => onTry(shown)}
+        scene={scene}
+        onScene={() => onScene(shown)}
         tryTitle={`Comincia subito una partita con questo ${W.threat} nel primo ${W.zone} (senza salvarlo)`}
         onSave={() => {
           markSaved();

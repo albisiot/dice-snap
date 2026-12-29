@@ -128,6 +128,8 @@ export interface ThreatFx {
   /** Quando si scopre (al suo turno). */
   revealed?(g: G, zone: number): void;
   endTurn?(g: G, zone: number): void;
+  /** A inizio turno, dal turno dopo quello in cui si è scoperto. */
+  startTurn?(g: G, zone: number): void;
   /** Una carta arriva qui (played: giocata dalla mano). */
   arrive?(g: G, zone: number, u: Unit, played: boolean): void;
 }
@@ -158,6 +160,15 @@ export interface Unit {
   extra?: string[];
   /** Il testo che ha al posto del suo: quello di questa carta. */
   text?: string;
+  /** Influenza data o tolta da un'altra carta «finché…»: conta solo mentre quella è in gioco e la condizione è vera. */
+  held?: Held[];
+}
+
+/** Influenza a condizione: chi la dà (uid), quanta, e la condizione vista da chi la dà («always»: basta che sia in gioco). */
+export interface Held {
+  by: number;
+  n: number;
+  c: string;
 }
 
 export interface HandCard {
@@ -433,6 +444,8 @@ export interface Result {
 export interface State {
   turn: number;
   lastTurn: number;
+  /** Chi conduceva ogni rione all'ultimo controllo: c'è solo se una carta reagisce a chi passa in testa. */
+  leads?: (Side | null)[];
   threats: Threat[];
   revealed: boolean[];
   peeked: [boolean[], boolean[]];
@@ -507,7 +520,9 @@ export type EvType =
   /** Una carta ha lanciato un dado: amount è il risultato che conta. */
   | 'rolled'
   /** Si è scoperto l'Imprevisto di un rione (zone), all'inizio di un turno. */
-  | 'threat_revealed';
+  | 'threat_revealed'
+  /** È cambiato chi conduce un rione (zone): side è chi lo conduce adesso (nessuno, se è pari), was chi lo conduceva prima. */
+  | 'lead';
 
 export interface Ev {
   type: EvType;
@@ -534,6 +549,8 @@ export interface Ev {
   src?: Actor;
   /** Eliminata prima di essere svelata: non è mai entrata in gioco. */
   unveiled?: boolean;
+  /** Per «lead»: chi conduceva il rione prima. */
+  was?: Side | null;
 }
 
 /** La carta il cui effetto si sta svolgendo (uid −1: un Imprevisto; −2: una carta che non è in gioco). */
@@ -807,10 +824,14 @@ export interface Db {
   hidden?: Set<string>;
   /** Fra le carte o gli Imprevisti c'è una regola di rione («vince chi ha meno», «vale doppio»). */
   zoneRules?: boolean;
+  /** Fra le carte c'è una reazione a chi passa in testa in un rione: il motore controlla i rioni a ogni passo. */
+  leadWatch?: boolean;
   /** Fra le carte c'è uno scambio di mani: il bot guarda anche quante carte ha in mano. */
   handSwap?: boolean;
   /** Le carte che gli effetti degli altri non vedono e non toccano (di solito nessuna: così il motore non perde tempo). */
   untouchable?: Set<string>;
+  /** La condizione è vera per quella carta? (per l'Influenza che vale «finché…») */
+  cond?: (g: G, self: Unit, key: string) => boolean;
   /** Fa un'azione di un modello con self (per le azioni legate alle carte: «quando la giochi, ripete…»). */
   run?: (g: G, self: Unit, c: Chain) => void;
 }

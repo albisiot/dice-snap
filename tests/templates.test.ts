@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cloneG, computeBoard, discardFromHand, drawCard, findUnit } from '../src/engine/core';
 import { cardPlainText, fitParams, specText, validateEffects, validateSpec, withDefaults } from '../src/engine/effects/compile';
-import { DRAW_ACTIONS, GS_ACTIONS, OFF_MOMENTS, OFF_NEVER, ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
+import { DRAW_ACTIONS, GS_ACTIONS, OFF_MOMENTS, OFF_NEVER, OFF_ZONES, ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
 import { forcedModes, playTurn, resolveTurn, startTurn, validatePlays, zoneBlock, playCost } from '../src/engine/game';
 import { buildView } from '../src/engine/view';
 import type { EffectSpec, Play } from '../src/engine/types';
@@ -57,7 +57,7 @@ describe('ogni modello funziona in una partita vera', () => {
             continue;
           }
           // Alcune azioni hanno bisogno della carta in gioco: in mano, nel mazzo e negli scarti non valgono mai.
-          if (off && OFF_NEVER.includes(t.id) && !(m.v === 'draw' && DRAW_ACTIONS.includes(t.id))) {
+          if (off && OFF_NEVER.includes(t.id) && !OFF_ZONES.includes(t.id) && !(m.v === 'draw' && DRAW_ACTIONS.includes(t.id))) {
             expect(validateSpec(spec)).toMatch(/questa carta non è in gioco/);
             continue;
           }

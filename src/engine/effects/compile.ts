@@ -4,18 +4,20 @@ import { CONFIG } from '../config';
 import { asActor, baseOf, findUnit, fxOf, fxStep, log, makeUnit, objDone, presenceOf, rand, startDelay } from '../core';
 import { W } from '../theme';
 import type { CardDef, Db, EffectSpec, Ev, G, HandCard, Link, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
-import { CARD_FILTERS, EVENT_FILTERS, FILTER_N, cond, condConflict, evPasses, isPrevKey, isRollKey, joinFilters, type P } from './helpers';
+import { AT_TEXT, CARD_FILTERS, EVENT_FILTERS, FILTER_N, NOT, bareCond, cond, condConflict, evPasses, isHere, isPrevKey, isRollKey, joinFilters, type P } from './helpers';
 import { compileThreat } from './threats';
-import { amountKey, condKey, isCardCode, rememberCardNames, rememberThreatNames, THREAT_OPTS, GS_ACTIONS, GS_PLACE, DRAW_ACTIONS, HIDDEN_CARD, HIDDEN_WHEN, HIDDEN_WHERE, hiddenLabel, hiddenTest, MOMENTS, OFF_MOMENTS, OFF_NEVER, ON_MOMENTS, PART_OF, ROLL_TRIGGERS, rollMax, specMoment, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { amountKey, condKey, isCardCode, isWhile, rememberCardNames, rememberThreatNames, THREAT_OPTS, GS_ACTIONS, GS_PLACE, DRAW_ACTIONS, HIDDEN_CARD, HIDDEN_WHEN, HIDDEN_WHERE, hiddenLabel, hiddenTest, MOMENTS, OFF_MOMENTS, OFF_NEVER, OFF_ZONES, ON_MOMENTS, PART_OF, ROLL_TRIGGERS, LEAD_TRIGGERS, ZONE_TRIGGERS, rollMax, specMoment, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, ZONE_KEY, type ActFn, type MomentKey, type TemplateDef } from './templates';
 
 export { specMoment };
 
 /** I legami fra un effetto e quello prima. */
 /** L'effetto guarda la carta colpita da quello prima (bersaglio «la stessa carta» o condizione «se la carta colpita…»). */
 export function usesPrev(spec: EffectSpec): boolean {
+  const p = spec.params ?? {};
   return (
     spec.template === 'rerun_prev' ||
-    Object.values(spec.params ?? {}).some(
+    Object.entries(p).some(([k, v]) => v === 'prev_zone' && (k !== 'tz' || isHere(String(withDefaults(TEMPLATES[spec.template], p).target)))) ||
+    Object.values(p).some(
       (v) => typeof v === 'string' && (v === 'prev_unit' || v.startsWith('prev_unit|') || v === 'from_prev_cost' || v === 'from_prev_pres' || v === 'prev_zones' || v === 'prev_deck'),
     ) ||
     specConds(spec).some(isPrevKey)
@@ -97,9 +99,15 @@ export const hiddenPlace = (spec: EffectSpec): string => (spec.hw === 'self_retu
 function offBoardError(spec: EffectSpec, t: TemplateDef): string | null {
   if (spec.on === 'draw' && DRAW_ACTIONS.includes(spec.template)) return null;
   const where = { draw: 'alla pesca', discard: 'allo scarto', hidden: 'in mano o nel mazzo' }[spec.on as 'draw'];
+  const p = withDefaults(t, spec.params);
+  // Chiudere un rione, fermarne il totale…: da fuori vale solo se il rione non dipende da dove si trova la carta.
+  const zone = ZONE_KEY[spec.template] ? String(p[ZONE_KEY[spec.template].key]) : isHere(String(p.target)) ? String(p.tz) : '';
+  const anywhere = ['center', 'pickz', 'losing', 'winning'].includes(zone);
+  if (OFF_ZONES.includes(spec.template) && anywhere) return null;
   if (OFF_NEVER.includes(spec.template)) return `${t.label}: ${where} questa carta non è in gioco, quindi questa azione non vale.`;
+  if (isHere(String(p.target)) && ['left', 'right'].includes(String(p.tz))) return `${t.label}: ${where} questa carta non è in un rione, quindi «${AT_TEXT[String(p.tz)]}» non vale. Scegli un'opzione che valga per tutta la partita.`;
   const body = t
-    .text(withDefaults(t, spec.params))
+    .text(p)
     .replace(new RegExp(`${W.pres} (guadagnata )?d[ia] questa carta`, 'g'), '')
     .replace(/di questa carta|copi[ae] di questa carta/g, '');
   const bad = /\bqui\b|quest[oa] rione|altri rioni|altro rione|rion[ei] vicin[oi]|davanti|dietro|questa carta/i.exec(body);
@@ -149,9 +157,12 @@ export function specText(spec: EffectSpec): SpecText {
   if (!t) return { moment: 'none', label: '?', color: MOMENTS.none.color, body: `Modello sconosciuto: ${spec.template}`, after: false };
   let body = t.text(withDefaults(t, spec.params));
   // «Alla fine del prossimo turno: se hai giocato qui in quel turno…»
-  if (moment === 'nextEnd' || (t.act && specDelay(spec))) body = body.replace(/in questo turno/g, 'in quel turno');
+  if ((moment === 'nextEnd' || (t.act && specDelay(spec))) && !isWhile(spec.params)) body = body.replace(/in questo turno/g, 'in quel turno');
   // Una carta fuori dal tabellone non ha «altre» carte: sono tutte.
   if (t.act && OFF_MOMENTS.includes(spec.on ?? '')) body = eventWording(body);
+  // «Quando passi in testa in un rione: +1 alle tue carte in quel rione».
+  if (ZONE_TRIGGERS.includes(spec.on ?? ''))
+    body = body.replace(/nel rione di quella carta/g, 'in quel rione').replace(/del rione di quella carta/g, 'di quel rione').replace(/il rione di quella carta/g, 'quel rione');
   const link = LINKS.find((l) => l.v === spec.link);
   return {
     moment,
@@ -234,7 +245,9 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
   }
   if (typeof params.cond === 'string' && typeof params.cond2 === 'string') {
     // Con «oppure» basta che non siano uguali.
-    const clash = params.cj === 'or' ? (params.cond === params.cond2 && params.cond !== 'always' ? 'Le due condizioni sono uguali: scegline due diverse.' : null) : condConflict(params.cond, params.cond2);
+    const not = (k: string, on: unknown) => (on === 'yes' && k !== 'always' && k !== 'count_cmp' ? `${NOT}${k}` : k);
+    const [a, b] = [not(params.cond, params.cnot), not(params.cond2, params.cnot2)];
+    const clash = params.cj === 'or' ? (a === b && a !== 'always' ? 'Le due condizioni sono uguali: scegline due diverse.' : null) : condConflict(a, b);
     if (clash) return clash;
   }
   const all = withDefaults(t, params);
@@ -245,8 +258,16 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     const sameN = !FILTER_N.includes(String(all[two])) || (nKey?.type === 'int' && all[nKey.key] === all[`${two}n`]);
     if (sameN && (!CARD_FILTERS.includes(String(all[two])) || all[`${d.key}c`] === all[`${two}c`])) return `«${d.label}»: i due filtri sono uguali, scegline due diversi.`;
   }
+  if (all.cond === 'count_cmp' && all.qw === all.qk) return `${t.label}: confronta due conteggi diversi, o un conteggio con un numero.`;
+  if (isWhile(all)) {
+    // «Finché…» si controlla di continuo: la carta che la dà deve restare in gioco, e la condizione non può guardare un fatto già passato.
+    if (['gameStart', ...OFF_MOMENTS, 'self_eliminated', 'self_exiled'].includes(spec.on ?? ''))
+      return `${t.label}: «a condizione» vale solo mentre questa carta è in gioco, e in questo momento non lo è.`;
+    if (specConds({ ...spec, params: all }).some((k) => isPrevKey(k) || isRollKey(k)))
+      return `${t.label}: la carta colpita prima e il dado lanciato si guardano solo quando l'effetto scatta, quindi non valgono con «a condizione».`;
+  }
   for (const k of specConds({ ...spec, params: all })) {
-    const [, a, b] = k.startsWith('roll~') ? k.split('~').map(Number) : [0, 0, 0];
+    const [, a, b] = bareCond(k).startsWith('roll~') ? bareCond(k).split('~').map(Number) : [0, 0, 0];
     if (a > b) return `${t.label}: «Il dado dà da ${a} a ${b}» non è possibile, il primo numero deve essere il più basso.`;
   }
   if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
@@ -317,7 +338,7 @@ export const specError = (spec: EffectSpec, kind?: CardDef['kind'], known?: Read
 /** Lo stesso effetto con la prima scelta che vale, se quella di partenza non vale (es. «questa carta» in un Evento). */
 export function fitParams(spec: EffectSpec, kind?: CardDef['kind'], known?: ReadonlySet<string>): EffectSpec {
   const t = TEMPLATES[spec.template];
-  if (!t || (OFF_MOMENTS.includes(spec.on ?? '') && OFF_NEVER.includes(spec.template)) || !specError(spec, kind, known)) return spec;
+  if (!t || (OFF_MOMENTS.includes(spec.on ?? '') && OFF_NEVER.includes(spec.template) && !OFF_ZONES.includes(spec.template)) || !specError(spec, kind, known)) return spec;
   const all = withDefaults(t, spec.params);
   // Prima i bersagli e i rioni, poi le altre scelte; se non basta una, due insieme.
   const first = ['target', 'where', 'zone', 'dest', 'scope'];
@@ -359,22 +380,11 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
   for (let i = 0; i < effects.length; i++) {
     if (effects[i].grow && (effects[i].link || effects[i + 1]?.link)) return `Effetto ${i + 1}: «migliora ogni N volte» non vale per gli effetti legati.`;
   }
-  for (let i = 0; i < effects.length; i++) {
-    // «E anche» vede la stessa carta dell'effetto a cui si aggiunge.
-    let k = i;
-    while (k > 0 && effects[k].link === 'also') k--;
-    if (usesPrev(effects[i]) && effects[k].link !== 'then')
+  for (let i = 0; i < effects.length; i++) if (prevMissing(effects, i))
       return `Effetto ${i + 1}: «la stessa carta», «la carta colpita dall'effetto prima», «al posto di ogni carta colpita», «se la carta colpita…» e i valori presi dalla carta colpita prima valgono solo in un effetto legato con «Se lo fai» (o con «E anche» dopo quello).`;
-  }
   for (let i = 0; i < effects.length; i++) {
-    if (!usesRoll(effects[i])) continue;
-    const roll = rollBefore(effects, i);
-    if (!roll && !ROLL_TRIGGERS.includes(effects[i].on ?? ''))
-      return `Effetto ${i + 1}: «se esce…» e «il risultato del dado» valgono solo dopo «Lancia un dado» (in un effetto legato a quello), oppure in una reazione «Quando lanci un dado» o «Quando l'avversario lancia un dado».`;
-    if (!roll) continue;
-    const max = rollMax(withDefaults(TEMPLATES.roll, roll.params));
-    const min = Math.max(0, ...specConds({ ...effects[i], params: withDefaults(TEMPLATES[effects[i].template], effects[i].params) }).map((k) => (k.startsWith('roll~') ? Number(k.split('~')[1]) : 0)));
-    if (min > max) return `Effetto ${i + 1}: con quel lancio il risultato più alto è ${max}, quindi ${min} non può uscire.`;
+    const roll = rollProblem(effects, i);
+    if (roll) return `Effetto ${i + 1}: ${roll}`;
   }
   const moments = effects.map(specMoment);
   if (moments.filter((m) => m === 'objective').length > 1) return 'Al massimo un Obiettivo per carta.';
@@ -384,6 +394,41 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
   if (effects.some((e) => e.after === 'objective' && e.template === 'large')) return "«GIGANTE» vale da quando la carta entra in gioco: non può dipendere dall'obiettivo.";
   if (kind === 'event') return validateEvent(effects);
   return null;
+}
+
+/** L'effetto usa la carta colpita da quello prima, ma non è legato a lui con «Se lo fai». */
+function prevMissing(effects: EffectSpec[], i: number): boolean {
+  if (!usesPrev(effects[i])) return false;
+  // «E anche» vede la stessa carta dell'effetto a cui si aggiunge.
+  let k = i;
+  while (k > 0 && effects[k].link === 'also') k--;
+  return effects[k].link !== 'then';
+}
+
+/** L'effetto usa un dado che nessuno ha lanciato, o un numero che con quel lancio non può uscire. */
+function rollProblem(effects: EffectSpec[], i: number): string | null {
+  if (!usesRoll(effects[i])) return null;
+  const roll = rollBefore(effects, i);
+  if (!roll)
+    return ROLL_TRIGGERS.includes(effects[i].on ?? '')
+      ? null
+      : "«se esce…» e «il risultato del dado» valgono solo dopo «Lancia un dado» (in un effetto legato a quello), oppure in una reazione «Quando lanci un dado» o «Quando l'avversario lancia un dado».";
+  const max = rollMax(withDefaults(TEMPLATES.roll, roll.params));
+  const min = Math.max(0, ...specConds({ ...effects[i], params: withDefaults(TEMPLATES[effects[i].template], effects[i].params) }).map((k) => (k.startsWith('roll~') ? Number(k.split('~')[1]) : 0)));
+  return min > max ? `con quel lancio il risultato più alto è ${max}, quindi ${min} non può uscire.` : null;
+}
+
+/** Perché l'effetto i non vale, in poche parole (null: vale). Non guarda gli altri effetti, se non per i legami con quelli prima. */
+export function whyInvalid(effects: EffectSpec[], i: number, kind?: CardDef['kind']): string | null {
+  const err = specError(effects[i], kind);
+  if (err) {
+    const label = TEMPLATES[effects[i].template]?.label;
+    const plain = err.replace(/^Effetto \d+: /, '');
+    return (label && plain.startsWith(`${label}: `) ? plain.slice(label.length + 2) : plain).replace(/(non è in un rione), quindi «.*$/, '$1').replace(/\. Scegli.*$/, '.').replace(/\.$/, '');
+  }
+  if (prevMissing(effects, i)) return 'serve un effetto legato con «Se lo fai» a quello prima';
+  const roll = rollProblem(effects, i);
+  return roll && (roll.startsWith('«se esce') ? 'serve «Lancia un dado» in un effetto prima, legato a questo' : roll.replace(/\.$/, ''));
 }
 
 /** Due effetti scattano insieme: stesso momento, stesso innesco e filtro, stesso costo di attivazione. */
@@ -434,6 +479,7 @@ const EVENT_SELF_OK = ['copy_self', 'deck_add'];
 
 function eventSpecError(e: EffectSpec, n: number): string | null {
   const m = specMoment(e);
+  if (isWhile(e.params)) return `Effetto ${n}: un Evento non resta in gioco, quindi non può dare o togliere ${W.pres} «a condizione».`;
   if (!EVENT_MOMENTS.includes(m)) return `Effetto ${n}: un Evento non resta in gioco, quindi non può avere «${MOMENTS[m].label}».`;
   if (m === 'arrive' && !EVENT_SELF_OK.includes(e.template) && specText(e).body.includes('questa carta'))
     return `Effetto ${n}: un Evento va negli scarti subito dopo il suo effetto, quindi non può agire su «questa carta».`;
@@ -607,7 +653,8 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepTe
       case 'activate': {
         // Con una condizione si può attivare solo quando è vera (niente Dadi spesi a vuoto).
         // Con Ritardo la condizione si guarda quando l'effetto scatta.
-        const k = !wait && t.params.some((d) => d.key === 'cond') ? condKey(p) : '';
+        // L'Influenza «finché…» si può dare anche prima che la condizione sia vera.
+        const k = !wait && !isWhile(p) && t.params.some((d) => d.key === 'cond') ? condKey(p) : '';
         return {
           ...(delayed ? { delayed } : {}),
           activate: (g, u) => act(g, u),
@@ -1185,6 +1232,7 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
     asActor(g, self, () => TEMPLATES[c.tid]?.act?.(c.p as P)(g, self));
   };
   const zoneRules = Object.values(fx).some((f) => f.zoneRule) || Object.values(threatFx).some((f) => f?.rules);
+  const leadWatch = Object.values(map).some((c) => c.effects.some((e) => LEAD_TRIGGERS.includes(e.on ?? '')));
   const handSwap = Object.values(map).some((c) => c.effects.some((e) => e.template === 'swap_hands'));
-  return { cards: map, fx, threats, threatFx, combo, hidden, untouchable, run, ...(zoneRules ? { zoneRules } : {}), ...(handSwap ? { handSwap } : {}) };
+  return { cards: map, fx, threats, threatFx, combo, hidden, untouchable, cond, run, ...(zoneRules ? { zoneRules } : {}), ...(handSwap ? { handSwap } : {}), ...(leadWatch ? { leadWatch } : {}) };
 }

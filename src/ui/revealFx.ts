@@ -281,6 +281,7 @@ const NO_UNIT: UnitView = {
   created: false,
   shield: 0,
   delays: [],
+  held: [],
   talents: {},
 };
 

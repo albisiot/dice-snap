@@ -18,6 +18,7 @@ import {
   type G,
   type GuardAction,
   type HandCard,
+  type Held,
   type Mark,
   type Runtime,
   type Side,
@@ -154,7 +155,7 @@ export function log(g: G, text: string, refs?: Unit[], side?: Side) {
 }
 
 /** Gli eventi che non si vedono sul tabellone (non servono alle animazioni dello svelamento). */
-const UNSEEN_EVS = new Set<Ev['type']>(['threat_revealed', 'arrived', 'event_played', 'arrive_effect', 'turn_start', 'turn_end', 'game_end', 'touched', 'activated']);
+const UNSEEN_EVS = new Set<Ev['type']>(['lead', 'threat_revealed', 'arrived', 'event_played', 'arrive_effect', 'turn_start', 'turn_end', 'game_end', 'touched', 'activated']);
 
 /** Tutto lo stato che un effetto può cambiare (per dire se ha fatto qualcosa, anche un segno che non si vede). */
 function fullSig(g: G): string {
@@ -767,6 +768,18 @@ function boardOf(g: G): BoardInfo {
     });
   }
 
+  // Influenza data o tolta «finché…»: conta solo adesso che la condizione è vera (i raddoppi dei «Sempre» no).
+  for (const u of s.units) {
+    if (!u.held) continue;
+    for (const h of u.held) {
+      const src = heldOn(g, h);
+      if (!src || (src !== u && isUntouchable(g, u))) continue;
+      let d = h.n * ampFactor(g, u, h.n);
+      if (d < 0) d = applyLossGuards(g, u, d, src.side);
+      if (d !== 0) contrib.set(u.uid, (contrib.get(u.uid) ?? 0) + d);
+    }
+  }
+
   // Gli Imprevisti scoperti: valgono come un «Sempre» per tutte e due le parti.
   for (let z = 0; z < CONFIG.zones; z++) {
     const tf = threatFx(g, z);
@@ -983,6 +996,26 @@ export function changePresence(g: G, u: Unit, delta: number, by: Side | null): n
   if (d < 0 && by !== null && by !== u.side) g.s.sides[by].inflicted = (g.s.sides[by].inflicted ?? 0) - d;
   emit(g, { type: d > 0 ? 'gained' : 'lost', unit: u, amount: Math.abs(d), by, zone: u.zone, side: u.side });
   return d;
+}
+
+/** Chi dà quell'Influenza «finché…», se adesso conta: è in gioco, ha ancora il suo effetto e la condizione è vera. */
+export function heldOn(g: G, h: Held): Unit | null {
+  const src = g.s.units.find((x) => x.uid === h.by);
+  if (!src || src.silenced || (g.s.zones[src.zone]?.silenced && !isUntouchable(g, src))) return null;
+  return h.c === 'always' || g.db.cond?.(g, src, h.c) ? src : null;
+}
+
+/** Dà (o toglie) Influenza a una carta finché src è in gioco e la condizione è vera. Più volte dalla stessa carta si somma. */
+export function holdPresence(g: G, u: Unit, delta: number, src: Unit, c: string): boolean {
+  const from = findUnit(g, src.uid);
+  if (!from || !inPlay(g, from) || !inPlay(g, u) || delta === 0 || shielded(g, u)) return false;
+  const list = (u.held ??= []);
+  const same = list.find((h) => h.by === src.uid && h.c === c);
+  if (same) same.n += delta;
+  else list.push({ by: src.uid, n: delta, c });
+  log(g, `{0}: ${delta > 0 ? '+' : '−'}${Math.abs(delta)} Influenza finché ${c === 'always' ? '{1} è in gioco' : 'vale la condizione di {1}'}.`, [u, from]);
+  noteTouched(g, u.side, u.code ?? '', u);
+  return true;
 }
 
 /** Uno Scudo assorbe tutta la perdita e si consuma. Per chi la voleva dare non è successo niente («se lo fai» no). */

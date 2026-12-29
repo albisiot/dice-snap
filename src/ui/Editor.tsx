@@ -2,18 +2,46 @@
 // in più si creano carte nuove e Imprevisti nuovi (ThreatEditor.tsx).
 // Ogni modello ha parametri con limiti e genera da solo il testo. Il motore ricontrolla tutto:
 // un valore fuori limite viene rifiutato e la carta tiene il suo effetto.
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { CARDS, OFFICIAL_OVERRIDES, applyOverrides, type Overrides } from '../data/catalog';
 import { MAX_CUSTOM, blankCard, cleanIncoming, customFor, customRefs, nextCustomCode, uniqueName, type MergeResult } from '../data/custom';
 import { cleanThreatMods, isCustomThreat, threatCounts, threatsFor, type ThreatMerge, type ThreatOverrides } from '../data/threatMods';
 import { MAX_THREAT_EFFECTS } from '../engine/effects/threats';
-import { RARITY_NAMES, W } from '../engine/theme';
+import { cardPlainText } from '../engine/effects/compile';
+import type { TrialScene } from '../engine/game';
+import type { TrialWhat } from '../engine/match';
+import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
 import type { CardDef, Rarity, Threat } from '../engine/types';
 import { useBack } from './back';
 import { CardForm } from './CardForm';
 import { Emblem, RARITY_COLOR, revealEditorForm } from './common';
+import { draftData, dropDraft, loadDrafts, whenText } from './drafts';
+import { plain, searchOptions } from './editorParts';
 import type { ShareRequest } from './ShareDialogs';
+import { loadScene, saveScene, type KeptDraft } from './store';
 import { ThreatEditor } from './ThreatEditor';
+import { TrialDialog, cleanScene, sceneText } from './TrialDialog';
+
+/** Tutto quello che si può cercare di una carta oltre al nome; il testo degli effetti si prepara una volta sola. */
+const searchable = new WeakMap<CardDef, { what: string; text: string }>();
+function searchOf(c: CardDef) {
+  let s = searchable.get(c);
+  if (!s) {
+    const what = [c.epithet, c.team, ...c.talents.map((a) => ABILITY_NAMES[a]), FAMILY_NAMES[c.family], FACTION_NAMES[c.faction], RARITY_NAMES[c.rarity], c.kind === 'event' ? 'Evento' : ''].filter(Boolean).join(' ');
+    searchable.set(c, (s = { what, text: cardPlainText(c) }));
+  }
+  return s;
+}
+/** Il pezzo di testo dove sta la parola cercata, se non è nel nome. */
+function snippet(c: CardDef, q: string): string {
+  const words = plain(q).split(/\s+/).filter(Boolean);
+  if (!words.length || words.every((w) => plain(c.name).includes(w))) return '';
+  const { text } = searchOf(c);
+  const hits = words.map((w) => plain(text).indexOf(w)).filter((i) => i >= 0);
+  if (!hits.length) return '';
+  const from = Math.max(0, Math.min(...hits) - 30);
+  return `${from ? '…' : ''}${text.slice(from, from + 110)}${from + 110 < text.length ? '…' : ''}`;
+}
 
 export function Editor({
   initialTab = 'cards',
@@ -52,7 +80,7 @@ export function Editor({
   onShare: (req: ShareRequest) => void;
   onImport: () => void;
   /** Una partita di prova con questa carta o questo Imprevisto, anche non salvati. */
-  onTry: (what: { card?: CardDef; threat?: Threat }) => void;
+  onTry: (what: TrialWhat) => void;
   /** Un avviso breve, che si vede da qualunque punto della pagina. */
   onNotice: (text: string) => void;
   onBack: () => void;
@@ -73,22 +101,59 @@ export function Editor({
   const nThreats = Object.keys(threatMods).length;
   const counts = threatCounts(threatMods);
   const fileRef = useRef<HTMLInputElement>(null);
-  /** La carta o l'Imprevisto aperto ha modifiche non salvate. */
-  const dirty = useRef(false);
-  const onDirty = (d: boolean) => {
-    dirty.current = d;
+  /** Le bozze rimaste dall'ultima volta (la pagina si è chiusa con modifiche non salvate). */
+  const [left, setLeft] = useState<KeptDraft[]>(() => {
+    const here = new Set([...allCards.map((c) => c.code), ...threats.map((t) => t.id)]);
+    return loadDrafts().filter((d) => here.has(d.code));
+  });
+  const [resume, setResume] = useState<{ code: string; data: Record<string, unknown> } | null>(null);
+  const onResumed = useCallback(() => setResume(null), []);
+  const forget = (c: string) => setLeft((l) => (l.some((d) => d.code === c) ? l.filter((d) => d.code !== c) : l));
+  /** La carta o l'Imprevisto aperto ha modifiche non salvate: il suo codice. */
+  const dirty = useRef<string | null>(null);
+  const onDirty = (on: boolean, c: string) => {
+    dirty.current = on ? c : null;
+    if (on) forget(c);
   };
   /** Prima di lasciare quello che è aperto: se ci sono modifiche non salvate, chiede. */
-  const mayLeave = () => !dirty.current || confirm('Hai modifiche non salvate: se continui si perdono. Continuare?');
+  const mayLeave = () => {
+    if (!dirty.current) return true;
+    if (!confirm('Hai modifiche non salvate: se continui si perdono. Continuare?')) return false;
+    dropDraft(dirty.current);
+    return true;
+  };
+  /** Riapre la carta (o l'Imprevisto) con le modifiche non salvate. */
+  const resumeDraft = (d: KeptDraft) => {
+    if (!mayLeave()) return;
+    const data = draftData(d);
+    if (!data) dropDraft(d.code);
+    else setResume({ code: d.code, data });
+    forget(d.code);
+    if (d.kind === 'card') setCode(d.code);
+    setTab(d.kind === 'card' ? 'cards' : 'threats');
+    setAgain((n) => n + 1);
+  };
+
+  /** Da dove cominciano le prove, e che cosa si sta per provare (con la finestra aperta). */
+  const [rawScene, setRawScene] = useState<unknown>(loadScene);
+  const scene = useMemo(() => cleanScene(rawScene, allCards, threats), [rawScene, allCards, threats]);
+  const [staging, setStaging] = useState<TrialWhat | null>(null);
+  const changeScene = (s: TrialScene | null) => {
+    setRawScene(s);
+    saveScene(s);
+  };
+  const tryIt = (what: TrialWhat) => onTry({ ...what, ...(scene ? { scene } : {}) });
   const leave = () => {
     if (mayLeave()) onBack();
   };
   useBack(leave, 1);
 
-  const needle = q.trim().toLowerCase();
-  const list = allCards.filter(
-    (c) => (!onlyMine || customSet.has(c.code)) && (!rar || c.rarity === rar) && (!needle || c.name.toLowerCase().includes(needle) || c.code.toLowerCase().includes(needle)),
-  );
+  const list = useMemo(() => {
+    const some = allCards.filter((c) => (!onlyMine || customSet.has(c.code)) && (!rar || c.rarity === rar));
+    if (!q.trim()) return some;
+    const byCode = new Map(some.map((c) => [c.code, c]));
+    return searchOptions(some.map((c) => ({ v: c.code, label: c.name, group: searchOf(c).what, hint: `${c.code} ${searchOf(c).text}` })), q).map((o) => byCode.get(o.v)!);
+  }, [allCards, customSet, onlyMine, rar, q]);
   const current = allCards.find((c) => c.code === code) ?? effective[0];
   const isCustom = customSet.has(current.code);
   const nMod = Object.keys(overrides).length;
@@ -238,6 +303,25 @@ export function Editor({
             {nThreats > 0 ? ` (${counts.text})` : ''}
           </button>
         </div>
+        {left.map((d) => (
+          <div key={d.code} className="row wrap confirm-box" role="status">
+            <span className="grow small">
+              Avevi lasciato modifiche non salvate a <b>«{d.name}»</b> ({d.kind === 'card' ? 'carta' : W.threat}, {whenText(d.at)}).
+            </span>
+            <button
+              className="btn small"
+              onClick={() => {
+                dropDraft(d.code);
+                forget(d.code);
+              }}
+            >
+              Butta via
+            </button>
+            <button className="btn primary small" onClick={() => resumeDraft(d)}>
+              Riprendi
+            </button>
+          </div>
+        ))}
         {tab === 'threats' ? (
           <>
             <p className="muted small" style={{ margin: 0 }}>
@@ -291,7 +375,11 @@ export function Editor({
               onMsg={onNotice}
               onDirty={onDirty}
               mayLeave={mayLeave}
-              onTry={(threat) => onTry({ threat })}
+              onTry={(threat) => tryIt({ threat })}
+              scene={sceneText(scene)}
+              onScene={(threat) => setStaging({ threat })}
+              resume={resume}
+              onResumed={onResumed}
             />
           </>
         ) : (
@@ -331,7 +419,7 @@ export function Editor({
             >
               + Nuova carta
             </button>
-            <input placeholder="Cerca…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input type="search" placeholder="Cerca: nome, testo degli effetti, talento…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cerca una carta" />
             <div className="filters">
               {([1, 2, 3, 4, 5] as Rarity[]).map((r) => (
                 <button key={r} className={`chip ${rar === r ? 'on' : ''}`} style={{ borderColor: RARITY_COLOR[r] }} onClick={() => setRar(rar === r ? 0 : r)}>
@@ -366,6 +454,7 @@ export function Editor({
                     <div className="muted small">
                       {c.code} · {RARITY_NAMES[c.rarity]} · Costo {c.cost} · {c.kind === 'event' ? 'Evento' : `${W.pres} ${c.presence}`}
                     </div>
+                    {q.trim() && snippet(c, q) && <div className="small ed-hit">{snippet(c, q)}</div>}
                   </div>
                 </button>
               ))}
@@ -378,7 +467,7 @@ export function Editor({
             original={isCustom ? undefined : base.find((c) => c.code === current.code)}
             modified={!isCustom && !!overrides[current.code]}
             allCards={allCards}
-            onDirty={onDirty}
+            onDirty={(on) => onDirty(on, current.code)}
             onShare={() =>
               isCustom
                 ? shareCard(customFor([current.code], custom))
@@ -393,6 +482,7 @@ export function Editor({
               onNotice(`Salvata: ${c.name}.`);
             }}
             onReset={() => {
+              dropDraft(current.code);
               const next = { ...overrides };
               delete next[current.code];
               onChange(next);
@@ -400,6 +490,7 @@ export function Editor({
               onNotice(`Ripristinata: ${current.name}.`);
             }}
             onDelete={() => {
+              dropDraft(current.code);
               onCustomChange(
                 custom.filter((x) => x.code !== current.code),
                 current.code,
@@ -408,12 +499,30 @@ export function Editor({
               onNotice(`Eliminata «${current.name}». Se era in un mazzo, ne è stata tolta.`);
             }}
             onDuplicate={(c) => addCard(c)}
-            onTry={(card) => onTry({ card })}
+            onTry={(card) => tryIt({ card })}
+            scene={sceneText(scene)}
+            onScene={(card) => setStaging({ card })}
+            resume={resume?.code === current.code ? resume.data : null}
+            onResumed={onResumed}
           />
         </div>
           </>
         )}
       </div>
+      {staging && (
+        <TrialDialog
+          scene={scene}
+          what={{ name: (staging.card ?? staging.threat)?.name ?? '', threat: !!staging.threat, code: staging.card?.code ?? '' }}
+          cards={allCards}
+          threats={threats}
+          onChange={changeScene}
+          onClose={() => setStaging(null)}
+          onStart={() => {
+            setStaging(null);
+            tryIt(staging);
+          }}
+        />
+      )}
     </div>
   );
 }

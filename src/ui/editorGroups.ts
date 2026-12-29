@@ -45,7 +45,7 @@ const TARGETS: Rule[] = [
 const CONDS: Rule[] = [
   ['Base', /^(always|count_cmp|objective)$/],
   ['Imprevisto e affinità', /^threat_|^self_affine$|^self_plain$/],
-  ['Quale turno', /^(turn4|last_turn|turn_even|turn_odd|arrived_last|not_new)$|^(only|upto)_turn_/],
+  ['Quale turno', /^(turn4|last_turn|turn_even|turn_odd|arrived_last|not_new)$|^(only|upto|from)_turn_/],
   ['Dado lanciato', /^roll_/],
   ["Carta colpita dall'effetto prima", /^prev_/],
   ['Dadi', /leftover|^spent_all/],
@@ -56,11 +56,11 @@ const CONDS: Rule[] = [
   ['Le carte del rione', /_here$|^(only_card|foe_single|foe_full|both_full|other_family|empty_zone)$/],
 ];
 const COUNTS: Rule[] = [
-  ['Base', /^(none|pick|turn)$/],
+  ['Base', /^(none|n|pick|turn)$/],
   ['Dado lanciato e carta colpita', /^(roll|prev_)/],
   ['Dadi', /leftover|^spent_all|^charge_perm$|^dice$/],
   ['Mano, mazzo e scarti', /hand|deck|discard|drawn/],
-  ['Rioni', /zones|^led_starts$/],
+  ['Rioni', /zones|^led_starts$|^foe_led$|total_here$/],
   ['Che cosa è successo', /played|moved|moves|_elim|elim_|^acts_|2plays|stealers|charges|text_changed|hit_any|events|exiled|spawned|gained|lost|returned/],
   ['Carte in gioco', /./],
 ];
@@ -83,7 +83,7 @@ const GOALS: Rule[] = [
 ];
 const TRIGS: Rule[] = [
   ['Questa carta', /^self_/],
-  ['Le tue carte e tu', /^own_|^side_/],
+  ['Le tue carte e tu', /^own_|^side_|lead_/],
   ["Le carte dell'avversario e lui", /^foe_/],
   ['Di chiunque', /./],
 ];
@@ -96,7 +96,7 @@ export function optionGroup(d: Pick<ParamDef, 'key' | 'options'>): ((v: string) 
   if (['target', 'source'].includes(d.key)) return targetGroup;
   if (['cond', 'cond2', 'xc'].includes(d.key)) return condGroup;
   if (d.options?.some((x) => x.v === 'named')) return (v) => find(FILTERS, v);
-  if (['each', 'count', 'per', 'cg', 'sg', 'qk'].includes(d.key)) return (v) => find(COUNTS, v);
+  if (['each', 'count', 'per', 'cg', 'sg', 'qk', 'qw'].includes(d.key)) return (v) => find(COUNTS, v);
   if (d.key === 'goal') return (v) => find(GOALS, v);
   return undefined;
 }
@@ -104,7 +104,7 @@ export function optionGroup(d: Pick<ParamDef, 'key' | 'options'>): ((v: string) 
 export const filterGroup = (v: string) => find(FILTERS, v);
 
 /** I campi che servono di rado: stanno sotto «Altre opzioni», che dice quanti ne usi. */
-const RARE = new Set(['cond2', 'cj', 'each', 'eachMax', 'eachDiff', 'xc', 'amtOf', 'cap']);
+const RARE = new Set(['cond2', 'cnot2', 'cj', 'each', 'eachMax', 'eachDiff', 'xc', 'amtOf', 'cap']);
 const isRareField = (d: ParamDef): boolean =>
   RARE.has(d.key) ||
   // I secondi filtri («…e anche con Costo 2 o meno»).

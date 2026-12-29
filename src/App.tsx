@@ -4,10 +4,10 @@ import { fullCatalog, type Overrides } from './data/catalog';
 import { customFor, customRefs, dropCardRefs, mergeCustom, type MergeResult } from './data/custom';
 import { dropThreatRefs, isCustomThreat, mergeThreats, remapThreatRefs, threatsFor, threatsWith, type ThreatOverrides } from './data/threatMods';
 import { CONFIG } from './engine/config';
-import type { CardDef, EffectSpec, Threat } from './engine/types';
+import type { CardDef, EffectSpec } from './engine/types';
 import { rememberCardNames, setExtraThreats } from './engine/effects/templates';
 import { validateDeck } from './engine/game';
-import { newMatch, prepareMatch, trialMatch, type MatchRecord } from './engine/match';
+import { newMatch, prepareMatch, trialMatch, type MatchRecord, type TrialWhat } from './engine/match';
 import { backState, useBack } from './ui/back';
 import { CardsScreen, DeckList } from './ui/Decks';
 import { Home } from './ui/Home';
@@ -193,8 +193,8 @@ export function App() {
   };
 
   /** Una partita di prova dell'EDITOR: sopra l'EDITOR, che resta aperto com'è. Non si salva. */
-  const [trial, setTrial] = useState<{ rec: MatchRecord; what: { card?: CardDef; threat?: Threat }; n: number; scroll: number } | null>(null);
-  const startTrial = (what: { card?: CardDef; threat?: Threat }) => {
+  const [trial, setTrial] = useState<{ rec: MatchRecord; what: TrialWhat; n: number; scroll: number } | null>(null);
+  const startTrial = (what: TrialWhat) => {
     // Il mazzo scelto, se si può giocare; altrimenti dodici carte del catalogo.
     const cards = deck && !deckError ? deck.cards : catalog.slice(0, CONFIG.deckSize).map((c) => c.code);
     setTrial((t) => ({ rec: trialMatch(catalog, threats, cards, settings.level, freshSeed(), what), what, n: (t?.n ?? 0) + 1, scroll: t?.scroll ?? window.scrollY }));

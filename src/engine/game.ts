@@ -64,8 +64,23 @@ export interface Setup {
   seed: number;
   /** Facoltativo: Imprevisti fissati (3 in gioco + 3 di riserva), per i test. */
   threatIds?: string[];
-  /** Una prova dell'EDITOR: la carta da provare si pesca al primo turno, con i Dadi per giocarla subito; l'Imprevisto da provare sta nel primo rione. */
-  trial?: { code?: string; threat?: string };
+  trial?: Trial;
+}
+
+/** Da dove comincia una prova dell'EDITOR, se non dal turno 1 col tabellone vuoto. */
+export interface TrialScene {
+  turn?: number;
+  /** Un Imprevisto per rione (null: a caso). */
+  threats?: (string | null)[];
+  /** Le carte già in gioco: ci sono dal turno prima, senza il loro «All'arrivo». */
+  board?: { side: Side; zone: number; code: string }[];
+  /** Altre carte in mano insieme a quella da provare. */
+  hand?: string[];
+}
+/** Una prova dell'EDITOR: la carta da provare si pesca al primo turno della prova, con i Dadi per giocarla subito; l'Imprevisto da provare sta nel primo rione. */
+export interface Trial extends TrialScene {
+  code?: string;
+  threat?: string;
 }
 
 function emptySide(deck: string[]): SideState {
@@ -159,11 +174,16 @@ export function createGame(db: Db, setup: Setup, deciders?: [Decider, Decider]):
   s.threats = threats;
   s.reserve = reserve;
   const trial = setup.trial;
-  const wanted = trial?.threat && db.threats.find((t) => t.id === trial.threat);
-  if (wanted) {
-    const rest = [...threats, ...reserve].filter((t) => t.id !== wanted.id);
-    s.threats = [wanted, ...rest.slice(0, CONFIG.zones - 1)];
-    s.reserve = rest.slice(CONFIG.zones - 1);
+  if (trial?.threat || trial?.threats) {
+    // Ogni Imprevisto scelto al suo posto (una volta sola); negli altri rioni quelli a caso.
+    const fixed: (Threat | undefined)[] = [];
+    for (let z = 0; z < CONFIG.zones; z++) {
+      const id = z === 0 && trial.threat ? trial.threat : trial.threats?.[z];
+      fixed.push(fixed.some((t) => t?.id === id) ? undefined : db.threats.find((t) => t.id === id));
+    }
+    const rest = [...threats, ...reserve].filter((t) => !fixed.some((f) => f?.id === t.id));
+    s.threats = fixed.map((t) => t ?? rest.shift()!);
+    s.reserve = rest;
   }
 
   const inDecks = new Set([...setup.decks[0], ...setup.decks[1]]);
@@ -182,20 +202,64 @@ export function createGame(db: Db, setup: Setup, deciders?: [Decider, Decider]):
   // (così scattano anche i suoi effetti «Alla pesca» e «appena pescata»).
   const mine = s.sides[0];
   const tried = trial?.code && mine.deck.includes(trial.code) ? trial.code : null;
+  const from = Math.min(Math.max(1, trial?.turn ?? 1), CONFIG.turns);
+  const board = (trial?.board ?? []).filter((b) => db.cards[b.code] && db.cards[b.code].kind !== 'event');
+  for (const b of board) if (b.code !== tried) s.sides[b.side].deck = s.sides[b.side].deck.filter((c) => c !== b.code);
+  if (trial?.hand) mine.deck = [...trial.hand.filter((c) => mine.deck.includes(c)), ...mine.deck.filter((c) => !trial.hand!.includes(c))];
   if (tried) {
     mine.deck = [...mine.deck.filter((c) => c !== tried), tried];
-    mine.chargePerm += Math.max(0, card(g, tried).cost - 1);
+    mine.chargePerm += Math.max(0, card(g, tried).cost - from);
   }
   for (const side of [0, 1] as Side[]) {
     for (let i = 0; i < CONFIG.startingHand; i++) drawCard(g, side);
   }
   for (const sd of s.sides) sd.opening = sd.hand.map((h) => h.code);
+  if (trial) setScene(g, from, board);
   if (tried && mine.deck.includes(tried)) mine.deck = [tried, ...mine.deck.filter((c) => c !== tried)];
   startTurn(g);
   return g;
 }
 
+/** Una prova che non comincia da capo: i turni già passati (pescate, Imprevisti scoperti) e le carte già in gioco. */
+function setScene(g: G, from: number, board: NonNullable<TrialScene['board']>) {
+  const s = g.s;
+  s.turn = from - 1;
+  for (let z = 0; z < Math.min(from - 1, CONFIG.zones); z++) s.revealed[z] = true;
+  for (const side of [0, 1] as Side[]) {
+    // Una pescata per ogni turno passato, tolte le carte già giocate; resta il posto per quella di questo turno.
+    const extra = from - 1 - board.filter((b) => b.side === side).length;
+    for (let i = 0; i < extra && s.sides[side].hand.length < CONFIG.handLimit - 1; i++) drawCard(g, side);
+  }
+  for (const b of board) {
+    if (freeSlots(g, b.side, b.zone) < sizeOfCode(g, b.code)) continue;
+    const c = card(g, b.code);
+    const u = makeUnit(g, b.side, b.zone, b.code, c.name, c.presence);
+    u.data.played = u.arrivedTurn;
+    s.units.push(u);
+  }
+  // Chi conduce all'inizio della prova conduceva già: nessuno «passa in testa» per questo.
+  if (g.db.leadWatch) s.leads = computeBoard(g).leader.slice();
+}
+
 // ---------- Inizio turno ----------
+
+/**
+ * Dopo ogni passo del turno: se in un rione è cambiato chi conduce, le carte che lo aspettano reagiscono («Quando passi in
+ * testa…», «Quando perdi il comando…»). Una reazione può cambiarlo di nuovo: si ricontrolla, ma non all'infinito.
+ */
+function checkLeads(g: G) {
+  if (!g.db.leadWatch) return;
+  const s = g.s;
+  for (let round = 0; round < 6; round++) {
+    const was = s.leads ?? s.zones.map(() => null);
+    const now = computeBoard(g).leader.slice();
+    s.leads = now;
+    const changed = now.flatMap((l, z) => (l === was[z] ? [] : [z]));
+    if (changed.length === 0) return;
+    for (const z of changed) emit(g, { type: 'lead', zone: z, was: was[z], ...(now[z] === null ? {} : { side: now[z] }) });
+    frameIfChanged(g, `Cambia chi conduce ${changed.length > 1 ? 'alcuni rioni' : `il ${zoneName(changed[0])}`}`);
+  }
+}
 
 export function startTurn(g: G) {
   const s = g.s;
@@ -242,12 +306,22 @@ export function startTurn(g: G) {
     frameIfChanged(g, `${W.threat} nel ${zoneName(s.turn - 1)}: ${s.threats[s.turn - 1].name}`);
     // Le carte che reagiscono: «Quando si scopre un Imprevisto».
     emit(g, { type: 'threat_revealed', zone: s.turn - 1 });
+    checkLeads(g);
+  }
+  // Gli Imprevisti già scoperti che fanno qualcosa «a inizio turno».
+  for (let z = 0; z < Math.min(s.turn - 1, CONFIG.zones); z++) {
+    if (!threatFx(g, z)?.startTurn) continue;
+    asThreat(g, () => threatFx(g, z)?.startTurn?.(g, z));
+    frameIfChanged(g, `${W.threat} nel ${zoneName(z)}: ${s.threats[z].name}`);
+    checkLeads(g);
   }
   for (const u of s.units.slice()) {
     if (u.arrivedTurn < s.turn && inPlay(g, u)) fxOf(g, u)?.startTurn?.(g, u);
+    checkLeads(g);
   }
   // Le carte in mano e nel mazzo con un effetto «A inizio turno».
   deliverHidden(g, { type: 'turn_start' });
+  checkLeads(g);
   // Una carta arrivata a inizio turno non fa in tempo a cominciarlo in gioco: conta dal prossimo.
   armDelays(g);
   frameIfChanged(g, `Turno ${s.turn}`);
@@ -1095,9 +1169,18 @@ export function resolveTurn(
   frame(g, `Si svela per primo ${sideName(first)}`);
 
   for (const side of [first, first === 0 ? 1 : 0] as Side[]) {
-    for (const m of moves[side]) moveByPlayer(g, side, m);
-    for (const uid of acts[side]) activateUnit(g, side, uid);
-    while (pending[side].length > 0) revealCard(g, side, pending[side].shift()!);
+    for (const m of moves[side]) {
+      moveByPlayer(g, side, m);
+      checkLeads(g);
+    }
+    for (const uid of acts[side]) {
+      activateUnit(g, side, uid);
+      checkLeads(g);
+    }
+    while (pending[side].length > 0) {
+      revealCard(g, side, pending[side].shift()!);
+      checkLeads(g);
+    }
   }
   delete g.rt.pending;
 
@@ -1107,14 +1190,18 @@ export function resolveTurn(
     if (inPlay(g, u)) fxOf(g, u)?.endTurn?.(g, u);
     // «In questo turno i tuoi effetti A fine turno scattano due volte».
     if (inPlay(g, u) && s.sides[u.side].endTwice === s.turn) fxOf(g, u)?.endTurn?.(g, u);
+    checkLeads(g);
   }
   // Poi i «Ritardo (N)» che finiscono in questo turno.
   runDelays(g);
+  checkLeads(g);
   for (let z = 0; z < CONFIG.zones; z++) {
     asThreat(g, () => threatFx(g, z)?.endTurn?.(g, z));
     frameIfChanged(g, `${W.threat} nel ${zoneName(z)}: ${s.threats[z].name}`);
+    checkLeads(g);
   }
   deliverHidden(g, { type: 'turn_end' });
+  checkLeads(g);
 
   handMarks(g);
   for (const side of [0, 1] as Side[]) {
@@ -1134,8 +1221,10 @@ export function resolveTurn(
   if (s.turn >= s.lastTurn) {
     for (const u of s.units.slice()) {
       if (inPlay(g, u)) fxOf(g, u)?.gameEnd?.(g, u);
+      checkLeads(g);
     }
     deliverHidden(g, { type: 'game_end' });
+    checkLeads(g);
     frameIfChanged(g, 'Fine della partita');
     s.result = zoneResult(g);
     s.phase = 'over';

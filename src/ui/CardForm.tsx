@@ -1,17 +1,18 @@
 // Il modulo di una carta nell'EDITOR: numeri, effetti e, per quelle create da te, anche nome, banda, talenti e storia.
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CardOverride } from '../data/catalog';
 import { CUSTOM_LIMITS, checkCustomCard, isCustomCode, usersOf } from '../data/custom';
 import { CONFIG } from '../engine/config';
 import { cardTexts, validateCardNumbers, validateEffects } from '../engine/effects/compile';
 import { idleWarning } from '../engine/effects/idle';
 import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
-import { FAMILIES, FAMILY_ABILITIES, type Ability, type CardDef, type Faction, type Family, type Rarity } from '../engine/types';
+import { ABILITIES, FAMILIES, FAMILY_ABILITIES, type Ability, type CardDef, type EffectSpec, type Faction, type Family, type Rarity } from '../engine/types';
 import { useDraft } from './back';
+import { useKeptDraft } from './drafts';
 import { BigCard, Die, Modal, RARITY_COLOR } from './common';
 import { EffectBox, cardOptions } from './EffectBox';
-import { Pick, SaveBar, useHistory, useUndoKey } from './editorParts';
-import { addEffect, duplicateEffect, fromSpec, moveEffect, setKind, toSpecs, type EditEffect } from './editorSpecs';
+import { Pick, SaveBar, useHistory, useUndoKey, type PickOption } from './editorParts';
+import { addEffect, duplicateEffect, fromSpec, moveEffect, reviveEffects, setKind, toSpecs, type EditEffect } from './editorSpecs';
 
 const BANDS: Record<Rarity, { cost: string; table: string; note: string }> = {
   1: { cost: '1–3', table: '1→2, 2→3, 3→5', note: 'effetto semplice, ~+1/+2; mai eliminare, copiare, silenziare o creare pedine' },
@@ -54,6 +55,43 @@ const draftOf = (c: CardDef): Draft => ({
 });
 /** Per dire se è cambiato qualcosa: il numero interno degli effetti non conta. */
 const plainDraft = (d: Draft) => JSON.stringify({ ...d, effects: d.effects.map(({ id: _id, ...e }) => e) });
+
+/** Una bozza ritrovata: i campi che non si leggono restano quelli della carta. */
+function reviveDraft(x: Record<string, unknown>, base: Draft): Draft {
+  const text = (k: 'name' | 'epithet' | 'lore' | 'team' | 'next') => (typeof x[k] === 'string' ? (x[k] as string) : base[k]);
+  const num = (k: 'cost' | 'presence') => (typeof x[k] === 'number' ? (x[k] as number) : base[k]);
+  const one = <T,>(k: 'faction' | 'rarity' | 'family', all: readonly T[]) => (all.includes(x[k] as T) ? (x[k] as T) : (base[k] as T));
+  return {
+    name: text('name'),
+    epithet: text('epithet'),
+    lore: text('lore'),
+    team: text('team'),
+    next: text('next'),
+    faction: one('faction', FACTIONS),
+    rarity: one('rarity', [1, 2, 3, 4, 5] as Rarity[]),
+    family: one('family', FAMILIES),
+    talents: Array.isArray(x.talents) ? (x.talents as Ability[]).filter((a) => ABILITIES.includes(a)) : base.talents,
+    cost: num('cost'),
+    presence: num('presence'),
+    isEvent: x.isEvent === true,
+    effects: reviveEffects(x.effects),
+  };
+}
+
+/** Gli effetti di una carta che si possono copiare: ognuno con quelli legati a lui. */
+export function effectGroups(c: CardDef): EffectSpec[][] {
+  const out: EffectSpec[][] = [];
+  for (const e of c.effects) {
+    if (e.template === 'none') continue;
+    if (e.link && out.length) out[out.length - 1].push(e);
+    else out.push([e]);
+  }
+  return out;
+}
+const groupText = (c: CardDef, group: EffectSpec[]) =>
+  cardTexts({ ...c, effects: group })
+    .map((x) => `${x.label}: ${x.body}`)
+    .join(' ');
 
 /** Un gruppo di campi che si può chiudere; chiuso dice in breve che cosa c'è dentro. */
 export function Section({ title, summary, open, children }: { title: string; summary?: ReactNode; open?: boolean; children: ReactNode }) {
@@ -99,6 +137,10 @@ export function CardForm({
   onDelete,
   onDuplicate,
   onTry,
+  scene,
+  onScene,
+  resume,
+  onResumed,
 }: {
   card: CardDef;
   /** La carta del catalogo senza le tue modifiche; assente per le carte create. */
@@ -116,6 +158,12 @@ export function CardForm({
   onDuplicate: (c: CardDef) => void;
   /** Una partita di prova con la carta come si vede adesso. */
   onTry: (c: CardDef) => void;
+  /** Da dove comincia la prova, in breve; onScene la fa scegliere. */
+  scene: string;
+  onScene: (c: CardDef) => void;
+  /** Una bozza da riprendere (modifiche non salvate di prima). */
+  resume?: Record<string, unknown> | null;
+  onResumed: () => void;
 }) {
   const isCustom = !original;
   const [initial] = useState(() => draftOf(card));
@@ -132,6 +180,15 @@ export function CardForm({
   const markSaved = useDraft(draftText, onDirty);
   const [savedText, setSavedText] = useState(draftText);
   const dirty = draftText !== savedText;
+  useKeptDraft({ kind: 'card', code: card.code, name: isCustom ? d.name.trim() || card.name : card.name }, dirty, draftText);
+  // Una bozza ripresa è una modifica come le altre: con «Annulla» si torna alla carta salvata.
+  const resumed = useRef<unknown>(null);
+  useEffect(() => {
+    if (!resume || resumed.current === resume) return;
+    resumed.current = resume;
+    set(reviveDraft(resume, initial));
+    onResumed();
+  }, [resume, set, initial, onResumed]);
 
   const { effects, isEvent } = d;
   const kind = isEvent ? ('event' as const) : undefined;
@@ -196,6 +253,20 @@ export function CardForm({
   const withNew = (next: EditEffect[]) => {
     for (const e of next) if (!effects.some((x) => x.id === e.id)) openOnly(e.id, true);
     patch({ effects: next });
+  };
+
+  /** Gli effetti delle altre carte, da copiare qui. */
+  const copyOptions = (): PickOption[] =>
+    allCards.filter((c) => c.code !== card.code).flatMap((c) => effectGroups(c).map((g, k) => ({ v: `${c.code}/${k}`, label: groupText(c, g), group: c.name })));
+  const copied = (v: string): EffectSpec[] => {
+    const [code, k] = v.split('/');
+    const c = allCards.find((x) => x.code === code);
+    return c ? (effectGroups(c)[Number(k)] ?? []) : [];
+  };
+  const whyNotCopy = (v: string): string | null => {
+    const next = [...specs, ...copied(v)];
+    if (next.length > CONFIG.maxEffects) return `gli effetti sarebbero più di ${CONFIG.maxEffects}`;
+    return validateEffects(next, kind)?.replace(/^Effetto \d+: /, '').replace(/\.$/, '') ?? null;
   };
 
   const rarity = isCustom ? d.rarity : card.rarity;
@@ -361,9 +432,12 @@ export function CardForm({
         />
       ))}
       {effects.length < CONFIG.maxEffects && (
-        <button className="btn" onClick={() => withNew(addEffect(effects, kind))}>
-          + Aggiungi un effetto
-        </button>
+        <div className="row wrap">
+          <button className="btn grow" onClick={() => withNew(addEffect(effects, kind))}>
+            + Aggiungi un effetto
+          </button>
+          <Pick bare long chips={false} label="Copia un effetto da un'altra carta" value="" current="Copia da un'altra carta…" options={copyOptions} check={whyNotCopy} onChange={(v) => withNew([...effects, ...copied(v).map(fromSpec)])} />
+        </div>
       )}
       <div className="ed-full">
         <div className="muted small" style={{ marginBottom: 4 }}>
@@ -387,6 +461,8 @@ export function CardForm({
         onOpen={() => setFull(true)}
         onTry={() => onTry(preview)}
         tryTitle="Comincia subito una partita con questa carta in mano e i Dadi per giocarla (senza salvarla)"
+        scene={scene}
+        onScene={() => onScene(preview)}
         onSave={save}
       />
       {full && (

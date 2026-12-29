@@ -1,8 +1,9 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { baseOf, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, isFrontLine, other, sizeOf, talentMod, threatFx } from './core';
+import { baseOf, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, heldOn, isFrontLine, other, sizeOf, talentMod, threatFx } from './core';
 import { isHiddenFor } from './deciders';
+import { whileText } from './effects/helpers';
 import { PART_NAMES } from './effects/templates';
 import { canActivateNow, canMoveNow, activationCost, forcedModes, forcedZone, handCostAnywhere, seesFirst, zoneClosing } from './game';
 import { ABILITIES, type Ability, type ForceMode, type G, type HandCard, type LogLine, type Move, type Play, type Quest, type Result, type Seen, type Side, type Threat, type Unit } from './types';
@@ -54,6 +55,8 @@ export interface UnitView {
   shield: number;
   /** I «Ritardo (N)» che contano: turni interi che mancano, il turno alla cui fine scattano, che cosa faranno. */
   delays: { left: number; at: number; body: string }[];
+  /** Influenza «finché…» ricevuta da carte in gioco: quanta, se adesso conta, da chi e fino a quando. */
+  held: { n: number; on: boolean; from: string; mine: boolean; until: string }[];
   /** I talenti cambiati dagli effetti: 1 dato, −1 tolto. */
   talents: Partial<Record<Ability, 1 | -1>>;
 }
@@ -220,6 +223,7 @@ export function buildView(g: G, viewer: Side): SideView {
         created: !hidden && !!u.data.created,
         shield: hidden ? 0 : (u.data.shield ?? 0),
         delays: hidden ? [] : delaysOf(g, u),
+        held: hidden ? [] : heldViews(g, u, viewer),
         talents: hidden || !u.code ? {} : Object.fromEntries(ABILITIES.flatMap((a) => (talentMod(g, u, a) ? [[a, talentMod(g, u, a)]] : []))),
       });
     }
@@ -361,6 +365,17 @@ export function peekPlan(g: G, viewer: Side, plan: { plays: Play[]; acts: number
     moves: (plan.moves ?? []).map((m) => ({ name: unitName(m.uid), zone: m.zone })).filter((m) => m.name),
     random: false,
   };
+}
+
+/** L'Influenza «finché…» di una carta, finché chi la dà è in gioco. Se chi la dà è coperta non si dice chi è né la condizione. */
+function heldViews(g: G, u: Unit, viewer: Side): UnitView['held'] {
+  return (u.held ?? []).flatMap((h) => {
+    const src = findUnit(g, h.by);
+    if (!src) return [];
+    const secret = isHiddenFor(g, src, viewer);
+    const from = src === u ? 'questa carta' : secret ? 'una carta coperta' : src.name;
+    return [{ n: h.n, on: !!heldOn(g, h), from, mine: src.side === viewer, until: secret ? '' : whileText(h.c, from) }];
+  });
 }
 
 /** Il motore chiama i due lati «A» e «B»: per chi guarda diventano «tu» e «l'avversario». */

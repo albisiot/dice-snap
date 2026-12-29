@@ -368,7 +368,26 @@ export function Guide({ compact }: { compact?: boolean }) {
           </li>
           <li>
             <b>Due condizioni</b>: nell'EDITOR un effetto con una condizione può averne una seconda («E anche…»). L'effetto scatta solo se sono
-            vere tutte e due, per esempio «Nel turno 3, se stai vincendo questo rione, +2 {W.pres}».
+            vere tutte e due, per esempio «Nel turno 3, se stai vincendo questo rione, +2 {W.pres}». Una condizione si può anche rovesciare
+            («non è vera»), può valere «dal turno N in poi», e può confrontare un conteggio con un numero o con un altro conteggio: «se la tua{' '}
+            {W.pres} qui è maggiore di quella avversaria».
+          </li>
+          <li>
+            <b>{W.pres} a condizione</b> (segno ◐): «Dà {W.pres}» e «Toglie {W.pres}» possono valere «per sempre» oppure «a condizione», cioè solo
+            finché la condizione è vera. Per esempio: «Finché questa carta è in gioco e stai vincendo questo rione, +3 {W.pres} a un'altra tua carta a tua scelta». Si
+            accende e si spegne da sola: il segno è giallo mentre conta. Finisce se la carta che la dà esce dal gioco o perde l'effetto. Come i
+            «Sempre», non consuma lo Scudo e non fa scattare «quando guadagna (o perde) {W.pres}»;
+            e per sapere chi sta vincendo un {W.zone} la condizione conta l'{W.pres} senza questi aumenti e senza i «Sempre». Per rinforzare questa carta, o tutte le tue
+            carte, ci sono anche i «Sempre» con una condizione.
+          </li>
+          <li>
+            <b>Un altro {W.zone}</b>: gli effetti che agiscono «qui» possono agire nel {W.zone} centrale, in uno a tua scelta, in uno dove stai
+            perdendo o vincendo, in quello a sinistra o a destra (campo «In quale {W.zone}»). Allo stesso modo si sceglie quale {W.zone} chiudere,
+            distruggere o segnare.
+          </li>
+          <li>
+            <b>Chi conduce</b>: una reazione può scattare quando passi in testa in un {W.zone} o quando perdi il comando. Altre scattano quando
+            questa carta ne elimina un'altra, quando il lato avversario si riempie e quando l'avversario mette in gioco una carta creata.
           </li>
           <li>
             <b>Contare quello che è successo</b>: le condizioni guardano anche cosa hai giocato in questo turno (esattamente 2 carte, una con
@@ -650,9 +669,15 @@ export function Guide({ compact }: { compact?: boolean }) {
           </li>
           <li>
             <b>Usare l'EDITOR</b>: le azioni sono divise in gruppi e si cercano scrivendo («pesca», «chiude»); le opzioni meno usate stanno in
-            «Altre opzioni». «Annulla» torna indietro di un passo, «Duplica» copia un effetto, e un avviso ⚠ dice quando una combinazione non
-            può mai fare niente. <b>«Prova»</b> apre una partita con la carta già in mano e i {W.dice} per giocarla: non tocca la tua partita
-            in corso, e «Torna all'EDITOR» ti riporta dov'eri, anche senza aver salvato.
+            «Altre opzioni». Le scelte che adesso non valgono sono spente, con il motivo. «Annulla» torna indietro di un passo, «Duplica» copia un
+            effetto, «Copia da un'altra carta…» ne prende uno già fatto, e un avviso ⚠ dice quando una combinazione non può mai fare niente. La
+            ricerca nell'elenco guarda anche il testo delle carte («pesca», «elimina»). Se la pagina si chiude prima di aver salvato, l'EDITOR
+            propone di riprendere la bozza.
+          </li>
+          <li>
+            <b>Provare una carta</b>: <b>«Prova»</b> apre una partita con la carta già in mano e i {W.dice} per giocarla: non tocca la tua partita
+            in corso, e «Torna all'EDITOR» ti riporta dov'eri, anche senza aver salvato. Con ⚙ prepari la situazione: da quale turno si comincia,
+            quali {W.threats}, quali carte sono già in gioco e quali hai in mano. La scelta resta per le prove dopo.
           </li>
           <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, famiglia, talenti, la storia,
@@ -664,7 +689,10 @@ export function Guide({ compact }: { compact?: boolean }) {
             fino a 3 regole per il suo {W.zone}: {W.pres} in più o in meno a certe carte, punti sul totale, chi vince in parità, vince chi ha
             meno, {W.zone} che vale doppio, affinità doppia o nulla, carte bloccate, costi diversi, cosa succede quando si scopre, a fine turno o
             quando arriva una carta. «Ripristina originale» rimette com'era uno di quelli del gioco. «+ Nuovo {W.threat}» ne crea uno tuo, con
-            nome e luogo: può uscire a caso come gli altri, o arrivare solo con una carta («Cambia un {W.threat}»).
+            nome e luogo: può uscire a caso come gli altri, o arrivare solo con una carta («Cambia un {W.threat}»). Con «Fa qualcosa alle carte
+            qui» e «Fa qualcosa ai giocatori» scegli quando (a inizio o a fine turno, quando si scopre, quando arriva una carta), che cosa e a chi;
+            quasi ogni regola può valere solo a una condizione: «Dal turno 4 in poi: a fine turno, elimina la carta più debole qui di ogni
+            giocatore».
           </li>
           <li>
             <b>Condividere</b>: in Mazzi ogni mazzo ha «Condividi», nell'EDITOR si condividono tutte le carte modificate o create, oppure una sola.

@@ -12,10 +12,23 @@ export interface PickOption {
   hint?: string;
 }
 
+/**
+ * Le voci che adesso non valgono, con il perché. Se non ne vale nessuna l'errore sta in un altro campo: qui non si
+ * spegne niente, così si può comunque scegliere.
+ */
+export function badOptions(options: PickOption[], check?: (v: string) => string | null): Map<string, string> {
+  const bad = new Map<string, string>();
+  if (check) for (const o of options) {
+    const why = check(o.v);
+    if (why) bad.set(o.v, why);
+  }
+  return bad.size === options.length ? new Map() : bad;
+}
+
 /** Da quante voci in su un elenco si apre con la ricerca invece che col menu del telefono. */
 const LONG = 12;
 /** Senza accenti, virgolette e maiuscole: «Affinita» trova «affinità». */
-const plain = (s: string) =>
+export const plain = (s: string) =>
   s
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -40,16 +53,17 @@ export function searchOptions(options: PickOption[], query: string): PickOption[
 }
 
 /** Una scelta: menu normale se le voci sono poche, altrimenti un bottone che apre l'elenco con ricerca e gruppi. options può essere una funzione: si prepara solo quando serve. */
-export function Pick({ label, value, current, options, onChange, long }: { label: ReactNode; value: string; /** Il nome della voce scelta (se options è una funzione). */ current?: string; options: PickOption[] | (() => PickOption[]); onChange: (v: string) => void; long?: boolean }) {
+export function Pick({ label, value, current, options, onChange, long, check, bare, chips }: { label: ReactNode; value: string; /** Il nome della voce scelta (se options è una funzione). */ current?: string; options: PickOption[] | (() => PickOption[]); onChange: (v: string) => void; long?: boolean; /** Perché una voce adesso non vale (null: vale). */ check?: (v: string) => string | null; /** Solo il bottone, senza l'etichetta sopra. */ bare?: boolean; /** Le scorciatoie ai gruppi (false: sono troppi). */ chips?: boolean }) {
   const [open, setOpen] = useState(false);
   if (Array.isArray(options) && !long && options.length <= LONG) {
+    const bad = badOptions(options, check);
     return (
       <label className="field">
         <span>{label}</span>
         <select value={value} onChange={(e) => onChange(e.target.value)}>
           {options.map((o) => (
-            <option key={o.v} value={o.v}>
-              {o.label}
+            <option key={o.v} value={o.v} disabled={bad.has(o.v) && o.v !== value} title={bad.get(o.v)}>
+              {bad.has(o.v) ? `${o.label} (qui non vale)` : o.label}
             </option>
           ))}
         </select>
@@ -58,17 +72,19 @@ export function Pick({ label, value, current, options, onChange, long }: { label
   }
   const text = current ?? (Array.isArray(options) ? options.find((o) => o.v === value)?.label : undefined) ?? value;
   return (
-    <div className="field">
-      <span>{label}</span>
-      <button type="button" className="pickbtn" onClick={() => setOpen(true)} aria-haspopup="dialog">
+    <div className={bare ? undefined : 'field'}>
+      {!bare && <span>{label}</span>}
+      <button type="button" className={bare ? 'btn small' : 'pickbtn'} onClick={() => setOpen(true)} aria-haspopup="dialog">
         <span className="grow">{text}</span>
-        <span aria-hidden>⌕</span>
+        {!bare && <span aria-hidden>⌕</span>}
       </button>
       {open && (
         <PickList
           title={typeof label === 'string' ? label : 'Scegli'}
           value={value}
           options={Array.isArray(options) ? options : options()}
+          check={check}
+          chips={chips}
           onClose={() => setOpen(false)}
           onPick={(v) => {
             setOpen(false);
@@ -80,10 +96,14 @@ export function Pick({ label, value, current, options, onChange, long }: { label
   );
 }
 
-function PickList({ title, value, options, onPick, onClose }: { title: string; value: string; options: PickOption[]; onPick: (v: string) => void; onClose: () => void }) {
+function PickList({ title, value, options, check, chips = true, onPick, onClose }: { title: string; value: string; options: PickOption[]; check?: (v: string) => string | null; chips?: boolean; onPick: (v: string) => void; onClose: () => void }) {
   const [q, setQ] = useState('');
   const list = useRef<HTMLDivElement>(null);
-  const found = searchOptions(options, q);
+  // Si controllano una volta sola, quando si apre l'elenco.
+  const [bad] = useState(() => badOptions(options, check));
+  const all = searchOptions(options, q);
+  const found = all.filter((o) => !bad.has(o.v));
+  const off = all.filter((o) => bad.has(o.v));
   const groups = [...new Set(found.map((o) => o.group ?? ''))];
   // Con la ricerca l'ordine è quello dei risultati migliori: niente gruppi.
   const grouped = !q.trim() && groups.length > 1;
@@ -97,13 +117,27 @@ function PickList({ title, value, options, onPick, onClose }: { title: string; v
       {!grouped && o.group && <span className="pick-in">{o.group}</span>}
     </button>
   );
+  /** Le voci spente, divise per motivo: il motivo si legge una volta sola. */
+  const reasons = [...new Set(off.map((o) => bad.get(o.v)!))];
+  const offList = reasons.map((why) => (
+    <section key={why}>
+      <div className="small pick-why">{why.charAt(0).toUpperCase() + why.slice(1)}.</div>
+      {off
+        .filter((o) => bad.get(o.v) === why)
+        .map((o) => (
+          <div key={o.v} className={`pick-item off ${o.v === value ? 'on' : ''}`} aria-disabled="true">
+            <span>{o.label}</span>
+          </div>
+        ))}
+    </section>
+  ));
   // Fuori dal modulo: dentro un'etichetta o un riquadro che scorre la finestra si comporterebbe male.
   return createPortal(
     <Modal onClose={onClose} title={title}>
       <div className="pick">
         <input
           type="search"
-          placeholder={`Cerca fra ${options.length} voci…`}
+          placeholder={`Cerca fra ${options.length - bad.size} voci…`}
           value={q}
           // Sul telefono la tastiera coprirebbe l'elenco: si apre solo toccando la ricerca.
           autoFocus={typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches}
@@ -113,7 +147,7 @@ function PickList({ title, value, options, onPick, onClose }: { title: string; v
           }}
           aria-label="Cerca"
         />
-        {grouped && (
+        {grouped && chips && (
           <div className="pick-jump">
             {groups.map((g, i) => (
               <button type="button" key={g} className="chip" onClick={() => list.current?.querySelector(`[data-g="${i}"]`)?.scrollIntoView({ block: 'start' })}>
@@ -131,7 +165,16 @@ function PickList({ title, value, options, onPick, onClose }: { title: string; v
                 </section>
               ))
             : found.map(item)}
-          {found.length === 0 && <div className="muted small">Nessuna voce con queste parole.</div>}
+          {all.length === 0 && <div className="muted small">Nessuna voce con queste parole.</div>}
+          {off.length > 0 &&
+            (q.trim() ? (
+              offList
+            ) : (
+              <details className="more">
+                <summary>Qui non valgono ({off.length})</summary>
+                {offList}
+              </details>
+            ))}
         </div>
       </div>
     </Modal>,
@@ -171,6 +214,8 @@ export function SaveBar({
   onOpen,
   onTry,
   tryTitle,
+  scene,
+  onScene,
   onSave,
 }: {
   title: ReactNode;
@@ -183,6 +228,9 @@ export function SaveBar({
   onOpen: () => void;
   onTry: () => void;
   tryTitle: string;
+  /** La situazione scelta per la prova, in breve (vuoto: dal turno 1). */
+  scene: string;
+  onScene: () => void;
   onSave: () => void;
 }) {
   return (
@@ -195,9 +243,14 @@ export function SaveBar({
         <button type="button" className="btn small" disabled={!canUndo} onClick={onUndo} title="Torna indietro di una modifica (Ctrl+Z)">
           ↶ Annulla
         </button>
-        <button type="button" className="btn small" disabled={!!error} onClick={onTry} title={tryTitle}>
-          ▶ Prova
-        </button>
+        <span className="split">
+          <button type="button" className="btn small" disabled={!!error} onClick={onTry} title={scene ? `Comincia una prova ${scene} (senza salvare)` : tryTitle}>
+            ▶ Prova
+          </button>
+          <button type="button" className={`btn small ${scene ? 'on' : ''}`} disabled={!!error} onClick={onScene} aria-label="Scegli da dove comincia la prova" title={scene ? `Situazione scelta: ${scene}` : 'Scegli da dove comincia la prova: turno, carte già in gioco, Imprevisti'}>
+            ⚙
+          </button>
+        </span>
         <button type="button" className="btn primary small" disabled={!!error || !dirty} onClick={onSave}>
           Salva
         </button>

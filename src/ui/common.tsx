@@ -330,6 +330,7 @@ export function UnitCard({
             ⛨{u.shield > 1 ? u.shield : ''}
           </span>
         )}
+        <HeldMark u={u} />
         <div className="name">{u.name}</div>
         <span className="pres">{u.pres}</span>
         <div className="name kind">{W.token}</div>
@@ -369,6 +370,7 @@ export function UnitCard({
           ⛨{u!.shield > 1 ? u!.shield : ''}
         </span>
       )}
+      <HeldMark u={u} />
       {(u?.delays.length ?? 0) > 0 && (
         <span
           className={`wait ${u!.doubled || u!.twice ? 'low' : ''}`}
@@ -393,6 +395,22 @@ export function UnitCard({
       <div className="name">{pending ? 'da svelare' : card.name}</div>
       <MomentBar card={card} silenced={u?.silenced} />
     </div>
+  );
+}
+
+const signed = (n: number) => `${n > 0 ? '+' : '−'}${Math.abs(n)}`;
+
+/** «+3 da Lampionaia: adesso conta (finché Lampionaia è in gioco e stai vincendo questo rione)». */
+export const heldLine = (h: UnitView['held'][number]): string =>
+  `${signed(h.n)} ${W.pres} da ${h.from}${h.mine ? '' : ' (avversaria)'}: ${h.on ? 'adesso conta' : 'adesso non conta'}${h.until ? ` («${h.until}»)` : ''}`;
+
+/** Influenza «finché…»: ◐ acceso mentre conta, spento quando la condizione non è vera. */
+function HeldMark({ u }: { u?: UnitView }) {
+  if (!u?.held.length) return null;
+  return (
+    <span className={`hold ${u.held.some((h) => h.on) ? 'on' : ''}`} title={u.held.map(heldLine).join('\n')}>
+      ◐
+    </span>
   );
 }
 

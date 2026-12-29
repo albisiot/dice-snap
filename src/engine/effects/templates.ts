@@ -89,6 +89,7 @@ import {
   inPlay,
   setDeckText,
   handFx,
+  holdPresence,
   boostHand,
   cloneG,
   delayArrive,
@@ -135,7 +136,15 @@ import {
   SCOPE_TEXT,
   cond,
   condLabel,
+  AT_TEXT,
+  CMP_WITH,
+  bareTarget,
+  inZone,
+  isHere,
+  zonesWith,
+  NOT,
   condPrefix,
+  whileText,
   joinCond,
   joinFilters,
   count,
@@ -269,10 +278,18 @@ export function rememberThreatNames(threats: readonly Pick<Threat, 'id' | 'name'
 const threatNameOf = (id: string) => THREAT_NAMES.get(id) ?? id;
 const copiesOf = (n: number, code: string) => (n === 1 ? cardName(code) : `${n} copie di ${cardName(code)}`);
 const COND = (def = 'always') => en('cond', 'Condizione', CONDITIONS, def);
+/** Influenza data o tolta: per sempre, oppure solo mentre la condizione è vera (si accende e si spegne da sola). */
+const KEEP = () => en('keep', 'Per quanto', o([['ever', 'per sempre'], ['while', 'a condizione (finché è vera e questa carta è in gioco)']]), 'ever');
+/** L'effetto vale «finché…»: la condizione non decide se scatta, ma quando l'Influenza conta. */
+export const isWhile = (p: Record<string, number | string> | undefined): boolean => p?.keep === 'while';
+const keepPrefix = (p: P): string => (isWhile(p) ? `${cap1(whileText(str(p, 'cond')))}, ` : condPrefix(str(p, 'cond')));
+/** Cambia l'Influenza di una carta, per sempre o «finché…». */
+const givePresence = (p: P, g: G, s: Unit, t: Unit, n: number) => void (isWhile(p) ? holdPresence(g, t, n, s, str(p, 'cond') || 'always') : changePresence(g, t, n, s.side));
 const TL = (k: string | number) => {
-  const b = String(k).split('|')[0];
+  const [b, at] = String(k).split('|')[0].split('@');
   const m = /^(.*)#(\d+)$/.exec(b);
-  return m ? countedLabel(m[1], Number(m[2])) : (TARGET_LABELS[b] ?? String(k));
+  const s = m ? countedLabel(m[1], Number(m[2])) : (TARGET_LABELS[b] ?? String(k));
+  return at ? s.replace(/\bqui\b/, AT_TEXT[at] ?? 'qui') : s;
 };
 /** «di» e «a» articolate davanti a un bersaglio: «della carta», «alle tue carte», «di questa carta». */
 const ARTIC: Record<'di' | 'a', Record<string, string>> = {
@@ -399,6 +416,43 @@ function chooseZone(g: G, self: Unit, zones: number[], title: string, apply: (g:
   if (idx >= 0) apply(g, self, zones[idx]);
 }
 
+/** Le scelte di «In quale rione» (oltre a «qui»). */
+const atOpts = (keys: string[], label: (k: string) => string = (k) => AT_TEXT[k]): [string, string][] => keys.map((k) => [k, label(k)]);
+const AT_ALL = Object.keys(AT_TEXT);
+/** I rioni che vanno bene per una scelta di AT_TEXT, dal punto di vista di self (senza quelli distrutti). */
+function atZones(g: G, self: Unit, key: string, ev?: Ev): number[] {
+  const all = [0, 1, 2].filter((z) => z < CONFIG.zones && !g.s.zones[z]?.destroyed);
+  switch (key) {
+    case 'center':
+      return all.filter((z) => z === 1);
+    case 'left':
+    case 'right':
+      return self.zone < 0 ? [] : all.filter((z) => z === self.zone + (key === 'left' ? -1 : 1));
+    case 'other':
+      return all.filter((z) => z !== self.zone);
+    case 'losing':
+    case 'winning': {
+      const b = computeBoard(g);
+      return all.filter((z) => {
+        const m = marginIn(b.rules, z, self.side, b.totals[z]);
+        return key === 'losing' ? m < 0 : m > 0;
+      });
+    }
+    case 'ev_zone':
+      return all.filter((z) => z === evZoneOf(ev));
+    case 'prev_zone':
+      return all.filter((z) => z === g.rt.prev.find((h) => h.zone !== undefined)?.zone);
+  }
+  return all;
+}
+/** Trova il rione (a scelta lo chiede, se sono più di uno ne prende uno a caso) e lì fa l'azione; `ok` tiene solo quelli dove serve a qualcosa. */
+function atZone(g: G, self: Unit, key: string, ev: Ev | undefined, title: string, ok: (z: number) => boolean, run: (g: G, self: Unit, z: number) => void) {
+  const zones = atZones(g, self, key, ev).filter(ok);
+  if (key === 'pickz') return chooseZone(g, self, zones, title, run);
+  const z = zones.length > 1 ? atRandom(g, zones) : zones[0];
+  if (z !== undefined) run(g, self, z);
+}
+
 // ---------- Destinazioni degli spostamenti ----------
 
 /** Dove si mettono pedine, carte e copie: i rioni scelti (vuoto se non ce n'è uno). */
@@ -411,6 +465,7 @@ const TOKEN_WHERE: [string, string][] = [
   ['left', 'nel rione a sinistra'],
   ['right', 'nel rione a destra'],
   ['center', 'nel rione centrale'],
+  ...atOpts(['pickz', 'losing', 'winning']),
 ];
 const PLACE_WHERE: [string, string][] = [
   ['here', 'qui'],
@@ -424,6 +479,7 @@ const PLACE_WHERE: [string, string][] = [
   ['ev_from', 'nel rione da cui si è spostata'],
   ['zone0', 'nel primo rione (quello a sinistra)'],
   ['zone2', 'nel terzo rione (quello a destra)'],
+  ...atOpts(['pickz', 'losing', 'winning', 'prev_zone']),
 ];
 /** Il rione della carta dell'evento (per una carta spostata: quello dove è arrivata). */
 function evZoneOf(ev?: Ev): number | undefined {
@@ -442,7 +498,12 @@ function placeZones(g: G, self: Unit, side: Side, where: string, ev?: Ev, size =
   const all = [0, 1, 2].filter((z) => !g.s.zones[z]?.destroyed);
   const free = all.filter((z) => freeSlots(g, side, z) >= size);
   const one = (z: number | undefined) => (z !== undefined && all.includes(z) ? [z] : []);
+  if (/^z\d$/.test(where)) return one(Number(where[1]));
   switch (where) {
+    case 'losing':
+    case 'winning':
+    case 'prev_zone':
+      return one(atRandom(g, atZones(g, self, where, ev).filter((z) => free.includes(z))));
     case 'here':
       return one(self.zone);
     case 'others':
@@ -620,6 +681,7 @@ function swapZones(g: G, a: number, b: number) {
   sw(s.peeked[0]);
   sw(s.peeked[1]);
   sw(s.zones);
+  if (s.leads) sw(s.leads);
   for (const u of s.units) u.zone = swz(u.zone);
   for (const m of s.marks) if (m.zone !== undefined) m.zone = swz(m.zone);
   for (const sd of s.sides) if (sd.flags) for (const k of Object.keys(sd.flags)) sd.flags[k] = swz(sd.flags[k]);
@@ -1287,12 +1349,17 @@ const BORROW_WHO: [string, string][] = [
   ['foe_all', 'delle carte avversarie in gioco'],
   ['all_here', 'di tutte le altre carte qui'],
 ];
+/** «Chiude un rione», «l'ultimo turno per giocare in un rione»: dove. */
+const CLOSE_WHERE: [string, string][] = [['here', 'qui'], ['neighbors', 'nei rioni vicini'], ['others', 'negli altri rioni'], ...atOpts(AT_ALL)];
 /** «Segna un rione»: quale. */
 const FLAG_WHICH: [string, string][] = [
   ['empty', 'un rione a caso dove non hai carte'],
   ['here', 'questo rione'],
   ['losing', 'un rione a caso dove stai perdendo'],
   ['random', 'un rione a caso'],
+  ['pickz', 'un rione a tua scelta'],
+  ['center', 'il rione centrale'],
+  ['winning', 'un rione a caso dove stai vincendo'],
 ];
 /** «Elimina»: i gruppi su cui vale «fino a un Costo totale di N». */
 const ELIM_GROUPS = ['foe_all_here', 'own_all_here', 'all_here', 'foe_all', 'all_any', 'foe_all_others', 'own_all_others'];
@@ -1388,12 +1455,12 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'give',
     moment: 'arrive',
     label: `Dà ${W.pres}`,
-    params: [en('target', 'A chi', [...TARGETS_OWN, ...targetOpts([...T_FOE_ONE, ...T_FOE_GROUP]), ...targetOpts(['all_here', 'all_any'])], 'self'), int('amount', 'Quanto', 1, 6, 2), COND()],
-    text: (p) => `${condPrefix(str(p, 'cond'))}+${num(p, 'amount')} ${W.pres} ${a_(TL(p.target))}.`,
+    params: [en('target', 'A chi', [...TARGETS_OWN, ...targetOpts([...T_FOE_ONE, ...T_FOE_GROUP]), ...targetOpts(['all_here', 'all_any'])], 'self'), int('amount', 'Quanto', 1, 6, 2), KEEP(), COND()],
+    text: (p) => `${keepPrefix(p)}+${num(p, 'amount')} ${W.pres} ${a_(TL(p.target))}.`,
     act: (p) => (g, self, ev) => {
-      if (!cond(g, self, str(p, 'cond'))) return;
+      if (!isWhile(p) && !cond(g, self, str(p, 'cond'))) return;
       const n = num(p, 'amount');
-      forTargets(g, self, str(p, 'target'), ev, (g, s, t) => changePresence(g, t, n, s.side), `+${n} ${W.pres} a quale carta?`);
+      forTargets(g, self, str(p, 'target'), ev, (g, s, t) => givePresence(p, g, s, t, n), `+${n} ${W.pres} a quale carta?`);
     },
   },
   {
@@ -1438,14 +1505,15 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         ...en('how', 'Come', o([['each', 'N a ognuna'], ['spread', 'N in tutto, un punto alla volta a carte a caso']])),
         showIf: (p) => /^(le|tutte) /.test(TL(p.target)),
       },
+      KEEP(),
       COND(),
     ],
     text: (p) =>
       str(p, 'how') === 'spread' && /^(le|tutte) /.test(TL(p.target))
-        ? `${condPrefix(str(p, 'cond'))}−${num(p, 'amount')} ${W.pres} in tutto, un punto alla volta a una carta a caso fra ${TL(p.target)}.`
-        : `${condPrefix(str(p, 'cond'))}−${num(p, 'amount')} ${W.pres} ${a_(TL(p.target))}.`,
+        ? `${keepPrefix(p)}−${num(p, 'amount')} ${W.pres} in tutto, un punto alla volta a una carta a caso fra ${TL(p.target)}.`
+        : `${keepPrefix(p)}−${num(p, 'amount')} ${W.pres} ${a_(TL(p.target))}.`,
     act: (p) => (g, self, ev) => {
-      if (!cond(g, self, str(p, 'cond'))) return;
+      if (!isWhile(p) && !cond(g, self, str(p, 'cond'))) return;
       const n = num(p, 'amount');
       if (str(p, 'how') === 'spread' && /^(le|tutte) /.test(TL(p.target))) {
         const list = selectTargets(g, self, str(p, 'target'), ev);
@@ -1455,11 +1523,11 @@ const ACTION_TEMPLATES: TemplateDef[] = [
             list.filter((u) => g.s.units.includes(u)),
           );
           if (!t) break;
-          changePresence(g, t, -1, self.side);
+          givePresence(p, g, self, t, -1);
         }
         return;
       }
-      forTargets(g, self, str(p, 'target'), ev, (g, s, t) => changePresence(g, t, -n, s.side), `−${n} ${W.pres} a quale carta?`);
+      forTargets(g, self, str(p, 'target'), ev, (g, s, t) => givePresence(p, g, s, t, -n), `−${n} ${W.pres} a quale carta?`);
     },
   },
   {
@@ -1486,13 +1554,13 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     text: (p) => {
       const lim = (num(p, 'maxPres') > 0 ? ` con ${num(p, 'maxPres')} ${W.pres} o meno` : '') + (str(p, 'weaker') === 'yes' ? ` con meno ${W.pres} di questa` : '');
       const head = condPrefix(str(p, 'cond')) ? 'elimina' : 'Elimina';
-      const cb = ELIM_GROUPS.includes(str(p, 'target')) ? num(p, 'cb') : 0;
+      const cb = ELIM_GROUPS.includes(bareTarget(str(p, 'target'))) ? num(p, 'cb') : 0;
       if (cb > 0) return `${condPrefix(str(p, 'cond'))}${head} carte a caso fra ${TL(p.target)}${lim}, fino a un Costo totale di ${cb}.`;
       return `${condPrefix(str(p, 'cond'))}${head} ${TL(p.target)}${lim}.`;
     },
     act: (p) => (g, self, ev) => {
       if (!cond(g, self, str(p, 'cond'))) return;
-      const cb = ELIM_GROUPS.includes(str(p, 'target')) ? num(p, 'cb') : 0;
+      const cb = ELIM_GROUPS.includes(bareTarget(str(p, 'target'))) ? num(p, 'cb') : 0;
       if (cb > 0) {
         // A caso fra le carte del gruppo, finché il Costo totale non supera il limite.
         const list = selectTargets(g, self, str(p, 'target'), ev, elimFilter(p, self));
@@ -2109,13 +2177,13 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: 'Chiude un rione nel prossimo turno',
     params: [
-      en('zone', 'Dove', o([['here', 'qui'], ['neighbors', 'nei rioni vicini'], ['others', 'negli altri rioni']])),
+      en('zone', 'Dove', o(CLOSE_WHERE)),
       en('who', 'A chi', o([['foe', "all'avversario"], ['all', 'a tutti']])),
       int('maxCost', 'Solo fino al Costo (0 = tutte)', 0, 9, 0),
     ],
     text: (p) => {
       const who = str(p, 'who') === 'foe' ? "l'avversario non può" : 'nessuno può';
-      const where = { here: 'qui', neighbors: 'nei rioni vicini', others: 'negli altri rioni' }[str(p, 'zone')];
+      const where = Object.fromEntries(CLOSE_WHERE)[str(p, 'zone')];
       const lim = num(p, 'maxCost') > 0 ? ` con Costo ${num(p, 'maxCost')} o meno` : '';
       return `Nel prossimo turno ${who} giocare carte${lim} ${where}.`;
     },
@@ -2138,12 +2206,12 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     moment: 'arrive',
     label: "Il prossimo turno è l'ultimo per giocare in un rione",
     params: [
-      en('zone', 'Dove', o([['here', 'qui'], ['neighbors', 'nei rioni vicini'], ['others', 'negli altri rioni']])),
+      en('zone', 'Dove', o(CLOSE_WHERE)),
       en('who', 'A chi', o([['all', 'a tutti'], ['foe', "all'avversario"]])),
     ],
     text: (p) => {
       const who = str(p, 'who') === 'foe' ? "l'avversario può" : 'si possono';
-      const where = { here: 'qui', neighbors: 'nei rioni vicini', others: 'negli altri rioni' }[str(p, 'zone')];
+      const where = Object.fromEntries(CLOSE_WHERE)[str(p, 'zone')];
       return `Il prossimo turno è l'ultimo in cui ${who} giocare carte ${where}.`;
     },
     act: (p) => (g, self) => {
@@ -2274,16 +2342,22 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     id: 'destroy_zone',
     moment: 'arrive',
     label: 'Distrugge questo rione o gli altri',
-    params: [en('which', 'Quali', o([['here', 'questo rione'], ['others', 'gli altri rioni']])), COND()],
+    params: [
+      en('which', 'Quali', o([['here', 'questo rione'], ['others', 'gli altri rioni'], ['center', 'il rione centrale'], ['pickz', 'un rione a tua scelta'], ['losing', 'un rione dove stai perdendo'], ['other', 'un altro rione a caso'], ['ev_zone', 'il rione di quella carta']])),
+      COND(),
+    ],
     text: (p) => {
       const pre = condPrefix(str(p, 'cond'));
       const v = pre ? 'distrugge' : 'Distrugge';
       if (str(p, 'which') === 'others')
         return `${pre}${v} gli altri rioni: tutte le carte lì vengono eliminate, anche quelle protette. Quei rioni non saranno di nessuno.`;
+      const one = { center: 'il rione centrale', pickz: 'un rione a tua scelta', losing: 'un rione dove stai perdendo', other: 'un altro rione a caso', ev_zone: 'il rione di quella carta' }[str(p, 'which')];
+      if (one) return `${pre}${v} ${one}: tutte le carte lì vengono eliminate, anche quelle protette. Quel rione non sarà di nessuno.`;
       return `${pre}${v} questo rione: tutte le carte qui vengono eliminate, anche quelle protette e anche questa. Il rione non sarà di nessuno.`;
     },
     act: (p) => (g, self) => {
       if (!cond(g, self, str(p, 'cond'))) return;
+      if (/^z\d$/.test(str(p, 'which'))) return void destroyZone(g, Number(str(p, 'which')[1]));
       if (str(p, 'which') !== 'others') return void destroyZone(g, self.zone);
       if (self.zone < 0) return;
       for (const z of [0, 1, 2]) if (z !== self.zone && !g.s.zones[z].destroyed) destroyZone(g, z);
@@ -2295,14 +2369,14 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     label: 'Ferma il totale di un rione',
     params: [
       en('who', 'Di chi', o([['mine', 'il tuo'], ['foe', "quello dell'avversario"], ['both', 'di tutti e due']])),
-      en('where', 'Dove', o([['here', 'questo rione'], ['others', 'gli altri rioni'], ['all', 'ogni rione']])),
+      en('where', 'Dove', o([['here', 'questo rione'], ['others', 'gli altri rioni'], ['all', 'ogni rione'], ...atOpts(AT_ALL)])),
       COND(),
     ],
     text: (p) => {
       const pre = condPrefix(str(p, 'cond'));
       const who = str(p, 'who');
-      const where = { here: 'in questo rione', others: 'negli altri rioni', all: 'in ogni rione' }[str(p, 'where')] ?? 'in questo rione';
-      const many = who === 'both' || str(p, 'where') !== 'here';
+      const where = { here: 'in questo rione', others: 'negli altri rioni', all: 'in ogni rione' }[str(p, 'where')] ?? AT_TEXT[str(p, 'where')] ?? 'in questo rione';
+      const many = who === 'both' || ['others', 'all'].includes(str(p, 'where'));
       const subj =
         who === 'both'
           ? `i totali di tutti e due i giocatori ${where}`
@@ -2317,7 +2391,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       if (!cond(g, self, str(p, 'cond'))) return;
       const where = str(p, 'where');
       if (where === 'here' && self.zone < 0) return;
-      const zones = where === 'here' ? [self.zone] : [0, 1, 2].filter((z) => z < g.s.zones.length && (where === 'all' || z !== self.zone));
+      const zones = /^z\d$/.test(where) ? [Number(where[1])] : where === 'here' ? [self.zone] : [0, 1, 2].filter((z) => z < g.s.zones.length && (where === 'all' || z !== self.zone));
       const who = str(p, 'who');
       const sides: Side[] = who === 'both' ? [self.side, other(self.side)] : [who === 'foe' ? other(self.side) : self.side];
       for (const z of zones) for (const sd of sides) freezeTotal(g, z, sd, self);
@@ -2524,6 +2598,8 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       let pool = zs;
       // Una carta in mano o nel mazzo non ha un rione: «questo rione» diventa un rione a caso.
       if (w === 'here' && self.zone >= 0) pool = [self.zone];
+      else if (/^z\d$/.test(w)) pool = zs.filter((z) => z === Number(w[1]));
+      else if (w === 'center' || w === 'winning') pool = atZones(g, self, w);
       else if (w === 'empty') pool = zs.filter((z) => !g.s.units.some((u) => u.side === side && u.zone === z));
       else if (w === 'losing') {
         const b = computeBoard(g);
@@ -3689,7 +3765,9 @@ const HAND_CONDS = [
 ];
 
 /** Le condizioni per giocare una carta: quelle della partita (non del suo posto). */
-const PLAY_CONDS = CONDITIONS.filter((c) => c.v === 'always' || HAND_CONDS.includes(c.v) || c.v.startsWith('only_turn_'));
+/** «Nel turno N», «fino al turno N», «dal turno N in poi». */
+const isTurnCond = (v: string) => /^(only|upto|from)_turn_/.test(v);
+const PLAY_CONDS = CONDITIONS.filter((c) => c.v === 'always' || HAND_CONDS.includes(c.v) || isTurnCond(c.v));
 
 /** In quale rione si può giocare: per numero, o «non in quel rione». */
 const PLAY_ZONES: [string, string][] = [
@@ -3841,7 +3919,7 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       en(
         'cond',
         'Condizione',
-        CONDITIONS.filter((c) => HAND_CONDS.includes(c.v) || c.v.startsWith('only_turn_')),
+        CONDITIONS.filter((c) => HAND_CONDS.includes(c.v) || isTurnCond(c.v)),
       ),
     ],
     text: (p) => (str(p, 'how') === 'less' ? `Costa ${num(p, 'cost')} in meno ${condLabel(str(p, 'cond'))}.` : `Costa ${num(p, 'cost')} ${condLabel(str(p, 'cond'))}.`),
@@ -5118,6 +5196,10 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
             ['zone0', 'del primo rione (quello a sinistra)'],
             ['zone1', 'del rione centrale'],
             ['zone2', 'del terzo rione (quello a destra)'],
+            ['pickz', 'di un rione a tua scelta'],
+            ['losing', 'di un rione dove stai perdendo'],
+            ['winning', 'di un rione dove stai vincendo'],
+            ['ev_zone', 'del rione di quella carta'],
           ]),
         ),
         showIf: (p) => str(p, 'mode') !== 'copy',
@@ -5127,7 +5209,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     text: (p) => {
       const pre = condPrefix(str(p, 'cond'));
       const cap = (x: string) => (pre ? x : x.charAt(0).toUpperCase() + x.slice(1));
-      const wh = { here: 'di questo rione', zone0: 'del primo rione', zone1: 'del rione centrale', zone2: 'del terzo rione' }[str(p, 'where')] ?? 'di un altro rione a caso';
+      const wh = { here: 'di questo rione', zone0: 'del primo rione', zone1: 'del rione centrale', zone2: 'del terzo rione', pickz: 'di un rione a tua scelta', losing: 'di un rione dove stai perdendo', winning: 'di un rione dove stai vincendo', ev_zone: 'del rione di quella carta' }[str(p, 'where')] ?? 'di un altro rione a caso';
       switch (str(p, 'mode')) {
         case 'swap':
           return pre + cap(`scambia l'${W.threat} ${wh} con quello di un altro rione.`);
@@ -5166,7 +5248,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         return;
       }
       const where = str(p, 'where');
-      const z = where === 'here' ? self.zone : where.startsWith('zone') ? Number(where.slice(4)) : atRandom(g, alive.filter((x) => x !== self.zone));
+      const z = where === 'here' ? self.zone : /^z(one)?\d$/.test(where) ? Number(where.slice(-1)) : atRandom(g, alive.filter((x) => x !== self.zone));
       if (z === undefined || z < 0 || s.zones[z].destroyed) return;
       if (mode === 'pick') {
         const nt = g.db.threats.find((t) => t.id === str(p, 'tid'));
@@ -5560,18 +5642,18 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
     params: [
       int('n', 'Quante carte', 1, 6, 4),
       int('amount', 'N', 1, 4, 1),
-      en('where', 'Dove', o([['any', 'in gioco, ovunque'], ['here', 'qui']])),
+      en('where', 'Dove', o([['any', 'in gioco, ovunque'], ['here', 'qui'], ...atOpts(AT_ALL)])),
     ],
     text: (p) => {
       const n = num(p, 'n');
       const a = num(p, 'amount');
-      const where = str(p, 'where') === 'here' ? ' qui' : ' in gioco';
+      const where = str(p, 'where') === 'here' ? ' qui' : ` ${AT_TEXT[str(p, 'where')] ?? 'in gioco'}`;
       const what = n === 1 ? `un'altra carta a caso${where}` : `${n} altre carte a caso${where}, tue o avversarie`;
       return `Giudica ${what}: +${a} ${W.pres} a ${n === 1 ? 'quella carta se è tua' : 'quelle tue'}, −${a} ${W.pres} a ${n === 1 ? 'quella carta se è avversaria' : 'quelle avversarie'}.`;
     },
     act: (p) => (g, self) => {
-      const here = str(p, 'where') === 'here';
-      const pool = visible(g).filter((u) => u !== self && (!here || u.zone === self.zone));
+      const w = str(p, 'where');
+      const pool = visible(g).filter((u) => u !== self && (w === 'any' || inScope(self, u.zone, w)));
       const a = num(p, 'amount');
       for (let k = 0; k < num(p, 'n') && pool.length; k++) {
         const t = pool.splice(randInt(g, pool.length), 1)[0];
@@ -5745,7 +5827,7 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
       const t = TL(p.target);
       const pl = /^(le|tutte|i|gli) /.test(t);
       // «Tutte le altre carte qui»: anche quelle avversarie, e ognuno sposta le sue.
-      const both = String(p.target).split('|')[0] === 'all_here';
+      const both = bareTarget(String(p.target)) === 'all_here';
       const can = both ? 'ogni giocatore può spostare le sue' : pl ? 'puoi spostarle tu' : 'puoi spostarla tu';
       const mb = num(p, 'mb') > 0 ? ` La prima volta che si sposta${pl ? ', ognuna' : ''} ottiene +${num(p, 'mb')} ${W.pres}.` : '';
       if (str(p, 'dur') !== 'perm') return `Nel prossimo turno ${t} ${pl ? 'sono Spostabili' : 'è Spostabile'}: ${can} in un altro rione.${mb}`;
@@ -5755,7 +5837,7 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
     act: (p) => (g, self, ev) => {
       const next = str(p, 'dur') !== 'perm';
       const mode = next ? 'once' : str(p, 'mode');
-      const both = str(p, 'target').split('|')[0] === 'all_here';
+      const both = bareTarget(str(p, 'target')) === 'all_here';
       forTargets(
         g,
         self,
@@ -5806,13 +5888,14 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
     id: 'move_window',
     moment: 'arrive',
     label: 'Apre un rione agli spostamenti nel prossimo turno',
-    params: [en('who', 'Di chi', o([['own', 'le tue carte'], ['both', 'le carte di tutti e due']]))],
+    params: [en('who', 'Di chi', o([['own', 'le tue carte'], ['both', 'le carte di tutti e due']])), en('where', 'Verso quale rione', o([['here', 'qui'], ...atOpts(AT_ALL)]))],
     text: (p) =>
-      str(p, 'who') === 'both'
+      (str(p, 'who') === 'both'
         ? 'Nel prossimo turno ogni giocatore può spostare qui una o più carte sue dagli altri rioni, come se fossero Spostabili.'
-        : 'Nel prossimo turno puoi spostare qui una o più tue carte dagli altri rioni, come se fossero Spostabili.',
+        : 'Nel prossimo turno puoi spostare qui una o più tue carte dagli altri rioni, come se fossero Spostabili.'
+      ).replace(' qui ', ` ${AT_TEXT[str(p, 'where')] ?? 'qui'} `),
     act: (p) => (g, self) =>
-      addMark(g, { kind: 'move_into', side: str(p, 'who') === 'both' ? null : self.side, zone: self.zone, from: g.s.turn + 1, until: g.s.turn + 1 }),
+      addMark(g, { kind: 'move_into', side: str(p, 'who') === 'both' ? null : self.side, zone: /^z\d$/.test(str(p, 'where')) ? Number(str(p, 'where')[1]) : self.zone, from: g.s.turn + 1, until: g.s.turn + 1 }),
   },
   {
     id: 'gs_effect',
@@ -6507,7 +6590,7 @@ const X_CONDS = CONDITIONS.filter(
   (c) =>
     c.v === 'always' ||
     HAND_CONDS.includes(c.v) ||
-    c.v.startsWith('only_turn_') ||
+    isTurnCond(c.v) ||
     ['leftover', 'foe_leftover', 'spent_all', 'played_alone', 'played_2', 'played_3', 'event_turn', 'created_turn', 'herald_win'].includes(c.v),
 );
 
@@ -7350,18 +7433,18 @@ const NEW_TEMPLATES: TemplateDef[] = [
     label: 'Elimina una carta non ancora svelata',
     params: [
       en('side', 'Di chi', o([['foe', "dell'avversario"], ['any', 'di chiunque'], ['own', 'tua']]), 'foe'),
-      en('where', 'Dove', o([['here', 'qui'], ['any', 'ovunque']])),
+      en('where', 'Dove', o([['here', 'qui'], ['any', 'ovunque'], ...atOpts(AT_ALL)])),
     ],
     text: (p) => {
       const who = ({ foe: 'una carta avversaria', own: 'una tua carta' } as Record<string, string>)[str(p, 'side')] ?? 'una carta';
-      return `Elimina ${who} a caso non ancora svelata${str(p, 'where') === 'here' ? ' qui' : ''}${str(p, 'side') === 'any' ? ' (tua o avversaria)' : ''}: non entra in gioco.`;
+      return `Elimina ${who} a caso non ancora svelata${str(p, 'where') === 'here' ? ' qui' : AT_TEXT[str(p, 'where')] ? ` ${AT_TEXT[str(p, 'where')]}` : ''}${str(p, 'side') === 'any' ? ' (tua o avversaria)' : ''}: non entra in gioco.`;
     },
     act: (p) => (g, self) => {
       const list: { side: Side; i: number }[] = [];
       for (const side of [0, 1] as Side[]) {
         if (str(p, 'side') !== 'any' && (str(p, 'side') === 'own') !== (side === self.side)) continue;
         g.rt.pending?.[side].forEach((x, i) => {
-          if ((str(p, 'where') !== 'here' || x.zone === self.zone) && !g.db.untouchable?.has(x.hc.code)) list.push({ side, i });
+          if ((str(p, 'where') === 'any' || inScope(self, x.zone, str(p, 'where'))) && !g.db.untouchable?.has(x.hc.code)) list.push({ side, i });
         });
       }
       const t = atRandom(g, list);
@@ -7926,24 +8009,89 @@ function withAmountOf(t: TemplateDef) {
 /** I modelli che possono colpire N carte diverse («Quante carte»): il loro testo regge anche il plurale. */
 const COUNT_TEMPLATES = ['give', 'take', 'eliminate', 'exile', 'move_foe', 'bounce', 'steal', 'move_own', 'return_board', 'repeat_arrive'];
 
+/**
+ * Le azioni su un rione intero (o che mettono carte in un rione): quale parametro dice dove, e che cosa si chiede se è
+ * «a tua scelta». Il rione trovato arriva all'azione come «z0», «z1» o «z2».
+ */
+export const ZONE_KEY: Record<string, { key: string; ask: string; free?: (p: P, side: Side) => Side[] }> = {
+  no_play: { key: 'zone', ask: 'quale rione chiudere?' },
+  last_play: { key: 'zone', ask: 'quale rione chiudere dopo il prossimo turno?' },
+  destroy_zone: { key: 'which', ask: 'quale rione distruggere?' },
+  freeze_total: { key: 'where', ask: 'il totale di quale rione fermare?' },
+  mark_zone: { key: 'which', ask: 'quale rione segnare?' },
+  threat_change: { key: 'where', ask: `l'${W.threat} di quale rione cambiare?` },
+  judge: { key: 'where', ask: 'in quale rione?' },
+  kill_pending: { key: 'where', ask: 'in quale rione?' },
+  move_window: { key: 'where', ask: 'verso quale rione?' },
+  tokens: { key: 'where', ask: `dove mettere le ${W.tokens}?`, free: (p, side) => (str(p, 'side') === 'both' ? [0, 1] : [str(p, 'side') === 'foe' ? other(side) : side]) },
+  summon: { key: 'where', ask: 'in quale rione?', free: (p, side) => [str(p, 'side') === 'foe' ? other(side) : side] },
+  revive: { key: 'where', ask: 'in quale rione?', free: (_p, side) => [side] },
+  put_from: { key: 'where', ask: 'in quale rione?', free: (_p, side) => [side] },
+  self_revive: { key: 'where', ask: 'in quale rione?', free: (_p, side) => [side] },
+};
+function withZoneKey(t: TemplateDef) {
+  const zk = ZONE_KEY[t.id];
+  if (!zk || !t.act) return;
+  const act = t.act;
+  t.act = (p) => {
+    const k = str(p, zk.key);
+    // Chi mette carte trova da sé i rioni con un posto libero: qui serve solo la scelta.
+    if (!AT_TEXT[k] || (zk.free && k !== 'pickz') || (t.id === 'mark_zone' && k !== 'pickz') || (t.id === 'threat_change' && k === 'other')) return act(p);
+    return (g, self, ev) => {
+      // Se la condizione non è vera non si chiede niente.
+      if (p.cond !== undefined && !cond(g, self, str(p, 'cond'))) return;
+      const ok = (z: number) => !zk.free || zk.free(p, self.side).some((sd) => freeSlots(g, sd, z) > 0);
+      atZone(g, self, k, ev, zk.ask, ok, (g2, s2, z) => act({ ...p, [zk.key]: `z${z}` })(g2, s2, ev));
+    };
+  };
+}
+
+/** Le azioni che spostano: «la carta avversaria più forte che è nel rione centrale», per non confondere da dove e verso dove. */
+const MOVERS = ['move_foe', 'move_own'];
+/** I bersagli «qui» che si possono cercare anche in un altro rione («In quale rione»). Unirsi vale solo con le carte di qui. */
+const NO_TZ = ['fuse', 'fuse_into'];
+
 function enhance(t: TemplateDef) {
+  withZoneKey(t);
   withAmountOf(t);
   const ti = t.params.findIndex((d) => d.key === 'target');
   if (t.act && ti >= 0) {
     const counts = COUNT_TEMPLATES.includes(t.id);
+    const td = t.params[ti];
+    const elsewhere = !NO_TZ.includes(t.id) && (td.options ?? []).some((x) => isHere(x.v));
     t.params.splice(
       ti + 1,
       0,
+      ...(elsewhere
+        ? [{ ...en('tz', 'In quale rione', o([['here', 'qui'], ...atOpts(AT_ALL)]), 'here'), showIf: (p: P) => isHere(str(p, 'target')) && (!td.showIf || td.showIf(p)) }]
+        : []),
       // Su «questa carta» il filtro non conta: non si mostra.
       ...FILTER_PARAMS(true).map((d) => ({ ...d, showIf: (p: P) => str(p, 'target') !== 'self' && (!d.showIf || d.showIf(p)) })),
       ...(counts ? [{ ...int('tk', 'Quante carte', 1, 4, 1), showIf: (p: P) => COUNTABLE.includes(str(p, 'target')) }] : []),
     );
     // «Quante carte»: il bersaglio diventa «own_random_any#3».
     const tgt = (p: P) => (counts && num(p, 'tk') > 1 && COUNTABLE.includes(str(p, 'target')) ? `${str(p, 'target')}#${num(p, 'tk')}` : str(p, 'target'));
+    // «In quale rione»: «foe_weakest_here@center» nel testo, «foe_weakest_here@1» quando il rione è trovato.
+    const at = (p: P) => (elsewhere && isHere(str(p, 'target')) && !!AT_TEXT[str(p, 'tz')] ? str(p, 'tz') : '');
     const act = t.act;
     const text = t.text;
-    t.act = (p) => act({ ...p, target: withFilter(tgt(p), str(p, 'tf'), num(p, 'tn')) });
-    t.text = (p) => insertFilter(text({ ...p, target: tgt(p) }), tgt(p), str(p, 'tf'), num(p, 'tn'));
+    t.act = (p) => {
+      const target = withFilter(tgt(p), str(p, 'tf'), num(p, 'tn'));
+      const k = at(p);
+      if (!k) return act({ ...p, target });
+      return (g, self, ev) => {
+        if (p.cond !== undefined && !isWhile(p) && !cond(g, self, str(p, 'cond'))) return;
+        const good = zonesWith(g, self, target, ev);
+        atZone(g, self, k, ev, 'in quale rione?', (z) => good.includes(z), (g2, s2, z) => act({ ...p, target: inZone(target, z) })(g2, s2, ev));
+      };
+    };
+    t.text = (p) => {
+      const k = at(p);
+      const target = k ? `${tgt(p)}@${k}` : tgt(p);
+      const s = insertFilter(text({ ...p, target }), target, str(p, 'tf'), num(p, 'tn'));
+      if (!k || !MOVERS.includes(t.id)) return s;
+      return s.replace(AT_TEXT[k], `${/^(le|tutte|i|gli|\d+) /.test(TL(target)) ? 'che sono' : 'che è'} ${AT_TEXT[k]}`);
+    };
   }
   // «Ripeti per ogni…»: ogni azione senza un suo conteggio può ripetersi una volta per ogni …
   const hasTarget = ti >= 0;
@@ -8047,9 +8195,13 @@ for (const id of ['d_effect', 'd_action', 'dr_effect']) {
 
 /** La condizione di un effetto, con la seconda se c'è («a&b»). */
 export const condKey = (p: P) => {
-  const roll = (k: string) => (k === 'roll_in' ? `roll~${p.rmin ?? 5}~${p.rmax ?? 6}` : k);
-  const first = str(p, 'cond') === 'count_cmp' ? `cnt~${str(p, 'qk') || 'own_here'}~${str(p, 'qc') || 'ge'}~${num(p, 'qn')}` : roll(str(p, 'cond'));
-  return joinCond(first, p.cond2 === undefined ? undefined : roll(str(p, 'cond2')), str(p, 'cj') === 'or');
+  const one = (k: string, not: unknown) => {
+    const full = k === 'roll_in' ? `roll~${p.rmin ?? 5}~${p.rmax ?? 6}` : k;
+    return not === 'yes' && k && k !== 'always' ? `${NOT}${full}` : full;
+  };
+  const than = p.qw === undefined || p.qw === 'n' ? num(p, 'qn') : `@${str(p, 'qw')}`;
+  const first = str(p, 'cond') === 'count_cmp' ? `cnt~${str(p, 'qk') || 'own_here'}~${str(p, 'qc') || 'ge'}~${than}` : one(str(p, 'cond'), p.cnot);
+  return joinCond(first, p.cond2 === undefined ? undefined : one(str(p, 'cond2'), p.cnot2), str(p, 'cj') === 'or');
 };
 
 /**
@@ -8063,15 +8215,19 @@ function addSecondCond(t: TemplateDef) {
   const canBeAlways = first.options!.some((o) => o.v === 'always');
   const counted = first.options!.some((o) => o.v === 'count_cmp');
   const isCmp = (p: P) => str(p, 'cond') === 'count_cmp';
+  const isNot = (p: P) => p.cnot === 'yes' && str(p, 'cond') !== 'always' && !isCmp(p);
+  const notOpts = o([['no', 'è vera'], ['yes', 'non è vera (al contrario)']]);
   const isRoll = (p: P) => str(p, 'cond') === 'roll_in' || (str(p, 'cond') !== 'always' && p.cond2 !== undefined && str(p, 'cond2') === 'roll_in');
   t.params.splice(
     i + 1,
     0,
+    { ...en('cnot', 'Vale se la condizione', notOpts, 'no'), showIf: (p: P) => str(p, 'cond') !== 'always' && !isCmp(p) },
     ...(counted
       ? [
           { ...en('qk', 'Conteggio', CMP_COUNTS, 'own_here'), showIf: isCmp },
           { ...en('qc', 'Confronto', CMP_OPS, 'ge'), showIf: isCmp },
-          { ...int('qn', 'Numero', 0, 20, 2), showIf: isCmp },
+          { ...en('qw', 'Rispetto a', CMP_WITH, 'n'), showIf: isCmp },
+          { ...int('qn', 'Numero', 0, 20, 2), showIf: (p: P) => isCmp(p) && (p.qw === undefined || p.qw === 'n') },
         ]
       : []),
     {
@@ -8081,6 +8237,10 @@ function addSecondCond(t: TemplateDef) {
       options: [{ v: 'always', label: 'nessuna' }, ...first.options!.filter((o) => o.v !== 'always' && o.v !== 'count_cmp')],
       def: 'always',
       ...(canBeAlways ? { showIf: (p: P) => str(p, 'cond') !== 'always' } : {}),
+    },
+    {
+      ...en('cnot2', 'La seconda vale se', notOpts, 'no'),
+      showIf: (p: P) => (!canBeAlways || str(p, 'cond') !== 'always') && p.cond2 !== undefined && str(p, 'cond2') !== 'always',
     },
     {
       ...en('cj', 'Come si legano', o([['and', 'devono essere vere tutte e due'], ['or', 'basta che una sia vera (oppure)']]), 'and'),
@@ -8093,7 +8253,7 @@ function addSecondCond(t: TemplateDef) {
         ]
       : []),
   );
-  const merged = (p: P): P => ((str(p, 'cond2') === 'always' || p.cond2 === undefined) && !isCmp(p) && !isRoll(p) ? p : { ...p, cond: condKey(p) });
+  const merged = (p: P): P => ((str(p, 'cond2') === 'always' || p.cond2 === undefined) && !isCmp(p) && !isRoll(p) && !isNot(p) ? p : { ...p, cond: condKey(p) });
   const text = t.text;
   t.text = (p) => text(merged(p));
   if (t.act) {
@@ -8220,6 +8380,21 @@ export const TRIGGERS: Trigger[] = [
     test: (g, s, e) => (e.type === 'arrived' || e.type === 'moved' || e.type === 'side_changed') && !!e.unit && e.unit.side === s.side && e.unit.zone === s.zone && freeSlots(g, s.side, s.zone) <= 0,
   },
   {
+    v: 'foe_side_full',
+    label: 'Quando il lato avversario qui si riempie',
+    test: (g, s, e) => (e.type === 'arrived' || e.type === 'moved' || e.type === 'side_changed') && !!e.unit && e.unit.side !== s.side && e.unit.zone === s.zone && freeSlots(g, e.unit.side, s.zone) <= 0,
+  },
+  { v: 'lead_here', label: 'Quando passi in testa in questo rione', test: (_g, s, e) => e.type === 'lead' && e.side === s.side && e.zone === s.zone },
+  { v: 'unlead_here', label: 'Quando perdi il comando di questo rione', test: (_g, s, e) => e.type === 'lead' && e.was === s.side && e.zone === s.zone },
+  { v: 'lead_any', label: 'Quando passi in testa in un rione', test: (_g, s, e) => e.type === 'lead' && e.side === s.side },
+  { v: 'unlead_any', label: 'Quando perdi il comando di un rione', test: (_g, s, e) => e.type === 'lead' && e.was === s.side },
+  {
+    v: 'self_kills',
+    label: "Quando elimina un'altra carta",
+    test: (_g, s, e) => e.type === 'eliminated' && e.unit?.uid !== s.uid && e.src?.uid === s.uid,
+    filterable: true,
+  },
+  {
     v: 'own_hand_in',
     label: 'Quando una carta entra nella tua mano non dal tuo mazzo',
     test: (_g, s, e) => (e.type === 'hand_added' && e.side === s.side) || (e.type === 'returned' && !!e.unit?.code && e.unit.owner === s.side),
@@ -8228,6 +8403,12 @@ export const TRIGGERS: Trigger[] = [
     v: 'own_created_in',
     label: "Quando un'altra carta creata entra in gioco dalla tua parte",
     test: (_g, s, e) => (e.type === 'arrived' || e.type === 'side_changed') && !!e.unit && e.unit.uid !== s.uid && e.unit.side === s.side && (!e.unit.code || !!e.unit.data.created),
+    filterable: true,
+  },
+  {
+    v: 'foe_created_in',
+    label: "Quando una carta creata entra in gioco dalla parte dell'avversario",
+    test: (_g, s, e) => (e.type === 'arrived' || e.type === 'side_changed') && !!e.unit && e.unit.side !== s.side && (!e.unit.code || !!e.unit.data.created),
     filterable: true,
   },
   { v: 'own_play_else', label: "Quando giochi un'altra carta in un altro rione", test: (_g, s, e) => isPlay(e) && e.unit!.side === s.side && e.unit!.zone !== s.zone, filterable: true },
@@ -8252,6 +8433,10 @@ export const TRIGGERS: Trigger[] = [
   { v: 'self_shield', label: 'Quando il suo Scudo assorbe una perdita', test: (_g, s, e) => e.type === 'shielded' && e.unit?.uid === s.uid },
   { v: 'foe_activated', label: "Quando l'avversario usa l'«Attiva» di una carta", test: (_g, s, e) => e.type === 'activated' && e.side !== s.side, filterable: true },
 ];
+/** Gli inneschi a chi passa in testa in un rione (il motore lo controlla solo se una carta ne ha uno). */
+export const LEAD_TRIGGERS = ['lead_here', 'unlead_here', 'lead_any', 'unlead_any'];
+/** Gli inneschi che riguardano un rione, senza una carta: lì «nel rione di quella carta» si legge «in quel rione». */
+export const ZONE_TRIGGERS = [...LEAD_TRIGGERS, 'threat_revealed', 'threat_here'];
 /** Gli inneschi di un lancio: gli effetti possono usarne il risultato. */
 export const ROLL_TRIGGERS = ['own_roll', 'own_roll_6', 'own_roll_1', 'foe_roll'];
 
@@ -8282,6 +8467,8 @@ export const DRAW_ACTIONS = [...GS_ACTIONS, 'hand_cost', 'hand_boost', 'hand_to_
 /** I momenti in cui la carta non è in un rione: in mano, nel mazzo o appena scartata. */
 export const OFF_MOMENTS = ['draw', 'discard', 'hidden'];
 /** Le azioni che hanno bisogno di questa carta in gioco: mentre è in mano, nel mazzo o negli scarti non valgono. */
+/** Le azioni su un rione che da fuori valgono, ma solo con un rione che non dipende da dove si trova la carta. */
+export const OFF_ZONES = ['no_play', 'last_play', 'freeze_total', 'destroy_zone', 'move_window'];
 export const OFF_NEVER = ['copy_fx', 'fuse', 'fuse_into', 'fuse_deck', 'tag_draws', 'horde', 'self_to_hand', 'self_revive', 'move_self', 'gain_per', 'gain_ability', 'spread_pres', 'copy_pres', 'give_movable', 'brand', 'freeze_total', 'no_play', 'last_play', 'destroy_zone', 'zones_swap', 'move_window', 'rerun_prev'];
 
 export const ON_MOMENTS: { v: string; label: string; moment: MomentKey }[] = [

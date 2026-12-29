@@ -949,6 +949,24 @@ h4 {
   color: #bfe6ff;
 }
 
+/* Influenza «finché…»: a destra del numero, giallo mentre conta e spento quando la condizione non è vera. */
+.ucard .hold {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  z-index: 1;
+  transform: translateY(-50%);
+  font: 700 13px/14px var(--mono);
+  padding: 0 1px;
+  background: #22395a;
+  color: #9fb4cf;
+}
+
+.ucard .hold.on {
+  background: #4a3a10;
+  color: #ffe08a;
+}
+
 /* Il compito di una carta esiliata a inizio partita: sotto il numero del mazzo, senza allargare la riga. */
 .deck-col {
   display: flex;
@@ -2266,6 +2284,58 @@ h4 {
   align-items: flex-end;
 }
 
+/* EDITOR: «Prova» e la situazione da cui comincia, attaccati. */
+.split {
+  display: inline-flex;
+}
+.split .btn:first-child {
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.split .btn:last-child {
+  margin-left: -1px;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding-inline: 9px;
+}
+.split .btn.on {
+  color: var(--ink);
+  background: var(--gold);
+}
+.scene {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 14px;
+}
+.scene-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.scene-zone h4 {
+  margin: 0;
+}
+.scene-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+/* Il pezzo di testo trovato dalla ricerca. */
+.ed-hit {
+  color: var(--gold);
+}
+
+/* Le voci che adesso non valgono: si leggono, ma non si scelgono. */
+.pick-item.off {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.pick-why {
+  margin: 8px 0 4px;
+  color: var(--gold);
+}
+
 /* In alto, accanto al bot: questa partita è una prova dell'EDITOR. */
 .trial {
   padding: 0 6px;
@@ -2519,6 +2589,16 @@ body:has(.savebar) .toast {
 
   .savebar-btns .btn {
     flex: 1;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+
+  /* «Prova» e ⚙ insieme sono larghi come gli altri due, e ⚙ prende solo il suo posto. */
+  .savebar-btns .split {
+    flex: 1.35;
+  }
+  .savebar-btns .split .btn:last-child {
+    flex: 0 0 38px;
   }
 }
 
