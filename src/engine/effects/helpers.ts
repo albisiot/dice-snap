@@ -15,7 +15,9 @@ import {
   isUntouchable,
   seenBy,
   handUntouchable,
+  hasTalent,
   lineNeighbor,
+  marginIn,
   neighbors,
   objDone,
   other,
@@ -23,10 +25,11 @@ import {
   randInt,
   unitFamily,
   unitsIn,
+  zoneRules,
   type BoardInfo,
 } from '../core';
-import { ABILITIES, type Ability, type Ev, type G, type Side, type Unit } from '../types';
-import { ABILITY_NAMES, W } from '../theme';
+import { ABILITIES, FAMILIES, type Ability, type Ev, type Faction, type G, type Rarity, type Side, type Unit } from '../types';
+import { ABILITY_NAMES, FACTION_NAMES, FAMILY_NAMES, RARITY_NAMES, W } from '../theme';
 
 export type P = Record<string, number | string>;
 export const num = (p: P, k: string) => Number(p[k] ?? 0);
@@ -217,7 +220,7 @@ function candidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
   const board = computeBoard(g);
   const pres = (x: Unit) => board.pres.get(x.uid) ?? 0;
   const out = list.filter((u) => unitPasses(g, u, kind, Number(n), pres, self));
-  return kind === 'top_pres' ? topOnly(out, pres) : kind === 'low_pres' ? topOnly(out, (u) => -pres(u)) : out;
+  return hasFilter(kind, ['top_pres']) ? topOnly(out, pres) : hasFilter(kind, ['low_pres']) ? topOnly(out, (u) => -pres(u)) : out;
 }
 
 /** «con l'Influenza più alta»: solo le carte che hanno il valore più alto del gruppo (anche a pari merito). */
@@ -550,6 +553,7 @@ export function forTargets(
 
 // ---------- Filtri sui bersagli e sulle carte degli inneschi ----------
 
+const RARITIES: Rarity[] = [1, 2, 3, 4, 5];
 export const TARGET_FILTERS: Opt[] = [
   { v: 'none', label: 'nessun filtro' },
   { v: 'cost_le', label: 'con Costo N o meno' },
@@ -586,11 +590,63 @@ export const TARGET_FILTERS: Opt[] = [
   { v: 'named', label: 'con il nome di una carta precisa (scegli sotto)' },
   { v: 'not_named', label: 'con un nome diverso da una carta precisa (scegli sotto)' },
   { v: 'team_of', label: 'della squadra di una carta precisa (scegli sotto)' },
+  { v: 'shielded', label: 'con uno Scudo' },
+  // Quello che la carta è: banda, famiglia, rarità, talenti (le pedine non ne hanno).
+  ...(Object.keys(FACTION_NAMES) as Faction[]).map((f) => ({ v: `band_${f}`, label: `della banda dei ${FACTION_NAMES[f]}` })),
+  ...FAMILIES.map((f) => ({ v: `fam_${f}`, label: `della famiglia ${FAMILY_NAMES[f]}` })),
+  ...RARITIES.map((r) => ({ v: `rar_${r}`, label: `di rarità ${RARITY_NAMES[r]}` })),
+  ...ABILITIES.map((a) => ({ v: `tal_${a}`, label: `con il talento ${ABILITY_NAMES[a]}` })),
 ];
 /** «prima», «seconda»…: l'ordinale femminile di N. */
 export const ordinalF = (n: number): string => ['prima', 'seconda', 'terza', 'quarta', 'quinta', 'sesta', 'settima', 'ottava'][n - 1] ?? `${n}ª`;
 /** I filtri che usano il numero N. */
 export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'cost_pair', 'pres_le', 'pres_ge', 'play_nth'];
+/**
+ * Due filtri insieme: nel motore diventano uno solo, «cost_le+arrive=0» (il secondo con il suo N dopo «=»; quello del
+ * primo resta a parte). Chi controlla un filtro li prova uno per uno.
+ */
+export function joinFilters(a: string, b: string | undefined, n2: number): string {
+  if (!b || b === 'none') return a;
+  return !a || a === 'none' ? a : `${a}+${b}=${n2}`;
+}
+/** I filtri che compongono la chiave, ognuno con il suo N. */
+export function filterParts(kind: string, n: number): [string, number][] {
+  if (!kind.includes('+')) return [[kind, n]];
+  const i = kind.indexOf('+');
+  const [b, m] = kind.slice(i + 1).split('=');
+  return [
+    [kind.slice(0, i), n],
+    [b, Number(m) || 0],
+  ];
+}
+/** La carta passa tutti i filtri della chiave? */
+export const allFilters = (kind: string, n: number, test: (k: string, n: number) => boolean): boolean =>
+  kind.includes('+') ? filterParts(kind, n).every(([k, m]) => test(k, m)) : test(kind, n);
+/** La chiave contiene uno di questi filtri? */
+export const hasFilter = (kind: string, list: readonly string[]): boolean => filterParts(kind, 0).some(([k]) => list.includes(k));
+/** «della stessa banda di questa carta» → «dei Custodi»: per le carte fuori dal tabellone, che non hanno «questa carta» accanto. */
+export function bindSelf(g: G, kind: string, code: string | null | undefined): string {
+  if (!kind.includes('_self')) return kind;
+  const c = code ? g.db.cards[code] : undefined;
+  return kind.replace('same_band_self', c ? `band_${c.faction}` : 'never').replace('same_fam_self', c ? `fam_${c.family}` : 'never');
+}
+/** Banda, famiglia, rarità e talento di una carta: undefined se il filtro è un altro. */
+function byIdentity(g: G, code: string | undefined, kind: string, u?: Unit): boolean | undefined {
+  const m = /^(band|fam|rar|tal)_(\w+)$/.exec(kind);
+  if (!m) return undefined;
+  const c = code ? g.db.cards[code] : undefined;
+  if (!c) return false;
+  switch (m[1]) {
+    case 'band':
+      return c.faction === m[2];
+    case 'fam':
+      return c.family === m[2];
+    case 'rar':
+      return c.rarity === Number(m[2]);
+  }
+  // In gioco contano anche i talenti dati o tolti dagli effetti.
+  return u ? hasTalent(g, u, m[2] as Ability) : c.talents.includes(m[2] as Ability);
+}
 /** I filtri che indicano una carta precisa: nel motore diventano «named@C01», «not_named@C01», «team_of@C01». */
 export const CARD_FILTERS = ['named', 'not_named', 'team_of'];
 /** Il nome di una carta nei testi («Roccia»): lo imposta templates.ts, che conosce anche le carte create. */
@@ -626,6 +682,8 @@ const isQuick = (g: G, code: string | null | undefined): boolean =>
 export const SELF_FILTERS: Opt[] = [
   { v: 'weaker_self', label: `con meno ${W.pres} di questa carta` },
   { v: 'stronger_self', label: `con più ${W.pres} di questa carta` },
+  { v: 'same_band_self', label: 'della stessa banda di questa carta' },
+  { v: 'same_fam_self', label: 'della stessa famiglia di questa carta' },
 ];
 /** I filtri dei bersagli: anche «con l'Influenza più alta» del gruppo (a pari merito tutte). */
 export const TARGET_FILTERS_REL: Opt[] = [...TARGET_FILTERS, ...SELF_FILTERS, { v: 'top_pres', label: `con l'${W.pres} più alta (anche a pari merito)` }, { v: 'low_pres', label: `con l'${W.pres} più bassa (anche a pari merito)` }];
@@ -634,6 +692,10 @@ export const EVENT_FILTERS: Opt[] = [...TARGET_FILTERS, ...SELF_FILTERS];
 
 /** Il filtro come complemento del bersaglio: «con Costo 3 o meno», «create da un effetto». */
 export function filterPhrase(kind: string, n: number, plural: boolean): string {
+  if (kind.includes('+')) {
+    const [a, b] = filterParts(kind, n).map(([k, m]) => filterPhrase(k, m, plural));
+    return `${a} e ${b}`;
+  }
   switch (kind) {
     case 'cost_le':
       return `con Costo ${n} o meno`;
@@ -679,6 +741,8 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return plural ? 'pagate meno del loro Costo scritto' : 'pagata meno del suo Costo scritto';
     case 'marked':
       return plural ? 'contrassegnate' : 'contrassegnata';
+    case 'shielded':
+      return 'con uno Scudo';
     case 'affine':
       return 'con affinità';
     case 'plain':
@@ -715,7 +779,12 @@ export function filterPhrase(kind: string, n: number, plural: boolean): string {
       return 'con un nome diverso da una carta precisa';
     case 'team_of':
       return 'della squadra di una carta precisa';
+    case 'same_band_self':
+      return 'della stessa banda di questa carta';
+    case 'same_fam_self':
+      return 'della stessa famiglia di questa carta';
   }
+  if (/^(band|fam|rar|tal)_/.test(kind)) return TARGET_FILTERS.find((f) => f.v === kind)?.label ?? '';
   const at = kind.indexOf('@');
   if (at > 0) {
     const ref = NAMES.of(kind.slice(at + 1));
@@ -765,6 +834,7 @@ function fxHas(fx: ReturnType<typeof fxOf>, kind: string): boolean {
 
 /** Una carta in gioco passa il filtro? presOf dà la sua Influenza (con o senza i «Sempre», secondo chi chiede). */
 export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: Unit) => number, self?: Unit): boolean {
+  if (kind.includes('+')) return filterParts(kind, n).every(([k, m]) => unitPasses(g, u, k, m, presOf, self));
   const cost = costOfUnit(g, u);
   switch (kind) {
     case 'none':
@@ -833,16 +903,22 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
       return !!self && u !== self && presOf(u) < presOf(self);
     case 'stronger_self':
       return !!self && u !== self && presOf(u) > presOf(self);
+    case 'shielded':
+      return !!u.data.shield;
+    case 'same_band_self':
+    case 'same_fam_self':
+      return u !== self && byIdentity(g, u.code ?? undefined, bindSelf(g, kind, self?.code)) === true;
     case 'top_pres':
     case 'low_pres':
       // Si decide sul gruppo intero (topOnly).
       return true;
   }
-  return byCard(g, u.code ?? undefined, kind) ?? false;
+  return byIdentity(g, u.code ?? undefined, kind, u) ?? byCard(g, u.code ?? undefined, kind) ?? false;
 }
 
 /** Una carta fuori dal tabellone (pescata, scartata) passa il filtro? Conta quello che c'è scritto. */
 export function codePasses(g: G, code: string, kind: string, n: number): boolean {
+  if (kind.includes('+')) return filterParts(kind, n).every(([k, m]) => codePasses(g, code, k, m));
   const c = g.db.cards[code];
   if (!c) return false;
   switch (kind) {
@@ -886,7 +962,7 @@ export function codePasses(g: G, code: string, kind: string, n: number): boolean
     case 'card':
       return true;
   }
-  return byCard(g, code, kind) ?? false;
+  return byIdentity(g, code, kind) ?? byCard(g, code, kind) ?? false;
 }
 
 /** La carta di un evento (giocata, eliminata, pescata…) passa il filtro? */
@@ -896,8 +972,8 @@ export function evPasses(g: G, ev: Ev, kind: string, n: number, self?: Unit): bo
     const board = computeBoard(g);
     return unitPasses(g, ev.unit, kind, n, (x) => board.pres.get(x.uid) ?? baseOf(g, x), self);
   }
-  if (kind === 'weaker_self' || kind === 'stronger_self') return false;
-  return ev.code ? codePasses(g, ev.code, kind, n) : false;
+  if (hasFilter(kind, ['weaker_self', 'stronger_self'])) return false;
+  return ev.code ? codePasses(g, ev.code, bindSelf(g, kind, self?.code), n) : false;
 }
 
 /** Prova un'opzione su una copia (usato dal bot per scegliere un rione, ecc.). */
@@ -1171,13 +1247,11 @@ export function cond(g: G, self: Unit, key: string): boolean {
   switch (key) {
     case 'winning_here': {
       if (!inZone) return false;
-      const t = baseTotals(g)[z];
-      return t[mine] > t[foe];
+      return marginIn(zoneRules(g), z, mine, baseTotals(g)[z]) > 0;
     }
     case 'losing_here': {
       if (!inZone) return false;
-      const t = baseTotals(g)[z];
-      return t[mine] < t[foe];
+      return marginIn(zoneRules(g), z, mine, baseTotals(g)[z]) < 0;
     }
     case 'only_card':
       return inZone && unitsIn(see, z, mine).filter((u) => u !== self).length === 0;
@@ -1228,8 +1302,9 @@ export function cond(g: G, self: Unit, key: string): boolean {
     case 'leading_more':
     case 'trailing': {
       const l = baseLeaders(g);
-      const a = l.filter((x) => x === mine).length;
-      const b = l.filter((x) => x === foe).length;
+      const w = zoneRules(g)?.worth;
+      const a = l.reduce<number>((n, x, i) => n + (x === mine ? (w?.[i] ?? 1) : 0), 0);
+      const b = l.reduce<number>((n, x, i) => n + (x === foe ? (w?.[i] ?? 1) : 0), 0);
       return key === 'leading_more' ? a > b : a < b;
     }
     case 'turn4':
@@ -1290,8 +1365,7 @@ export function cond(g: G, self: Unit, key: string): boolean {
       const id = self.code ? s.sides[mine].heraldFor?.[self.code] : undefined;
       const h = id !== undefined && id >= 0 ? s.units.find((u) => u.uid === id) : undefined;
       if (!h) return false;
-      const t = baseTotals(g)[h.zone];
-      return t[mine] > t[foe];
+      return marginIn(zoneRules(g), h.zone, mine, baseTotals(g)[h.zone]) > 0;
     }
     case 'foe_more_here':
       return inZone && unitsIn(see, z, foe).length > unitsIn(see, z, mine).length;
@@ -1539,19 +1613,20 @@ function pickCount(g: G, self: Unit, key: string): number {
     }
     return true;
   };
+  const fc = bindSelf(g, f, self.code);
   // Le carte di un mazzo: quello di adesso, o quello di inizio partita.
   if (where === 'deck' || where === 'start_deck') {
     let d = 0;
     for (const sd of sides) {
       const list = where === 'deck' ? g.s.sides[sd].deck : (g.s.sides[sd].startDeck ?? []);
-      d += list.filter((code) => (f === 'created' ? where === 'deck' && g.s.sides[sd].createdDeck.includes(code) : codePasses(g, code, f, n))).length;
+      d += list.filter((code) => allFilters(fc, n, (k, m) => (k === 'created' ? where === 'deck' && g.s.sides[sd].createdDeck.includes(code) : codePasses(g, code, k, m)))).length;
     }
     return d;
   }
   const pres = (x: Unit) => baseOf(g, x);
   let c = seenBy(g, self).s.units.filter((u) => sides.includes(u.side) && u !== self && zoneOk(u.zone) && unitPasses(g, u, f, n, pres, self)).length;
   if (where === 'hand' || where === 'here_hand' || where === 'any_hand')
-    for (const sd of sides) c += g.s.sides[sd].hand.filter((h) => !handUntouchable(g, sd, h) && (f === 'created' ? !!h.created : codePasses(g, h.code, f, n))).length;
+    for (const sd of sides) c += g.s.sides[sd].hand.filter((h) => !handUntouchable(g, sd, h) && allFilters(fc, n, (k, m) => (k === 'created' ? !!h.created : codePasses(g, h.code, k, m)))).length;
   return c;
 }
 

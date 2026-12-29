@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { cloneG, computeBoard, findUnit } from '../src/engine/core';
-import { cardPlainText, specText, validateEffects, validateSpec, withDefaults } from '../src/engine/effects/compile';
-import { DRAW_ACTIONS, GS_ACTIONS, ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
+import { cloneG, computeBoard, discardFromHand, drawCard, findUnit } from '../src/engine/core';
+import { cardPlainText, fitParams, specText, validateEffects, validateSpec, withDefaults } from '../src/engine/effects/compile';
+import { DRAW_ACTIONS, GS_ACTIONS, OFF_MOMENTS, OFF_NEVER, ON_MOMENTS, TEMPLATE_LIST, TEMPLATES } from '../src/engine/effects/templates';
 import { forcedModes, playTurn, resolveTurn, startTurn, validatePlays, zoneBlock, playCost } from '../src/engine/game';
 import { buildView } from '../src/engine/view';
 import type { EffectSpec, Play } from '../src/engine/types';
@@ -47,15 +47,18 @@ describe('ogni modello funziona in una partita vera', () => {
         for (const m of ON_MOMENTS) {
           // «Mette in gioco» a inizio partita e alla pesca vuole un rione che non dipenda da questa carta.
           const loose = t.id === 'summon' && (m.v === 'gameStart' || m.v === 'draw');
-          const spec = e(t.id, loose ? { where: 'random' } : {}, { on: m.v, onCost: m.v === 'activate' ? 1 : undefined });
+          const off = OFF_MOMENTS.includes(m.v);
+          const first = e(t.id, loose ? { where: 'random' } : {}, { on: m.v, onCost: m.v === 'activate' ? 1 : undefined, ...(m.v === 'hidden' ? { hw: 'own_play', hp: 'both' } : {}) });
+          // Fuori dal tabellone «qui» e «questa carta» non valgono: si parte dalla prima scelta che va bene.
+          const spec = off ? fitParams(first) : first;
           // A inizio partita solo le azioni su mano, mazzi, Dadi e Imprevisti.
           if (m.v === 'gameStart' && !GS_ACTIONS.includes(t.id)) {
             expect(validateSpec(spec)).toMatch(/inizio partita/);
             continue;
           }
-          // Alla pesca le stesse, più mani e Dadi.
-          if (m.v === 'draw' && !DRAW_ACTIONS.includes(t.id)) {
-            expect(validateSpec(spec)).toMatch(/alla pesca/);
+          // Alcune azioni hanno bisogno della carta in gioco: in mano, nel mazzo e negli scarti non valgono mai.
+          if (off && OFF_NEVER.includes(t.id) && !(m.v === 'draw' && DRAW_ACTIONS.includes(t.id))) {
+            expect(validateSpec(spec)).toMatch(/questa carta non è in gioco/);
             continue;
           }
           expect(validateSpec(spec)).toBeNull();
@@ -74,6 +77,14 @@ describe('ogni modello funziona in una partita vera', () => {
             const ok = !validatePlays(g, 0, [q], acts);
             playTurn(g, [ok ? [q] : [], []], [ok ? acts : [], []]);
             g.s.sides[0].hand = g.s.sides[0].hand.filter((h) => h.code !== 'N25');
+            // Fuori dal tabellone: una copia pescata, una scartata e una che resta in mano.
+            if (off && (g.s.phase as string) !== 'over') {
+              g.s.sides[0].deck.unshift('FX');
+              drawCard(g, 0);
+              const h = g.s.sides[0].hand.find((x) => x.code === 'FX');
+              if (h && m.v === 'discard') discardFromHand(g, 0, h.hid, 0);
+              expect(g.s.units.every((x) => x.zone >= 0 && x.zone <= 2)).toBe(true);
+            }
           }
           expect(g.s.phase).toBe('over');
         }

@@ -36,9 +36,14 @@ export function scoreFor(g: G, side: Side): number {
     }
     const m = mine - theirs;
     const w = s.revealed[z] || s.peeked[side][z] ? 1 : 0.8;
-    score += w * Math.tanh(m / 4);
+    // Dove vince chi ha meno il margine si rovescia; un rione che vale doppio pesa doppio.
+    const lead = b.rules?.low[z] ? -m : m;
+    score += w * (b.rules?.worth[z] ?? 1) * Math.tanh(lead / 4);
     sum += m;
   }
+  // Gli Scudi in gioco valgono qualcosa, come le carte in mano quando le mani si possono scambiare.
+  for (const u of s.units) if (u.data.shield) score += (u.side === side ? 0.04 : -0.04) * u.data.shield;
+  if (g.db.handSwap) score += 0.08 * (s.sides[side].hand.length - s.sides[foe].hand.length);
   score += 0.01 * sum;
   if (s.phase === 'over' && s.result) {
     if (s.result.winner === side) score += 5;

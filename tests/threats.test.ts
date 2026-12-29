@@ -216,7 +216,7 @@ describe('Imprevisti: controlli, modifiche, condivisione', () => {
     for (const t of THREAT_TEMPLATES) expect(threatTexts({ effects: [r(t.id)] })[0].length).toBeGreaterThan(10);
     expect(validateThreatEffects([])).toBeNull();
     expect(validateThreatEffects([r('t_pres', { who: 'cheap', amount: 2 }), r('t_pin')])).toBeNull();
-    expect(validateThreatEffects([r('t_pin'), r('t_tie'), r('t_affinity')])).toMatch(/Al massimo 2/);
+    expect(validateThreatEffects([r('t_pin'), r('t_tie'), r('t_affinity'), r('t_low')])).toMatch(/Al massimo 3/);
     expect(validateThreatEffects([r('t_pin'), r('t_pin')])).toMatch(/due volte/);
     expect(validateThreatEffects([r('t_boh')])).toMatch(/sconosciuto/);
     expect(validateThreatEffects([r('t_pres', { amount: 9 })])).toMatch(/fra -3 e 3/);

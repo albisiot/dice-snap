@@ -58,12 +58,18 @@ import {
   fuseInto,
   fuseGone,
   fxOf,
+  addShield,
   leadCount,
+  leadWorth,
+  marginIn,
+  swapHands,
+  worthNeeded,
   log,
   moveUnit,
   noteSteal,
   other,
   presenceOf,
+  seenPresence,
   isFrontLine,
   putIntoPlay,
   rand,
@@ -102,7 +108,9 @@ import {
   EVENT_FILTERS,
   PICK_WHERE,
   PICK_WHO,
+  allFilters,
   codePasses,
+  bindSelf,
   COUNTABLE,
   COUNTS,
   countedLabel,
@@ -129,11 +137,14 @@ import {
   condLabel,
   condPrefix,
   joinCond,
+  joinFilters,
   count,
   countLabel,
   evPasses,
+  filterParts,
   filterPhrase,
   forTargets,
+  hasFilter,
   inScope,
   num,
   pseudoUnit,
@@ -241,6 +252,21 @@ export function rememberCardNames(cards: readonly { code: string; name: string }
 }
 export const cardName = (code: string) => `«${CARDS.find((c) => c.code === code)?.name ?? EXTRA_CARDS.get(code) ?? SEEN_NAMES.get(code) ?? code}»`;
 NAMES.of = cardName;
+
+/** Gli Imprevisti che un effetto può portare in gioco: quelli ufficiali e quelli creati con l'EDITOR (vedi setExtraThreats). */
+const threatOpts = (list: readonly Pick<Threat, 'id' | 'name' | 'place'>[]): Opt[] => list.map((t) => ({ v: t.id, label: `${t.name} (${t.place})` }));
+export const THREAT_OPTS: Opt[] = threatOpts(THREATS);
+const THREAT_NAMES = new Map(THREATS.map((t) => [t.id, t.name]));
+/** Gli Imprevisti di adesso (con nomi cambiati e quelli creati): l'elenco resta lo stesso oggetto, così i modelli lo vedono. */
+export function setExtraThreats(threats: readonly Pick<Threat, 'id' | 'name' | 'place'>[]) {
+  THREAT_OPTS.splice(0, THREAT_OPTS.length, ...threatOpts(threats));
+  rememberThreatNames(threats);
+}
+/** Nomi degli Imprevisti visti in una partita (anche creati e poi cancellati): servono solo per i testi. */
+export function rememberThreatNames(threats: readonly Pick<Threat, 'id' | 'name'>[]) {
+  for (const t of threats) THREAT_NAMES.set(t.id, t.name);
+}
+const threatNameOf = (id: string) => THREAT_NAMES.get(id) ?? id;
 const copiesOf = (n: number, code: string) => (n === 1 ? cardName(code) : `${n} copie di ${cardName(code)}`);
 const COND = (def = 'always') => en('cond', 'Condizione', CONDITIONS, def);
 const TL = (k: string | number) => {
@@ -284,6 +310,7 @@ const CODE_FILTER_KEYS = [
   'named',
   'not_named',
   'team_of',
+  ...TARGET_FILTERS.map((f) => f.v).filter((v) => /^(band|fam|rar|tal)_/.test(v)),
 ];
 const NEXT_FILTERS = TARGET_FILTERS.filter((f) => CODE_FILTER_KEYS.includes(f.v));
 /** Per le carte in mano e nel mazzo anche «solo Eventi» e «niente Eventi» («la prossima carta» vale solo per i personaggi). */
@@ -294,9 +321,9 @@ const KIND_FILTERS: Opt[] = [
 const HAND_FILTERS = [...NEXT_FILTERS, ...KIND_FILTERS];
 /** Per «Quali carte della mano»: anche i confronti con questa carta. */
 const HAND_FILTERS_REL = [...HAND_FILTERS, ...SELF_FILTERS];
-/** I due campi del filtro: quale filtro e, se serve, il numero N. */
 /** I filtri che guardano l'Influenza (per scegliere se contare anche i «Sempre»). */
 const PRES_FILTERS = ['pres_le', 'pres_ge', 'boosted', 'weakened'];
+/** I due campi del filtro: quale filtro e, se serve, il numero N. */
 const FILTER_PARAMS = (rel = false): ParamDef[] => [
   en('tf', 'Solo carte…', rel ? TARGET_FILTERS_REL : TARGET_FILTERS, 'none'),
   { ...int('tn', 'N del filtro', 0, 12, 3), showIf: (p) => FILTER_N.includes(str(p, 'tf')) },
@@ -482,8 +509,8 @@ function whatIf(g: G, t: Unit, z: number): { leader: Side | null; winner: Side |
     tc.order = gc.s.nextOrder++;
   }
   const b = computeBoard(gc);
-  const led = [0, 1].map((sd) => b.leader.filter((l) => l === sd).length);
-  const need = Math.floor(CONFIG.zones / 2) + 1;
+  const led = ([0, 1] as Side[]).map((sd) => leadWorth(b, sd));
+  const need = worthNeeded(b);
   const sum = [0, 1].map((sd) => b.totals.reduce((a, x) => a + x[sd], 0));
   const winner: Side | null = led[0] >= need ? 0 : led[1] >= need ? 1 : sum[0] !== sum[1] ? (sum[0] > sum[1] ? 0 : 1) : null;
   return { leader: b.leader[z], winner };
@@ -511,7 +538,7 @@ function destZones(g: G, t: Unit, dest: string, mine: Side, by: Side, ev?: Ev): 
       return zones.filter((z) => z === t.zone + 1);
     case 'losing': {
       const b = computeBoard(g);
-      return zones.filter((z) => b.totals[z][mine] < b.totals[z][other(mine)]);
+      return zones.filter((z) => marginIn(b.rules, z, mine, b.totals[z]) < 0);
     }
     case 'weakest':
     case 'emptiest': {
@@ -714,6 +741,7 @@ const HAND_PARAMS = (def = 'random'): ParamDef[] => [
 /** La carta della mano passa il filtro? Costo e Influenza contano le modifiche. */
 function handPasses(g: G, h: HandCard, kind: string, n: number, self?: Unit): boolean {
   if (!kind || kind === 'none') return true;
+  if (kind.includes('+')) return allFilters(kind, n, (k, m) => handPasses(g, h, k, m, self));
   if (kind === 'created') return !!h.created;
   if (kind === 'weaker_self' || kind === 'stronger_self') {
     // Confronta l'Influenza della carta in mano con quella di questa carta (in gioco, o in mano se non c'è).
@@ -727,7 +755,7 @@ function handPasses(g: G, h: HandCard, kind: string, n: number, self?: Unit): bo
     const fake = { ...c, cost: c.cost + h.costMod, presence: c.presence + h.presMod };
     return codePasses({ ...g, db: { ...g.db, cards: { ...g.db.cards, [h.code]: fake } } }, h.code, kind, n);
   }
-  return codePasses(g, h.code, kind, n);
+  return codePasses(g, h.code, bindSelf(g, kind, self?.code), n);
 }
 /** Le carte della mano scelte da «quali», «quante» e dal filtro. */
 function pickHandP(g: G, side: Side, p: P, self?: Unit): HandCard[] {
@@ -795,7 +823,7 @@ function handText(p: P, side: 'own' | 'foe'): { t: string; pl: boolean } {
 }
 /** I filtri «con l'Influenza più alta / più bassa» si decidono sul gruppo intero. */
 const extremeOnly = (list: Unit[], tf: string, pres: (u: Unit) => number): Unit[] =>
-  tf === 'top_pres' ? topOnly(list, pres) : tf === 'low_pres' ? topOnly(list, (u) => -pres(u)) : list;
+  hasFilter(tf, ['top_pres']) ? topOnly(list, pres) : hasFilter(tf, ['low_pres']) ? topOnly(list, (u) => -pres(u)) : list;
 const limitFilter = (max: number) => (u: Unit, b: { pres: Map<number, number> }) => max <= 0 || (b.pres.get(u.uid) ?? 0) <= max;
 /** Il filtro di «Elimina»: Influenza massima e, se chiesto, meno Influenza di questa carta. */
 const elimFilter = (p: P, self: Unit) => {
@@ -1154,7 +1182,7 @@ function randomFilterText(p: P, plural: boolean): string {
   const cf = str(p, 'cf');
   if (!cf || cf === 'none') return '';
   const cg = str(p, 'cg');
-  const grow = cg && cg !== 'none' && FILTER_N.includes(cf) ? ` (il numero cresce di 1 per ogni ${countLabel(cg)})` : '';
+  const grow = cg && cg !== 'none' && FILTER_N.includes(filterParts(cf, 0)[0][0]) ? ` (il numero cresce di 1 per ogni ${countLabel(cg)})` : '';
   return ` ${filterPhrase(cf, num(p, 'cn'), plural)}${grow}`;
 }
 /** « con l'Influenza della carta dell'innesco» e simili. */
@@ -2499,7 +2527,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       else if (w === 'empty') pool = zs.filter((z) => !g.s.units.some((u) => u.side === side && u.zone === z));
       else if (w === 'losing') {
         const b = computeBoard(g);
-        pool = zs.filter((z) => b.totals[z][side] < b.totals[z][other(side)]);
+        pool = zs.filter((z) => marginIn(b.rules, z, side, b.totals[z]) < 0);
       }
       if (pool.length === 0) pool = zs;
       const z = atRandom(g, pool);
@@ -2986,7 +3014,8 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
                   ? t.zone === self.zone
                   : t.side === self.side;
         if (!base || w === 'self' || !pf || pf === 'none') return base;
-        return unitPasses(g, t, pf, num(p, 'pn'), (x) => presenceOf(g, x));
+        // I «Sempre» che tolgono Influenza si contano sull'Influenza di base: seenPresence evita che il calcolo giri in tondo.
+        return unitPasses(g, t, pf, num(p, 'pn'), (x) => seenPresence(g, x));
       };
       const from = str(p, 'from');
       const fx: ZoneEffect = {};
@@ -3068,7 +3097,7 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
         const target = str(p, 'side') === 'foe' ? other(self.side) : self.side;
         if (side !== target || (str(p, 'scope') === 'here' && zone !== self.zone)) return null;
         const cf = str(p, 'cf');
-        const passes = (c: string, made: boolean) => !cf || cf === 'none' || (cf === 'created' ? made : codePasses(g, c, cf, num(p, 'cn')));
+        const passes = (c: string, made: boolean) => !cf || cf === 'none' || allFilters(cf, num(p, 'cn'), (k, m) => (k === 'created' ? made : codePasses(g, c, k, m)));
         if (!passes(code, !!hc?.created)) return null;
         // Solo la prima carta così del turno: nessuna carta così giocata prima (qui, se lo sconto vale solo qui).
         if (str(p, 'first') === 'first' && (before ?? []).some((b) => passes(b.code, !!b.created) && (str(p, 'scope') !== 'here' || b.zone === self.zone))) return null;
@@ -3632,7 +3661,7 @@ function handFLabel(k: string, f: string, n: number): string {
 }
 
 function handFCount(g: G, side: Side, hc: HandCard, k: string, f: string, n: number): number {
-  if (k === 'hand_f') return g.s.sides[side].hand.filter((h) => h !== hc && (f === 'created' ? !!h.created : codePasses(g, h.code, f, n))).length;
+  if (k === 'hand_f') return g.s.sides[side].hand.filter((h) => h !== hc && allFilters(f, n, (k, m) => (k === 'created' ? !!h.created : codePasses(g, h.code, k, m)))).length;
   const b = computeBoard(g);
   const who = k === 'own_f' ? side : other(side);
   return visible(g).filter((u) => u.side === who && unitPasses(g, u, f, n, (x) => b.pres.get(x.uid) ?? 0)).length;
@@ -3698,8 +3727,9 @@ function playWhereOk(g: G, side: Side, zone: number, p: P): boolean {
   if (!w || w === 'any') return true;
   const foe = other(side);
   if (w === 'winning' || w === 'losing') {
-    const t = computeBoard(g).totals[zone];
-    return w === 'winning' ? t[side] > t[foe] : t[side] < t[foe];
+    const b = computeBoard(g);
+    const d = marginIn(b.rules, zone, side, b.totals[zone]);
+    return w === 'winning' ? d > 0 : d < 0;
   }
   const here = (s: Side) => visible(g).filter((u) => u.zone === zone && u.side === s);
   if (w === 'foe_here') return here(foe).length > 0;
@@ -5077,7 +5107,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
           ['copy', `gli altri rioni prendono l'${W.threat} di questo`],
         ]),
       ),
-      { ...en('tid', `Quale ${W.threat}`, o(THREATS.map((t) => [t.id, `${t.name} (${t.place})`] as [string, string]))), showIf: (p) => str(p, 'mode') === 'pick' },
+      { ...en('tid', `Quale ${W.threat}`, THREAT_OPTS), showIf: (p) => str(p, 'mode') === 'pick' },
       {
         ...en(
           'where',
@@ -5102,7 +5132,7 @@ const MORE_ACTION_TEMPLATES: TemplateDef[] = [
         case 'swap':
           return pre + cap(`scambia l'${W.threat} ${wh} con quello di un altro rione.`);
         case 'pick':
-          return pre + cap(`l'${W.threat} ${wh} diventa «${THREATS.find((t) => t.id === str(p, 'tid'))?.name ?? str(p, 'tid')}».`);
+          return pre + cap(`l'${W.threat} ${wh} diventa «${threatNameOf(str(p, 'tid'))}».`);
         case 'copy':
           return pre + cap(`gli altri rioni prendono l'${W.threat} di questo rione (con le sue regole, se è scoperto).`);
       }
@@ -5754,15 +5784,15 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
       ...FILTER_PARAMS(),
       {
         ...en('pc', `${W.pres} che conta per il filtro`, o([['base', 'senza i «Sempre»'], ['board', 'con i «Sempre» (quella sul tabellone)']])),
-        showIf: (p) => PRES_FILTERS.includes(str(p, 'tf')),
+        showIf: (p) => PRES_FILTERS.includes(str(p, 'tf')) || (str(p, 'tf') !== 'none' && PRES_FILTERS.includes(str(p, 'tf2'))),
       },
     ],
     text: (p) => {
-      const withOngoing = str(p, 'pc') === 'board' && PRES_FILTERS.includes(str(p, 'tf')) ? ' (contando anche i «Sempre»)' : '';
+      const withOngoing = str(p, 'pc') === 'board' && hasFilter(str(p, 'tf'), PRES_FILTERS) ? ' (contando anche i «Sempre»)' : '';
       return `Le tue altre carte${groupFilter(p)}${withOngoing}${str(p, 'scope') === 'here' ? ' qui' : ''} sono Spostabili: puoi spostarle tu in un altro rione, una volta per turno ciascuna.`;
     },
     build: (p) => {
-      const board = str(p, 'pc') === 'board' && PRES_FILTERS.includes(str(p, 'tf'));
+      const board = str(p, 'pc') === 'board' && hasFilter(str(p, 'tf'), PRES_FILTERS);
       return {
         grantsMove: (g, self, u) =>
           u.side === self.side &&
@@ -5874,6 +5904,7 @@ const deckSide = (self: Unit, p: P): Side => (str(p, 'side') === 'foe' ? other(s
 function deckPasses(g: G, side: Side, i: number, kind: string, n: number): boolean {
   const sd = g.s.sides[side];
   const code = sd.deck[i];
+  if (kind.includes('+')) return allFilters(kind, n, (k, m) => deckPasses(g, side, i, k, m));
   if (kind === 'created') return sd.createdDeck.includes(code);
   const c = card(g, code);
   const m = deckModAt(g, side, i);
@@ -6447,14 +6478,17 @@ const DECK_TEMPLATES: TemplateDef[] = [
 
 // ---------- Dalla mano o dal mazzo ----------
 
-const HIDDEN_WHEN: Record<string, string> = {
+export const HIDDEN_WHEN: Record<string, string> = {
   own_elim: 'Quando una tua carta in gioco viene eliminata',
+  foe_elim: 'Quando una carta avversaria in gioco viene eliminata',
   own_play: 'Quando giochi una carta',
   own_play_fresh: 'Quando giochi una carta pescata in questo turno',
   foe_play: "Quando l'avversario gioca una carta",
   own_moved: 'Quando una tua carta viene spostata',
   own_draw: "Quando peschi un'altra carta",
   own_discard: 'Quando scarti una carta',
+  foe_discard: "Quando l'avversario scarta una carta",
+  own_activated: "Quando usi l'«Attiva» di una carta",
   turn_start: 'A inizio turno',
   turn_end: 'A fine turno',
   game_end: 'A fine partita, prima del conteggio',
@@ -6462,12 +6496,12 @@ const HIDDEN_WHEN: Record<string, string> = {
   self_gained: `Quando questa carta guadagna ${W.pres}`,
 };
 /** Gli inneschi con una carta in gioco (hanno un rione: «entra in quel rione»). */
-const HIDDEN_UNIT = ['own_elim', 'own_play', 'own_play_fresh', 'foe_play', 'own_moved'];
+const HIDDEN_UNIT = ['own_elim', 'foe_elim', 'own_play', 'own_play_fresh', 'foe_play', 'own_moved', 'own_activated'];
 /** Gli inneschi con una carta da filtrare. */
-const HIDDEN_CARD = [...HIDDEN_UNIT, 'own_draw', 'own_discard'];
+export const HIDDEN_CARD = [...HIDDEN_UNIT, 'own_draw', 'own_discard', 'foe_discard'];
 /** Le azioni che valgono solo per la carta in mano. */
 const X_HAND_ONLY = ['steal_hand', 'discard_self', 'reroll'];
-const HIDDEN_WHERE: Record<string, string> = { hand: 'nella tua mano', deck: 'nel tuo mazzo', both: 'nella tua mano o nel tuo mazzo' };
+export const HIDDEN_WHERE: Record<string, string> = { hand: 'nella tua mano', deck: 'nel tuo mazzo', both: 'nella tua mano o nel tuo mazzo' };
 /** Le condizioni di una carta in mano o nel mazzo: quelle della partita, più i Dadi e le carte giocate nel turno. */
 const X_CONDS = CONDITIONS.filter(
   (c) =>
@@ -6477,11 +6511,20 @@ const X_CONDS = CONDITIONS.filter(
     ['leftover', 'foe_leftover', 'spent_all', 'played_alone', 'played_2', 'played_3', 'event_turn', 'created_turn', 'herald_win'].includes(c.v),
 );
 
-function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' | 'deck', ev: Ev, hc?: HandCard, index?: number): boolean {
+/** «Quando scarti una carta con Costo 3 o più, se questa carta è nella tua mano». */
+export function hiddenLabel(when: string, where: string, ef?: string, en?: number): string {
+  let head = HIDDEN_WHEN[when] ?? when;
+  if (ef && ef !== 'none' && HIDDEN_CARD.includes(when)) head = head.replace(/\b(carta avversaria|carta)\b/, `$1 ${filterPhrase(ef, en ?? 0, false)}`);
+  return when === 'self_returned' ? head : `${head}, se questa carta è ${HIDDEN_WHERE[where] ?? HIDDEN_WHERE.both}`;
+}
+
+export function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' | 'deck', ev: Ev, hc?: HandCard, index?: number): boolean {
   const isPlay = ev.type === 'arrived' && !!ev.played;
   switch (when) {
     case 'own_elim':
       return ev.type === 'eliminated' && ev.unit?.side === side;
+    case 'foe_elim':
+      return ev.type === 'eliminated' && !!ev.unit && ev.unit.side !== side;
     case 'own_play':
       return isPlay && ev.unit?.side === side;
     case 'own_play_fresh':
@@ -6497,6 +6540,10 @@ function hiddenTest(when: string, g: G, side: Side, code: string, where: 'hand' 
     }
     case 'own_discard':
       return ev.type === 'discarded' && ev.side === side;
+    case 'foe_discard':
+      return ev.type === 'discarded' && ev.side !== side;
+    case 'own_activated':
+      return ev.type === 'activated' && ev.side === side;
     case 'turn_start':
       return ev.type === 'turn_start';
     case 'turn_end':
@@ -6582,7 +6629,7 @@ const HIDDEN_TEMPLATES: TemplateDef[] = [
       const when = str(p, 'when');
       const xf = str(p, 'xf');
       let head = HIDDEN_WHEN[when] ?? when;
-      if (HIDDEN_CARD.includes(when) && xf && xf !== 'none') head = head.replace(/\bcarta\b/, `carta ${filterPhrase(xf, num(p, 'xn'), false)}`);
+      if (HIDDEN_CARD.includes(when) && xf && xf !== 'none') head = head.replace(/\b(carta avversaria|carta)\b/, `$1 ${filterPhrase(xf, num(p, 'xn'), false)}`);
       let what = str(p, 'what');
       if (what === 'there' && !HIDDEN_UNIT.includes(when)) what = 'weakest';
       const where = what === 'draw_self' ? 'deck' : X_HAND_ONLY.includes(what) || when === 'self_returned' ? 'hand' : str(p, 'where');
@@ -7235,7 +7282,68 @@ function fromPiles(g: G, side: Side, code: string, order: PileName[]): (() => vo
 const hadPres = (g: G, self: Unit, ev?: Ev) =>
   g.s.units.includes(self) ? presenceOf(g, self) : ev?.unit?.uid === self.uid && ev.pres !== undefined ? ev.pres : self.base + self.bonus;
 
+/** Dove vale una regola di rione. */
+const RULE_WHERE: [string, string, string][] = [
+  ['here', 'in questo rione', 'questo rione vale'],
+  ['left', 'nel rione a sinistra', 'il rione a sinistra vale'],
+  ['right', 'nel rione a destra', 'il rione a destra vale'],
+  ['neighbors', 'nei rioni vicini', 'i rioni vicini valgono'],
+  ['others', 'negli altri rioni', 'gli altri rioni valgono'],
+  ['all', 'in ogni rione', 'ogni rione vale'],
+];
+
 const NEW_TEMPLATES: TemplateDef[] = [
+  {
+    id: 'shield',
+    moment: 'arrive',
+    label: 'Dà uno Scudo (assorbe la prossima perdita)',
+    params: [en('target', 'A chi', TARGETS_OWN, 'self'), int('n', 'Quanti Scudi', 1, 3, 1), COND()],
+    text: (p) => {
+      const pre = condPrefix(str(p, 'cond'));
+      const n = num(p, 'n');
+      const t = str(p, 'target');
+      const plural = /^(le|tutte|i|gli|\d+) /.test(TL(t));
+      const what = n === 1 ? (pre ? 'uno Scudo' : 'Uno Scudo') : `${n} Scudi`;
+      return `${pre}${what} ${a_(TL(t))}: ${n === 1 ? 'la prossima volta' : `le prossime ${n} volte`} che ${plural ? 'perdono' : 'perde'} ${W.pres}, non la ${plural ? 'perdono' : 'perde'}.`;
+    },
+    act: (p) => (g, self, ev) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
+      forTargets(g, self, str(p, 'target'), ev, (g, _s, t) => addShield(g, t, num(p, 'n')), 'a quale carta dare lo Scudo?');
+    },
+  },
+  {
+    id: 'swap_hands',
+    moment: 'arrive',
+    label: 'I giocatori si scambiano le mani',
+    params: [en('what', 'Che cosa', o([['all', 'tutta la mano'], ['n', 'N carte a caso per uno']])), { ...int('n', 'N', 1, 3, 1), showIf: (p) => str(p, 'what') === 'n' }, COND()],
+    text: (p) => {
+      const pre = condPrefix(str(p, 'cond'));
+      const what = str(p, 'what') === 'n' ? `${num(p, 'n') === 1 ? 'una carta a caso' : `${num(p, 'n')} carte a caso`} della mano` : 'le mani';
+      return `${pre}${pre ? 'tu' : 'Tu'} e l'avversario vi scambiate ${what}.`;
+    },
+    act: (p) => (g, self) => {
+      if (!cond(g, self, str(p, 'cond'))) return;
+      swapHands(g, self, str(p, 'what') === 'n' ? num(p, 'n') : 'all');
+    },
+  },
+  {
+    id: 'o_zone_rule',
+    moment: 'ongoing',
+    label: 'Cambia la regola di un rione (vince chi ha meno, vale doppio)',
+    params: [
+      en('rule', 'Che regola', o([['low', `vince chi ha meno ${W.pres}`], ['double', 'vale doppio, come 2 rioni']])),
+      en('where', 'Dove', o(RULE_WHERE.map(([k, l]) => [k, l] as [string, string]))),
+    ],
+    text: (p) => {
+      const w = RULE_WHERE.find(([k]) => k === str(p, 'where')) ?? RULE_WHERE[0];
+      return str(p, 'rule') === 'double' ? `${cap1(w[2])} doppio: chi li vince ne conquista 2.`.replace(/chi li vince/, /^(i|gli) /.test(w[2]) ? 'chi li vince' : 'chi lo vince') : `${cap1(w[1])} vince chi ha meno ${W.pres}.`;
+    },
+    build: (p) => ({
+      zoneRule: (_g, self, set) => {
+        for (let z = 0; z < CONFIG.zones; z++) if (inScope(self, z, str(p, 'where'))) set(z, str(p, 'rule') === 'double' ? 'double' : 'low');
+      },
+    }),
+  },
   {
     id: 'kill_pending',
     moment: 'arrive',
@@ -7511,7 +7619,14 @@ const NEW_TEMPLATES: TemplateDef[] = [
               textChanged(g, t, s.side);
             }
           }
-          if (str(p, 'arr') === 'yes' && inPlay(g, t)) triggerArrive(g, t);
+          // Una volta sola di fila: un «All'arrivo» rifatto qui dentro non ne rifà altri (due carte così si rincorrerebbero all'infinito).
+          if (str(p, 'arr') !== 'yes' || !inPlay(g, t) || g.rt.growing) return;
+          g.rt.growing = 1;
+          try {
+            triggerArrive(g, t);
+          } finally {
+            g.rt.growing = 0;
+          }
         },
         'quale carta far diventare GIGANTE?',
       );
@@ -7628,17 +7743,15 @@ function insertFilter(text: string, target: string, kind: string, n: number): st
   if (!kind || kind === 'none' || target === 'self') return text;
   const label = TL(target);
   const plural = /^(le|tutte|i|gli|\d+) /.test(label);
-  let phrase = filterPhrase(kind, n, plural);
+  let phrase: string;
   if (target === 'event_unit' || target === 'prev_unit') {
-    // «quella carta, se ha Costo 3 o meno»
-    phrase = phrase.startsWith('con ')
-      ? `, se ha ${phrase.slice(4)}`
-      : phrase.startsWith('che non è ')
-        ? `, se non è ${phrase.slice(10)}`
-        : phrase.startsWith('che è ')
-          ? `, se è ${phrase.slice(6)}`
-          : `, se è ${phrase}`;
-  } else phrase = ` ${phrase}`;
+    // «quella carta, se ha Costo 3 o meno» (con due filtri: «, se ha Costo 3 o meno ed è creata da un effetto»)
+    const is = (t: string) =>
+      t.startsWith('con ') ? `ha ${t.slice(4)}` : t.startsWith('che non è ') ? `non è ${t.slice(10)}` : t.startsWith('che è ') ? `è ${t.slice(6)}` : t.startsWith('che ') ? t.slice(4) : `è ${t}`;
+    phrase = `, se ${filterParts(kind, n)
+      .map(([k, m]) => is(filterPhrase(k, m, plural)))
+      .reduce((a, b) => `${a} ${b.startsWith('è') ? 'ed' : 'e'} ${b}`)}`;
+  } else phrase = ` ${filterPhrase(kind, n, plural)}`;
   const core = label.replace(/^(il |lo |la |i |gli |le |l'|un'|una |uno |un )/, '');
   const i = text.toLowerCase().indexOf(core.toLowerCase());
   if (i < 0) return text.replace(/\.$/, '') + ` (solo carte ${filterPhrase(kind, n, true)}).`;
@@ -7675,7 +7788,7 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
   if (!key || key === 'always') return part;
   const ok = (g: G, u: Unit) => cond(g, u, key);
   const out: ZoneEffect = { ...part };
-  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'grantsMove', 'blocksEnter', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors', 'forces', 'affinity'] as const;
+  const hooks = ['arrive', 'ongoing', 'endTurn', 'startTurn', 'activate', 'react', 'gameEnd', 'zoneBonus', 'zoneScale', 'zoneRule', 'hides', 'tieBreak', 'guardLoss', 'guard', 'playRule', 'grantsMove', 'blocksEnter', 'stopsArrive', 'firstHere', 'playLimit', 'freePlay', 'anchors', 'forces', 'affinity'] as const;
   for (const k of hooks) {
     const f = part[k] as ((...a: unknown[]) => unknown) | undefined;
     if (!f) continue;
@@ -7821,7 +7934,8 @@ function enhance(t: TemplateDef) {
     t.params.splice(
       ti + 1,
       0,
-      ...FILTER_PARAMS(true),
+      // Su «questa carta» il filtro non conta: non si mostra.
+      ...FILTER_PARAMS(true).map((d) => ({ ...d, showIf: (p: P) => str(p, 'target') !== 'self' && (!d.showIf || d.showIf(p)) })),
       ...(counts ? [{ ...int('tk', 'Quante carte', 1, 4, 1), showIf: (p: P) => COUNTABLE.includes(str(p, 'target')) }] : []),
     );
     // «Quante carte»: il bersaglio diventa «own_random_any#3».
@@ -7913,6 +8027,24 @@ function enhance(t: TemplateDef) {
 }
 TEMPLATE_LIST.forEach(enhance);
 
+/** Anche gli effetti «Allo scarto» e «Alla pesca» già pronti possono avere una condizione (senza rione: quelle della partita). */
+for (const id of ['d_effect', 'd_action', 'dr_effect']) {
+  const t = TEMPLATE_LIST.find((x) => x.id === id)!;
+  const { text, build } = t;
+  t.params = [...t.params, en('xc', 'Solo se…', X_CONDS, 'always')];
+  t.text = (p) => withCondText(str(p, 'xc'), text(p));
+  t.build = (p) => {
+    const b = build!(p);
+    const xc = str(p, 'xc');
+    if (!xc || xc === 'always') return b;
+    const ok = (g: G, side: Side, code: string) => cond(g, pseudoUnit(side, code, card(g, code).name), xc);
+    return {
+      ...(b.discarded ? { discarded: (g: G, side: Side, code: string, from: 'hand' | 'deck') => (ok(g, side, code) ? b.discarded!(g, side, code, from) : undefined) } : {}),
+      ...(b.drawn ? { drawn: (g: G, side: Side, hc: HandCard) => (ok(g, side, hc.code) ? b.drawn!(g, side, hc) : undefined) } : {}),
+    };
+  };
+}
+
 /** La condizione di un effetto, con la seconda se c'è («a&b»). */
 export const condKey = (p: P) => {
   const roll = (k: string) => (k === 'roll_in' ? `roll~${p.rmin ?? 5}~${p.rmax ?? 6}` : k);
@@ -7978,6 +8110,8 @@ TEMPLATE_LIST.forEach(addSecondCond);
 /**
  * Filtri «con il nome di una carta precisa» e «della squadra di una carta precisa»: accanto a ogni filtro
  * compare la scelta della carta («tf» → «tfc»). Testi e motore ricevono il filtro già completo («named@C01»).
+ * Ogni filtro può averne anche un secondo («tf2», con il suo N «tf2n» e la sua carta «tf2c»): la carta deve passarli tutti
+ * e due. Anche quello arriva già unito («named@C01+cost_le=2»).
  */
 function addCardFilters(t: TemplateDef) {
   const keys: string[] = [];
@@ -7995,11 +8129,28 @@ function addCardFilters(t: TemplateDef) {
       showIf: (p) => (!show || show(p)) && CARD_FILTERS.includes(str(p, key)),
     });
     i++;
+    // Il secondo filtro va dopo il numero N del primo, se c'è.
+    const next = t.params[i + 1];
+    const at = next?.type === 'int' && next.label.startsWith('N del filtro') ? i + 2 : i + 1;
+    const two = (p: P) => (!show || show(p)) && str(p, key) !== 'none';
+    const k2 = `${key}2`;
+    t.params.splice(
+      at,
+      0,
+      { key: k2, label: 'E anche… (secondo filtro)', type: 'enum', options: [{ v: 'none', label: 'nessun altro filtro' }, ...d.options!.filter((x) => x.v !== 'none')], def: 'none', showIf: two },
+      { key: `${k2}c`, label: 'Quale carta (per il secondo filtro)', type: 'card', def: DEFAULT_CARD, showIf: (p) => two(p) && CARD_FILTERS.includes(str(p, k2)) },
+      { ...int(`${k2}n`, 'N del secondo filtro', 0, 12, 3), showIf: (p) => two(p) && FILTER_N.includes(str(p, k2)) },
+    );
+    i = at + 2;
   }
   if (!keys.length) return;
+  const full = (p: P, k: string) => (CARD_FILTERS.includes(str(p, k)) ? `${str(p, k)}@${str(p, `${k}c`)}` : str(p, k));
   const norm = (p: P): P => {
     let q = p;
-    for (const k of keys) if (CARD_FILTERS.includes(str(p, k))) q = { ...q, [k]: `${str(p, k)}@${str(p, `${k}c`)}` };
+    for (const k of keys) {
+      const f = p[`${k}2`] === undefined ? full(p, k) : joinFilters(full(p, k), full(p, `${k}2`), num(p, `${k}2n`));
+      if (f !== str(p, k)) q = { ...q, [k]: f };
+    }
     return q;
   };
   const text = t.text;
@@ -8086,6 +8237,20 @@ export const TRIGGERS: Trigger[] = [
   { v: 'own_roll_6', label: 'Quando lanci un dado ed esce 6', test: (_g, s, e) => e.type === 'rolled' && e.side === s.side && e.amount === 6 },
   { v: 'own_roll_1', label: 'Quando lanci un dado ed esce 1', test: (_g, s, e) => e.type === 'rolled' && e.side === s.side && e.amount === 1 },
   { v: 'foe_roll', label: "Quando l'avversario lancia un dado", test: (_g, s, e) => e.type === 'rolled' && e.side !== s.side },
+  { v: 'foe_discard', label: "Quando l'avversario scarta una carta", test: (_g, s, e) => e.type === 'discarded' && e.side !== s.side, filterable: true },
+  { v: 'own_lost', label: `Quando un'altra tua carta perde ${W.pres}`, test: (_g, s, e) => e.type === 'lost' && !!e.unit && e.unit.side === s.side && e.unit.uid !== s.uid, filterable: true },
+  { v: 'foe_lost', label: `Quando una carta avversaria perde ${W.pres}`, test: (_g, s, e) => e.type === 'lost' && !!e.unit && e.unit.side !== s.side, filterable: true },
+  { v: 'foe_gained', label: `Quando una carta avversaria guadagna ${W.pres}`, test: (_g, s, e) => e.type === 'gained' && !!e.unit && e.unit.side !== s.side, filterable: true },
+  { v: 'self_exiled', label: 'Quando viene esiliata', test: (_g, s, e) => e.type === 'exiled' && e.unit?.uid === s.uid },
+  { v: 'any_exiled', label: "Quando un'altra carta viene esiliata", test: (_g, s, e) => e.type === 'exiled' && e.unit?.uid !== s.uid, filterable: true },
+  { v: 'any_transformed', label: "Quando un'altra carta si trasforma", test: (_g, s, e) => e.type === 'transformed' && e.unit?.uid !== s.uid, filterable: true },
+  { v: 'self_side', label: 'Quando cambia lato', test: (_g, s, e) => e.type === 'side_changed' && e.unit?.uid === s.uid },
+  // «side» è il lato nuovo: chi la riceve e chi la perde.
+  { v: 'side_to_own', label: 'Quando una carta avversaria passa dalla tua parte', test: (_g, s, e) => e.type === 'side_changed' && e.unit?.uid !== s.uid && e.side === s.side, filterable: true },
+  { v: 'side_to_foe', label: "Quando un'altra tua carta passa all'avversario", test: (_g, s, e) => e.type === 'side_changed' && e.unit?.uid !== s.uid && e.side !== s.side, filterable: true },
+  { v: 'own_activated', label: "Quando usi l'«Attiva» di un'altra tua carta", test: (_g, s, e) => e.type === 'activated' && e.side === s.side && e.unit?.uid !== s.uid, filterable: true },
+  { v: 'self_shield', label: 'Quando il suo Scudo assorbe una perdita', test: (_g, s, e) => e.type === 'shielded' && e.unit?.uid === s.uid },
+  { v: 'foe_activated', label: "Quando l'avversario usa l'«Attiva» di una carta", test: (_g, s, e) => e.type === 'activated' && e.side !== s.side, filterable: true },
 ];
 /** Gli inneschi di un lancio: gli effetti possono usarne il risultato. */
 export const ROLL_TRIGGERS = ['own_roll', 'own_roll_6', 'own_roll_1', 'foe_roll'];
@@ -8095,7 +8260,7 @@ export function triggerLabel(on: string, ef?: string, en?: number): string {
   const label = TRIGGERS.find((t) => t.v === on)?.label ?? on;
   if (!ef || ef === 'none') return label;
   const phrase = filterPhrase(ef, en ?? 0, false);
-  const m = /\b(carta|Evento)\b/.exec(label);
+  const m = /\b(carta avversaria|carta|Evento)\b/.exec(label);
   if (!m) return `${label} una carta ${phrase}`;
   const end = m.index + m[0].length;
   // «Quando giochi qui un'altra carta con Costo 3 o meno»: il «qui» va prima, così il filtro chiude la frase.
@@ -8114,6 +8279,11 @@ export const GS_ACTIONS = ['gain_ability', 'summon', 'create', 'draw', 'deck_add
 /** Le azioni che possono scattare quando la carta viene pescata: quelle di inizio partita, più mani e Dadi. */
 export const DRAW_ACTIONS = [...GS_ACTIONS, 'hand_cost', 'hand_boost', 'hand_to_deck', 'discard_foe', 'charge_next', 'deck_swap', 'hand_text'];
 
+/** I momenti in cui la carta non è in un rione: in mano, nel mazzo o appena scartata. */
+export const OFF_MOMENTS = ['draw', 'discard', 'hidden'];
+/** Le azioni che hanno bisogno di questa carta in gioco: mentre è in mano, nel mazzo o negli scarti non valgono. */
+export const OFF_NEVER = ['copy_fx', 'fuse', 'fuse_into', 'fuse_deck', 'tag_draws', 'horde', 'self_to_hand', 'self_revive', 'move_self', 'gain_per', 'gain_ability', 'spread_pres', 'copy_pres', 'give_movable', 'brand', 'freeze_total', 'no_play', 'last_play', 'destroy_zone', 'zones_swap', 'move_window', 'rerun_prev'];
+
 export const ON_MOMENTS: { v: string; label: string; moment: MomentKey }[] = [
   { v: 'arrive', label: "All'arrivo", moment: 'arrive' },
   { v: 'endTurn', label: 'A fine turno', moment: 'endTurn' },
@@ -8123,6 +8293,8 @@ export const ON_MOMENTS: { v: string; label: string; moment: MomentKey }[] = [
   { v: 'gameEnd', label: 'A fine partita', moment: 'gameEnd' },
   { v: 'gameStart', label: 'Inizio partita', moment: 'gameStart' },
   { v: 'draw', label: 'Alla pesca', moment: 'draw' },
+  { v: 'discard', label: 'Allo scarto', moment: 'discard' },
+  { v: 'hidden', label: 'Dalla mano o dal mazzo', moment: 'hidden' },
   { v: 'activate', label: 'Attiva', moment: 'activate' },
   ...TRIGGERS.map((t) => ({ v: t.v, label: t.label, moment: 'react' as MomentKey })),
 ];

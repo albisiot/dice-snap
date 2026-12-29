@@ -37,12 +37,19 @@ export interface EffectSpec {
   onCost?: number;
   /** Per on = 'activate': si può usare ogni turno invece che una volta per partita. */
   onEach?: boolean;
+  /** Per on = 'hidden': quando agisce (es. 'own_elim') e dove deve essere la carta: 'hand', 'deck' o 'both'. */
+  hw?: string;
+  hp?: string;
   /** Per le reazioni: scatta solo se la carta dell'evento passa questo filtro (es. 'cost_le'). */
   ef?: string;
   /** Il numero N del filtro sull'evento. */
   en?: number;
   /** La carta del filtro sull'evento, per «con il nome di…» e «della stessa squadra di…». */
   ec?: string;
+  /** Il secondo filtro sulla carta dell'evento, con il suo numero e la sua carta: deve passarli tutti e due. */
+  ef2?: string;
+  en2?: number;
+  ec2?: string;
   after?: 'objective';
   /**
    * Legame con l'effetto prima (stesso momento): «then» = se lo fai, «else» = altrimenti,
@@ -106,6 +113,8 @@ export interface ThreatFx {
   total?(g: G, zone: number, side: Side): number;
   /** Chi vince il rione in caso di parità (null: nessuno). */
   tie?(g: G, zone: number): Side | null;
+  /** Regole del rione: lo vince chi ha meno Influenza; vale come 2 rioni. */
+  rules?: ('low' | 'double')[];
   /** L'affinità qui vale ×N (0: non conta). */
   affinityMult?: number;
   /** Costo in più o in meno per giocare qui una carta. */
@@ -349,6 +358,8 @@ export interface SideState {
   lastPlayed?: string;
   /** Tue carte che hanno rubato Influenza («u» + uid in gioco, «c» + codice fuori dal tabellone). */
   stealers?: string[];
+  /** Quando sono scattati gli effetti «Dalla mano o dal mazzo» con un limite (carta ed effetto → turno). */
+  offLim?: Record<string, number>;
   /** L'ultimo turno in cui ha scartato e in quanti turni ha scartato. */
   discardTurn?: number;
   discardTurns?: number;
@@ -413,6 +424,10 @@ export interface Result {
   totals: number[][];
   sum: [number, number];
   reason: 'zones' | 'total' | 'draw';
+  /** Quanto vale ogni rione, solo se qualcuno vale doppio. */
+  worth?: number[];
+  /** I rioni vinti da chi aveva meno Influenza, solo se ce n'è almeno uno. */
+  low?: boolean[];
 }
 
 export interface State {
@@ -481,6 +496,8 @@ export type EvType =
   | 'game_end'
   /** Una carta toccata da un effetto senza altri eventi (es. nel mazzo): conta per «se lo fai». */
   | 'touched'
+  /** Uno Scudo ha assorbito una perdita: la carta non ha perso niente. */
+  | 'shielded'
   /** Un Evento giocato (o messo in gioco da un effetto), dopo il suo effetto. */
   | 'event_played'
   /** Due carte si uniscono: unit è quella che resta, other quella che si unisce a lei. */
@@ -585,6 +602,8 @@ export interface ZoneEffect {
   pins?(g: G, self: Unit, unit: Unit): boolean;
   zoneBonus?(g: G, self: Unit, add: (zone: number, side: Side, delta: number) => void): void;
   zoneScale?(g: G, self: Unit, scale: (zone: number, side: Side, factor: number) => void): void;
+  /** Regole di un rione: «low» = lo vince chi ha meno Influenza; «double» = vale come 2 rioni. */
+  zoneRule?(g: G, self: Unit, set: (zone: number, rule: 'low' | 'double') => void): void;
   tieBreak?(g: G, self: Unit, zone: number): Side | null;
   hides?(g: G, self: Unit, unit: Unit): boolean;
   nullifies?: 'all' | 'foes';
@@ -701,6 +720,8 @@ export interface Runtime {
   gainDepth: number;
   /** >0 mentre si ripete o si copia un «All'arrivo» (niente ripetizioni dentro le ripetizioni). */
   repeating: number;
+  /** >0 mentre una carta diventata GIGANTE rifà il suo «All'arrivo»: lì dentro nessun'altra lo rifà (niente giri all'infinito). */
+  growing?: number;
   quiet: boolean;
   frames: Frame[] | null;
   /** Eventi nati direttamente da un effetto (non dalle reazioni), per «se lo fai» e «per ogni carta colpita». */
@@ -716,6 +737,7 @@ export interface Runtime {
   discardDepth?: number;
   /** Azioni «Alla pesca» dentro altre azioni «Alla pesca»: al massimo 3 di fila. */
   drawDepth?: number;
+  hiddenDepth?: number;
   /** Carte riportate in gioco una dentro l'altra (per non girare all'infinito). */
   reviveDepth?: number;
   /** «Su carte sempre diverse»: le carte già colpite dalle ripetizioni di questo effetto. */
@@ -783,6 +805,10 @@ export interface Db {
   combo?: (codes: string[]) => ZoneEffect;
   /** Le carte con un effetto «Dalla mano o dal mazzo» (per non guardare tutte le altre a ogni evento). */
   hidden?: Set<string>;
+  /** Fra le carte o gli Imprevisti c'è una regola di rione («vince chi ha meno», «vale doppio»). */
+  zoneRules?: boolean;
+  /** Fra le carte c'è uno scambio di mani: il bot guarda anche quante carte ha in mano. */
+  handSwap?: boolean;
   /** Le carte che gli effetti degli altri non vedono e non toccano (di solito nessuna: così il motore non perde tempo). */
   untouchable?: Set<string>;
   /** Fa un'azione di un modello con self (per le azioni legate alle carte: «quando la giochi, ripete…»). */

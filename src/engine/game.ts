@@ -27,7 +27,8 @@ import {
   inPlay,
   isEventCode,
   resolveEvent,
-  leadCount,
+  leadWorth,
+  worthNeeded,
   log,
   makeUnit,
   randInt,
@@ -54,7 +55,7 @@ import {
 } from './core';
 import { botDecider } from './deciders';
 import { cardTexts } from './effects/compile';
-import { codePasses } from './effects/helpers';
+import { allFilters, codePasses } from './effects/helpers';
 import { W } from './theme';
 import type { Db, Decider, ForceMode, G, HandCard, Move, Pending, Play, PlanStep, Result, Side, SideState, State, Threat, Unit } from './types';
 
@@ -63,6 +64,8 @@ export interface Setup {
   seed: number;
   /** Facoltativo: Imprevisti fissati (3 in gioco + 3 di riserva), per i test. */
   threatIds?: string[];
+  /** Una prova dell'EDITOR: la carta da provare si pesca al primo turno, con i Dadi per giocarla subito; l'Imprevisto da provare sta nel primo rione. */
+  trial?: { code?: string; threat?: string };
 }
 
 function emptySide(deck: string[]): SideState {
@@ -155,6 +158,13 @@ export function createGame(db: Db, setup: Setup, deciders?: [Decider, Decider]):
   const { threats, reserve } = pickThreats(g, setup.threatIds);
   s.threats = threats;
   s.reserve = reserve;
+  const trial = setup.trial;
+  const wanted = trial?.threat && db.threats.find((t) => t.id === trial.threat);
+  if (wanted) {
+    const rest = [...threats, ...reserve].filter((t) => t.id !== wanted.id);
+    s.threats = [wanted, ...rest.slice(0, CONFIG.zones - 1)];
+    s.reserve = rest.slice(CONFIG.zones - 1);
+  }
 
   const inDecks = new Set([...setup.decks[0], ...setup.decks[1]]);
   const candidates = Object.keys(db.cards).filter((c) => !inDecks.has(c));
@@ -168,10 +178,19 @@ export function createGame(db: Db, setup: Setup, deciders?: [Decider, Decider]):
     for (const code of s.sides[side].deck.slice()) fxCode(g, code)?.gameStart?.(g, side, code);
   }
 
+  // La carta da provare: in fondo al mazzo mentre si pesca la mano iniziale, in cima per la pescata del primo turno
+  // (così scattano anche i suoi effetti «Alla pesca» e «appena pescata»).
+  const mine = s.sides[0];
+  const tried = trial?.code && mine.deck.includes(trial.code) ? trial.code : null;
+  if (tried) {
+    mine.deck = [...mine.deck.filter((c) => c !== tried), tried];
+    mine.chargePerm += Math.max(0, card(g, tried).cost - 1);
+  }
   for (const side of [0, 1] as Side[]) {
     for (let i = 0; i < CONFIG.startingHand; i++) drawCard(g, side);
   }
   for (const sd of s.sides) sd.opening = sd.hand.map((h) => h.code);
+  if (tried && mine.deck.includes(tried)) mine.deck = [tried, ...mine.deck.filter((c) => c !== tried)];
   startTurn(g);
   return g;
 }
@@ -195,7 +214,7 @@ export function startTurn(g: G) {
   // Chi comincia il turno in vantaggio (conduce più rioni): per «turno iniziato in vantaggio».
   const lead = computeBoard(g);
   for (const side of [0, 1] as Side[]) {
-    if (leadCount(lead, side) > leadCount(lead, side === 0 ? 1 : 0)) s.sides[side].ledStarts = (s.sides[side].ledStarts ?? 0) + 1;
+    if (leadWorth(lead, side) > leadWorth(lead, side === 0 ? 1 : 0)) s.sides[side].ledStarts = (s.sides[side].ledStarts ?? 0) + 1;
   }
   if (g.rt.frames) g.rt.ctx = `Turno ${s.turn}: si pesca e arrivano i ${W.dice}`;
   for (const side of [0, 1] as Side[]) {
@@ -296,7 +315,7 @@ export function playCost(g: G, side: Side, hc: HandCard, zone: number, before?: 
     if (m.kind !== 'cost' || !markActive(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
     if (m.zone !== undefined && m.zone !== zone) continue;
-    if (m.filter && m.filter !== 'none' && !(m.filter === 'created' ? !!hc.created : codePasses(g, hc.code, m.filter, m.fn ?? 0))) continue;
+    if (m.filter && m.filter !== 'none' && !allFilters(m.filter, m.fn ?? 0, (k, n) => (k === 'created' ? !!hc.created : codePasses(g, hc.code, k, n)))) continue;
     if (m.maxCost !== undefined) cap = Math.min(cap, m.maxCost);
     else cost += m.amount ?? 0;
   }
@@ -817,7 +836,7 @@ function revealCard(g: G, side: Side, pend: Pending) {
     if (m.side !== null && m.side !== side) continue;
     if (m.zone !== undefined && m.zone !== pend.zone) continue;
     if (m.uses !== undefined && m.uses <= 0) continue;
-    if (m.filter && m.filter !== 'none' && !(m.filter === 'created' ? !!pend.hc.created : codePasses(g, code, m.filter, m.fn ?? 0))) continue;
+    if (m.filter && m.filter !== 'none' && !allFilters(m.filter, m.fn ?? 0, (k, n) => (k === 'created' ? !!pend.hc.created : codePasses(g, code, k, n)))) continue;
     switch (m.mode) {
       case 'zero':
         u.base = 0;
@@ -991,18 +1010,23 @@ function checkObjectives(g: G) {
 export function zoneResult(g: G): Result {
   const b = computeBoard(g);
   const zones = b.leader;
-  const c0 = zones.filter((z) => z === 0).length;
-  const c1 = zones.filter((z) => z === 1).length;
+  const c0 = leadWorth(b, 0);
+  const c1 = leadWorth(b, 1);
+  // Solo se un rione vale doppio: così si può spiegare il conto.
+  const worth = {
+    ...(b.rules?.worth.some((w) => w > 1) ? { worth: b.rules.worth } : {}),
+    ...(b.rules?.low.some(Boolean) ? { low: b.rules.low } : {}),
+  };
   const sum: [number, number] = [0, 0];
   for (const t of b.totals) {
     sum[0] += t[0];
     sum[1] += t[1];
   }
-  const need = Math.floor(CONFIG.zones / 2) + 1;
-  if (c0 >= need) return { winner: 0, zones, totals: b.totals, sum, reason: 'zones' };
-  if (c1 >= need) return { winner: 1, zones, totals: b.totals, sum, reason: 'zones' };
-  if (sum[0] !== sum[1]) return { winner: sum[0] > sum[1] ? 0 : 1, zones, totals: b.totals, sum, reason: 'total' };
-  return { winner: null, zones, totals: b.totals, sum, reason: 'draw' };
+  const need = worthNeeded(b);
+  if (c0 >= need) return { winner: 0, zones, totals: b.totals, sum, reason: 'zones', ...worth };
+  if (c1 >= need) return { winner: 1, zones, totals: b.totals, sum, reason: 'zones', ...worth };
+  if (sum[0] !== sum[1]) return { winner: sum[0] > sum[1] ? 0 : 1, zones, totals: b.totals, sum, reason: 'total', ...worth };
+  return { winner: null, zones, totals: b.totals, sum, reason: 'draw', ...worth };
 }
 
 /**
@@ -1062,8 +1086,8 @@ export function resolveTurn(
   if (rf.length === 1) first = rf[0];
   else {
     const b = computeBoard(g);
-    const l0 = leadCount(b, 0);
-    const l1 = leadCount(b, 1);
+    const l0 = leadWorth(b, 0);
+    const l1 = leadWorth(b, 1);
     first = l0 > l1 ? 0 : l1 > l0 ? 1 : (randInt(g, 2) as Side);
   }
   s.firstThisTurn = first;

@@ -323,8 +323,13 @@ export function UnitCard({
   }
   if (u?.token) {
     return (
-      <div className={`card ucard token ${flash ? 'flash' : ''} ${fxCls}`} style={fxStyle} onClick={onClick} title={`${W.token}: ${u.name}`}>
+      <div className={`card ucard token ${u.shield ? 'shielded' : ''} ${flash ? 'flash' : ''} ${fxCls}`} style={fxStyle} onClick={onClick} title={`${W.token}: ${u.name}`}>
         <FxBadges fx={fx} />
+        {u.shield > 0 && (
+          <span className="shd" title="Scudo: la prossima perdita non conta">
+            ⛨{u.shield > 1 ? u.shield : ''}
+          </span>
+        )}
         <div className="name">{u.name}</div>
         <span className="pres">{u.pres}</span>
         <div className="name kind">{W.token}</div>
@@ -337,7 +342,7 @@ export function UnitCard({
   const played = fx?.main === 'played';
   return (
     <div
-      className={`card ucard ${pending || peek ? 'pending' : ''} ${peek ? 'peek' : ''} ${u?.silenced ? 'dull' : ''} ${flash ? 'flash' : ''} ${played ? `rar-${card.rarity}` : ''} ${fxCls}`}
+      className={`card ucard ${pending || peek ? 'pending' : ''} ${peek ? 'peek' : ''} ${u?.silenced ? 'dull' : ''} ${u?.shield ? 'shielded' : ''} ${flash ? 'flash' : ''} ${played ? `rar-${card.rarity}` : ''} ${fxCls}`}
       style={played ? ({ ...fxStyle, '--rar': RARITY_COLOR[card.rarity] } as CSSProperties) : fxStyle}
       onClick={onClick}
       title={peek ? `${card.name}: l'avversario la giocherà qui` : card.name}
@@ -357,6 +362,11 @@ export function UnitCard({
       {u?.tagged && (
         <span className="tagd" title="Contrassegnata: alcuni effetti colpiscono o contano le carte con questo segno">
           ◎
+        </span>
+      )}
+      {(u?.shield ?? 0) > 0 && (
+        <span className="shd" title={u!.shield === 1 ? `Scudo: la prossima perdita di ${W.pres} non conta` : `${u!.shield} Scudi: le prossime ${u!.shield} perdite di ${W.pres} non contano`}>
+          ⛨{u!.shield > 1 ? u!.shield : ''}
         </span>
       )}
       {(u?.delays.length ?? 0) > 0 && (

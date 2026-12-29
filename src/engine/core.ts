@@ -48,7 +48,18 @@ export function cloneG(g: G, opts: { quiet?: boolean; deciders?: [Decider, Decid
   const rt = freshRuntime(quiet);
   // Le prove del bot dentro una ripetizione restano dentro la ripetizione (niente ripetizioni infinite).
   rt.repeating = g.rt.repeating;
+  rt.growing = g.rt.growing;
   rt.resolving = g.rt.resolving;
+  // Le prove per scegliere una carta dentro una reazione ricordano chi sta già reagendo: senza, la carta reagirebbe
+  // di nuovo dentro la prova, e così via all'infinito.
+  rt.reacting = new Set(g.rt.reacting);
+  rt.depth = g.rt.depth;
+  rt.gainDepth = g.rt.gainDepth;
+  rt.drawDepth = g.rt.drawDepth;
+  rt.hiddenDepth = g.rt.hiddenDepth;
+  rt.discardDepth = g.rt.discardDepth;
+  rt.eventDepth = g.rt.eventDepth;
+  rt.reviveDepth = g.rt.reviveDepth;
   // L'ultimo dado lanciato resta lo stesso; le prove del bot continuano con i loro dadi.
   rt.roll = g.rt.roll;
   if (g.rt.dice) rt.dice = { ...g.rt.dice };
@@ -595,10 +606,52 @@ export function freezeTotal(g: G, z: number, side: Side, by?: Unit): boolean {
 }
 
 export function baseLeaders(g: G): (Side | null)[] {
+  const rules = zoneRules(g);
   return baseTotals(g).map((t, z) => {
     if (g.s.zones[z].destroyed) return null;
-    return t[0] > t[1] ? 0 : t[1] > t[0] ? 1 : null;
+    const d = marginIn(rules, z, 0, t);
+    return d > 0 ? 0 : d < 0 ? 1 : null;
   });
+}
+
+// ---------- Regole dei rioni ----------
+
+export interface ZoneRules {
+  /** Il rione lo vince chi ha meno Influenza. */
+  low: boolean[];
+  /** Quanto vale il rione nel conto finale: 1, oppure 2. */
+  worth: number[];
+}
+
+/** Mentre si leggono le regole, chi chiede «sto vincendo?» le ignora: così una regola con una condizione non si insegue. */
+let readingRules = false;
+
+/** Le regole dei rioni date dalle carte in gioco e dagli Imprevisti scoperti (undefined: nessuna). Due uguali non si sommano. */
+export function zoneRules(g: G): ZoneRules | undefined {
+  if (!g.db.zoneRules || readingRules) return undefined;
+  readingRules = true;
+  try {
+    let out: ZoneRules | undefined;
+    const set = (z: number, rule: 'low' | 'double') => {
+      if (z < 0 || z >= CONFIG.zones || g.s.zones[z].destroyed) return;
+      out ??= { low: g.s.zones.map(() => false), worth: g.s.zones.map(() => 1) };
+      if (rule === 'low') out.low[z] = true;
+      else out.worth[z] = 2;
+    };
+    for (const u of g.s.units) fxOf(g, u)?.zoneRule?.(g, u, set);
+    for (let z = 0; z < CONFIG.zones; z++) {
+      for (const r of threatFx(g, z)?.rules ?? []) set(z, r);
+    }
+    return out;
+  } finally {
+    readingRules = false;
+  }
+}
+
+/** Di quanto è avanti quel lato in un rione: con «vince chi ha meno» i segni si scambiano. */
+export function marginIn(rules: ZoneRules | undefined, z: number, side: Side, t: readonly number[]): number {
+  const d = t[side] - t[other(side)];
+  return rules?.low[z] ? -d : d;
 }
 
 export interface BoardInfo {
@@ -606,6 +659,8 @@ export interface BoardInfo {
   pres: Map<number, number>;
   totals: number[][];
   leader: (Side | null)[];
+  /** Le regole dei rioni, se ce n'è almeno una. */
+  rules?: ZoneRules;
 }
 
 export function applyLossGuards(g: G, target: Unit, delta: number, by: Side | null): number {
@@ -665,7 +720,24 @@ export function isGuarded(g: G, action: GuardAction, target: Unit, by: Side | nu
   return false;
 }
 
+/** Mentre si calcola il tabellone: chi guarda l'Influenza di una carta usa quella di base (senza i «Sempre»), così il calcolo non gira in tondo. */
+let boardDepth = 0;
+
+/** L'Influenza di una carta per i filtri: quella che si vede, o quella di base mentre si sta calcolando il tabellone. */
+export function seenPresence(g: G, u: Unit): number {
+  return boardDepth > 0 ? baseOf(g, u) : presenceOf(g, u);
+}
+
 export function computeBoard(g: G): BoardInfo {
+  boardDepth++;
+  try {
+    return boardOf(g);
+  } finally {
+    boardDepth--;
+  }
+}
+
+function boardOf(g: G): BoardInfo {
   const s = g.s;
   const base = new Map<number, number>();
   for (const u of s.units) base.set(u.uid, baseOf(g, u));
@@ -775,10 +847,12 @@ export function computeBoard(g: G): BoardInfo {
   }
   applyFrozen(g, totals);
 
+  const rules = zoneRules(g);
   const leader = totals.map((t, z): Side | null => {
     if (s.zones[z].destroyed) return null;
-    if (t[0] > t[1]) return 0;
-    if (t[1] > t[0]) return 1;
+    const d = marginIn(rules, z, 0, t);
+    if (d > 0) return 0;
+    if (d < 0) return 1;
     for (const u of s.units) {
       const fx = fxOf(g, u);
       const r = fx?.tieBreak?.(g, u, z);
@@ -787,7 +861,7 @@ export function computeBoard(g: G): BoardInfo {
     return threatFx(g, z)?.tie?.(g, z) ?? null;
   });
 
-  return { base, pres, totals, leader };
+  return { base, pres, totals, leader, ...(rules ? { rules } : {}) };
 }
 
 export function presenceOf(g: G, u: Unit, board?: BoardInfo): number {
@@ -797,6 +871,14 @@ export function presenceOf(g: G, u: Unit, board?: BoardInfo): number {
 export function leadCount(board: BoardInfo, side: Side): number {
   return board.leader.filter((l) => l === side).length;
 }
+
+/** Quanto valgono i rioni che quel lato sta vincendo (uno che «vale doppio» conta 2). */
+export function leadWorth(board: BoardInfo, side: Side): number {
+  return board.leader.reduce<number>((a, l, z) => a + (l === side ? (board.rules?.worth[z] ?? 1) : 0), 0);
+}
+
+/** Con quanto si vince la partita: più della metà di quello che valgono i rioni (2 su 3, di solito). */
+export const worthNeeded = (board: BoardInfo): number => Math.floor((board.rules?.worth ?? board.leader.map(() => 1)).reduce((a, b) => a + b, 0) / 2) + 1;
 
 // ---------- Eventi ----------
 
@@ -894,12 +976,76 @@ export function changePresence(g: G, u: Unit, delta: number, by: Side | null): n
   let d = delta * ampFactor(g, u, delta);
   if (d < 0) d = applyLossGuards(g, u, d, by);
   if (d === 0) return 0;
+  if (d < 0 && u.data.shield) return absorb(g, u, by);
   u.bonus += d;
   if (d < 0) u.data.hit = 1;
   if (d < 0) g.s.lostAll = (g.s.lostAll ?? 0) - d;
   if (d < 0 && by !== null && by !== u.side) g.s.sides[by].inflicted = (g.s.sides[by].inflicted ?? 0) - d;
   emit(g, { type: d > 0 ? 'gained' : 'lost', unit: u, amount: Math.abs(d), by, zone: u.zone, side: u.side });
   return d;
+}
+
+/** Uno Scudo assorbe tutta la perdita e si consuma. Per chi la voleva dare non è successo niente («se lo fai» no). */
+function absorb(g: G, u: Unit, by: Side | null): 0 {
+  u.data.shield--;
+  if (u.data.shield <= 0) delete u.data.shield;
+  log(g, '{0}: lo Scudo assorbe la perdita.', [u]);
+  const rt = g.rt;
+  const trace = rt.trace;
+  rt.trace = null;
+  try {
+    emit(g, { type: 'shielded', unit: u, zone: u.zone, side: u.side, by });
+  } finally {
+    rt.trace = trace;
+  }
+  rt.spared = true;
+  return 0;
+}
+
+/** Quanti Scudi può avere una carta insieme. */
+export const MAX_SHIELDS = 5;
+/** Dà n Scudi a una carta in gioco. */
+export function addShield(g: G, u: Unit, n: number): boolean {
+  if (!inPlay(g, u) || shielded(g, u)) return false;
+  const had = u.data.shield ?? 0;
+  if (had >= MAX_SHIELDS) return false;
+  u.data.shield = Math.min(MAX_SHIELDS, had + n);
+  log(g, `{0} prende ${n === 1 ? 'uno Scudo' : `${n} Scudi`}.`, [u]);
+  noteTouched(g, u.side, u.code ?? '', u);
+  return true;
+}
+
+/**
+ * I due giocatori si scambiano le mani: tutte le carte, oppure n a caso per uno. Le carte tengono le loro modifiche;
+ * quelle intoccabili restano dove sono, e nessuna mano supera il massimo.
+ */
+export function swapHands(g: G, self: Unit, n: number | 'all'): boolean {
+  if (handLocked(g)) return false;
+  const free = ([0, 1] as Side[]).map((sd) => {
+    const list = g.s.sides[sd].hand.filter((h) => !shieldedHand(g, sd, h));
+    return n === 'all' ? list : shuffleInPlace(g, list).slice(0, n);
+  });
+  // Con «n a caso» si scambiano tante carte quante ne hanno tutti e due.
+  if (n !== 'all') for (const l of free) l.splice(Math.min(free[0].length, free[1].length));
+  const stay = [0, 1].map((sd) => g.s.sides[sd].hand.length - free[sd].length);
+  // Le carte che non ci stanno restano a chi le aveva.
+  for (let k = 0; k < CONFIG.handLimit * 2; k++) {
+    const over = [0, 1].find((sd) => stay[sd] + free[1 - sd].length > CONFIG.handLimit);
+    if (over === undefined) break;
+    free[1 - over].pop();
+    stay[1 - over]++;
+  }
+  if (!free[0].length && !free[1].length) return false;
+  for (const sd of [0, 1] as Side[]) g.s.sides[sd].hand = g.s.sides[sd].hand.filter((h) => !free[sd].includes(h));
+  for (const sd of [0, 1] as Side[]) g.s.sides[sd].hand.push(...free[1 - sd]);
+  log(g, n === 'all' ? '{0}: i giocatori si scambiano le mani.' : `{0}: i giocatori si scambiano ${free[0].length === 1 ? 'una carta' : `${free[0].length} carte`} della mano.`, [self]);
+  for (const sd of [0, 1] as Side[]) {
+    // Ognuno sa quali carte ha dato: adesso sono nella mano dell'altro.
+    const gave = free[sd].map((h) => h.code);
+    if (gave.length) seen(g, sd, `Ora in mano all'avversario: ${gave.map((c) => card(g, c).name).join(', ')}.`, gave);
+    for (const h of free[1 - sd]) emit(g, { type: 'hand_added', side: sd, code: h.code });
+  }
+  return true;
 }
 
 /** Una tua carta ha rubato Influenza: la ricorda una volta sola (per la meta «N tue carte hanno rubato»). */

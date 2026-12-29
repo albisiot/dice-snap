@@ -153,13 +153,13 @@ export function loadCustomCards(list: unknown): { cards: CardDef[]; errors: stri
   return { cards, errors };
 }
 
-/** Carte create ricevute (link o file): tiene solo quelle valide, i loro effetti possono indicarsi fra loro. */
-export function cleanIncoming(list: unknown, max = 60): { cards: CardDef[]; discarded: string[] } {
+/** Carte create ricevute (link o file): tiene solo quelle valide, i loro effetti possono indicarsi fra loro. extra: altri codici che possono indicare (gli Imprevisti creati arrivati con loro). */
+export function cleanIncoming(list: unknown, max = 60, extra: Iterable<string> = []): { cards: CardDef[]; discarded: string[] } {
   const discarded: string[] = [];
   const raws = Array.isArray(list) ? list : [];
   if (raws.length > max) discarded.push(`Troppe carte create: tengo le prime ${max}.`);
   const kept = raws.slice(0, max);
-  const known = new Set(kept.filter(isObj).map((r) => r.code).filter(isCustomCode));
+  const known = new Set<string>([...kept.filter(isObj).map((r) => r.code).filter(isCustomCode), ...extra]);
   const cards: CardDef[] = [];
   const seen = new Set<string>();
   for (const raw of kept) {
@@ -246,12 +246,13 @@ export function customRefs(effects: EffectSpec[] | undefined): string[] {
     const t = TEMPLATES[e.template];
     for (const d of t?.params ?? []) if (d.type === 'card' && isCustomCode(e.params?.[d.key])) out.push(e.params[d.key] as string);
     if (isCustomCode(e.ec)) out.push(e.ec);
+    if (isCustomCode(e.ec2)) out.push(e.ec2);
   }
   return out;
 }
 const refsOf = (card: CardDef) => [...customRefs(card.effects), ...(isCustomCode(card.next) ? [card.next] : [])];
 
-const pointsTo = (e: EffectSpec, code: string) => e.ec === code || (TEMPLATES[e.template]?.params ?? []).some((d) => d.type === 'card' && e.params?.[d.key] === code);
+const pointsTo = (e: EffectSpec, code: string) => e.ec === code || e.ec2 === code || (TEMPLATES[e.template]?.params ?? []).some((d) => d.type === 'card' && e.params?.[d.key] === code);
 
 /** Toglie gli effetti che indicano una carta (cancellata), con quelli legati a loro («Se lo fai», «Altrimenti»…). */
 export function dropCardRefs(effects: EffectSpec[], code: string): EffectSpec[] {

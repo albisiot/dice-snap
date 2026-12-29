@@ -31,6 +31,8 @@ export interface MatchRecord {
   start?: number[];
   turns: TurnRecord[];
   createdAt: number;
+  /** Una prova dell'EDITOR: non si salva e non sostituisce la partita in corso. */
+  trial?: { code?: string; threat?: string };
 }
 
 /**
@@ -69,10 +71,21 @@ export function newMatch(cards: CardDef[], threats: Threat[], playerDeck: string
   };
 }
 
+/** Una partita di prova dell'EDITOR con la carta (o l'Imprevisto) come lo vedi adesso, anche se non è ancora salvato. */
+export function trialMatch(cards: CardDef[], threats: Threat[], deck: string[], level: BotLevel, seed: number, what: { card?: CardDef; threat?: Threat }): MatchRecord {
+  const { card: c, threat: t } = what;
+  const swap = <T,>(list: T[], one: T | undefined, same: (x: T) => boolean) => (!one ? list : list.some(same) ? list.map((x) => (same(x) ? one : x)) : [...list, one]);
+  const mine = c && !deck.includes(c.code) ? [c.code, ...deck.slice(0, -1)] : deck;
+  return {
+    ...newMatch(swap(cards, c, (x) => x.code === c?.code), swap(threats, t, (x) => x.id === t?.id), mine, level, seed),
+    trial: { ...(c ? { code: c.code } : {}), ...(t ? { threat: t.id } : {}) },
+  };
+}
+
 /** La preparazione della partita, con le tue scelte di inizio partita già date. */
 function setupGame(rec: MatchRecord): G {
   const db = dbFor(rec.cards, rec.threats);
-  return createGame(db, { decks: rec.decks, seed: rec.seed }, [rec.start ? answersDecider(rec.start) : botDecider, botDecider]);
+  return createGame(db, { decks: rec.decks, seed: rec.seed, ...(rec.trial ? { trial: rec.trial } : {}) }, [rec.start ? answersDecider(rec.start) : botDecider, botDecider]);
 }
 
 /** Prepara la partita: se manca una tua scelta di inizio partita, restituisce le opzioni (il chiamante riprova con una risposta in più). */

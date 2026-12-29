@@ -16,6 +16,7 @@ export type FxKind =
   | 'played'
   | 'mute'
   | 'tag'
+  | 'shield'
   | 'swap'
   | 'morph'
   | 'die'
@@ -278,14 +279,15 @@ const NO_UNIT: UnitView = {
   large: false,
   textOf: null,
   created: false,
+  shield: 0,
   delays: [],
   talents: {},
 };
 
 /** Più animazioni sulla stessa carta: vale la prima di queste. */
-const ORDER: FxKind[] = ['move', 'swap', 'morph', 'new', 'played', 'mute', 'down', 'up', 'tag', 'die'];
+const ORDER: FxKind[] = ['move', 'swap', 'morph', 'new', 'played', 'mute', 'down', 'up', 'shield', 'tag', 'die'];
 /** Quello che un effetto fa a un'altra carta, sul tabellone e nella mano: le si manda una scintilla. */
-const HIT_UNIT = new Set<FxKind>(['up', 'down', 'elim', 'exile', 'back', 'gone', 'new', 'mute', 'tag', 'swap', 'morph']);
+const HIT_UNIT = new Set<FxKind>(['up', 'down', 'elim', 'exile', 'back', 'gone', 'new', 'mute', 'tag', 'shield', 'swap', 'morph']);
 const HIT_HAND = new Set<FxKind>(['cost', 'hup', 'hdown', 'hmark', 'discard']);
 
 /** Il risultato dell'ultimo dado lanciato da quella carta in questo passo, se ne ha lanciato uno. */
@@ -396,6 +398,11 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
       if (u.tagged && !p.tagged && !p.hidden) {
         kinds.push('tag');
         f.badges.push({ k: 'tag', t: '◎ Segnata' });
+      }
+      // Scudo dato, o consumato per parare una perdita.
+      if (u.shield !== p.shield && !turned) {
+        kinds.push('shield');
+        f.badges.push({ k: 'shield', t: u.shield > p.shield ? '⛨ Scudo' : '⛨ Parata' });
       }
       if (p.pres !== null && u.pres !== null && p.pres !== u.pres && !u.hidden) {
         const d = u.pres - p.pres;
@@ -548,7 +555,7 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
   const zones = new Set<number>();
   view.zones.forEach((z, i) => {
     const p = prevView.zones[i];
-    if (z.threat?.name !== p.threat?.name || z.threat?.abilities.join() !== p.threat?.abilities.join() || z.revealed !== p.revealed || z.peeked !== p.peeked || z.destroyed !== p.destroyed || z.silenced !== p.silenced)
+    if (z.threat?.name !== p.threat?.name || z.threat?.abilities.join() !== p.threat?.abilities.join() || z.revealed !== p.revealed || z.peeked !== p.peeked || z.destroyed !== p.destroyed || z.silenced !== p.silenced || z.low !== p.low || z.worth !== p.worth)
       zones.add(i);
   });
 

@@ -2,11 +2,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { fullCatalog, type Overrides } from './data/catalog';
 import { customFor, customRefs, dropCardRefs, mergeCustom, type MergeResult } from './data/custom';
-import { threatsWith, type ThreatOverrides } from './data/threatMods';
-import type { CardDef } from './engine/types';
-import { rememberCardNames } from './engine/effects/templates';
+import { dropThreatRefs, isCustomThreat, mergeThreats, remapThreatRefs, threatsFor, threatsWith, type ThreatOverrides } from './data/threatMods';
+import { CONFIG } from './engine/config';
+import type { CardDef, EffectSpec, Threat } from './engine/types';
+import { rememberCardNames, setExtraThreats } from './engine/effects/templates';
 import { validateDeck } from './engine/game';
-import { newMatch, prepareMatch, type MatchRecord } from './engine/match';
+import { newMatch, prepareMatch, trialMatch, type MatchRecord } from './engine/match';
 import { backState, useBack } from './ui/back';
 import { CardsScreen, DeckList } from './ui/Decks';
 import { Home } from './ui/Home';
@@ -104,18 +105,18 @@ export function App() {
     return () => clearTimeout(t);
   }, [record]);
 
-  // Carte ufficiali con le modifiche + carte create (ricontrollate a ogni cambio).
-  const full = useMemo(() => fullCatalog(overrides, customRaw), [overrides, customRaw]);
-  const catalog = full.cards;
-  const custom = full.custom;
-  // Gli Imprevisti con le tue modifiche (ricontrollate: quelle non valide si ignorano).
+  // Gli Imprevisti ufficiali con le tue modifiche e quelli creati (ricontrollati: quelli non validi si ignorano).
+  // Prima delle carte: i loro effetti possono portare in gioco un Imprevisto creato.
   const threatSet = useMemo(() => threatsWith(threatRaw), [threatRaw]);
   const threats = threatSet.threats;
   const threatMods = (threatRaw && typeof threatRaw === 'object' && !Array.isArray(threatRaw) ? threatRaw : {}) as ThreatOverrides;
-  const updateThreatMods = (m: ThreatOverrides) => {
-    setThreatRaw(m);
-    saveThreatMods(m);
-  };
+  // Carte ufficiali con le modifiche + carte create (ricontrollate a ogni cambio, anche degli Imprevisti).
+  const full = useMemo(() => {
+    void threatSet;
+    return fullCatalog(overrides, customRaw);
+  }, [overrides, customRaw, threatSet]);
+  const catalog = full.cards;
+  const custom = full.custom;
   const deck = decks.find((d) => d.id === settings.deckId) ?? decks[0];
   // I nomi delle carte create, per i testi degli effetti (come faceva prima la compilazione qui sotto, che non serve più).
   useMemo(() => rememberCardNames(catalog), [catalog]);
@@ -138,28 +139,48 @@ export function App() {
     setOverrides(o);
     saveOverrides(o);
   };
+  /** Toglie dalle carte del catalogo modificate gli effetti che indicano qualcosa di cancellato. */
+  const dropFromOverrides = (drop: (effects: EffectSpec[]) => EffectSpec[]) => {
+    const next: Overrides = {};
+    let changed = false;
+    for (const [code, o] of Object.entries(overrides)) {
+      const effects = o.effects && drop(o.effects);
+      changed ||= !!o.effects && effects!.length !== o.effects.length;
+      next[code] = o.effects ? { ...o, effects } : o;
+    }
+    if (changed) updateOverrides(next);
+  };
   /** Nuove carte create; removed: il codice di una carta cancellata, da togliere anche dai mazzi. */
   const updateCustom = (list: CardDef[], removed?: string) => {
     if (removed) {
       // Una carta cancellata sparisce dai mazzi e dagli effetti che la indicavano (anche nelle modifiche alle carte del catalogo).
       list = list.map((c) => ({ ...c, effects: dropCardRefs(c.effects, removed) }));
       if (decks.some((d) => d.cards.includes(removed))) updateDecks(decks.map((d) => ({ ...d, cards: d.cards.filter((c) => c !== removed) })));
-      const next: Overrides = {};
-      let changed = false;
-      for (const [code, o] of Object.entries(overrides)) {
-        const effects = o.effects && dropCardRefs(o.effects, removed);
-        changed ||= !!o.effects && effects!.length !== o.effects.length;
-        next[code] = o.effects ? { ...o, effects } : o;
-      }
-      if (changed) updateOverrides(next);
+      dropFromOverrides((e) => dropCardRefs(e, removed));
     }
     setCustomRaw(list);
     saveCustom(list);
   };
-  const addCustom = (incoming: CardDef[]): MergeResult => {
-    const m = mergeCustom(custom, incoming);
+  /** Imprevisti modificati e creati; removed: il codice di uno creato appena cancellato, da togliere dagli effetti delle carte. */
+  const updateThreatMods = (m: ThreatOverrides, removed?: string) => {
+    if (removed) {
+      const list = custom.map((c) => ({ ...c, effects: dropThreatRefs(c.effects, removed) }));
+      if (list.some((c, i) => c.effects.length !== custom[i].effects.length)) updateCustom(list);
+      dropFromOverrides((e) => dropThreatRefs(e, removed));
+    }
+    setThreatRaw(m);
+    saveThreatMods(m);
+  };
+  /** Carte create e Imprevisti ricevuti (link o file): si aggiungono ai tuoi, con i codici sistemati. */
+  const receive = (cards: CardDef[], its: ThreatOverrides = {}) => {
+    const tm = mergeThreats(threatMods, its);
+    if (Object.keys(its).length) updateThreatMods(tm.mods);
+    // Un Imprevisto per cui non c'era più posto non si può indicare.
+    const lost = Object.keys(its).filter((id) => isCustomThreat(id) && !Object.hasOwn(tm.map, id));
+    const fix = (e: EffectSpec[]) => remapThreatRefs(lost.reduce(dropThreatRefs, e), tm.map);
+    const m: MergeResult = mergeCustom(custom, cards.map((c) => ({ ...c, effects: fix(c.effects) })));
     if (m.added.length) updateCustom(m.list);
-    return m;
+    return { cards: m, threats: tm };
   };
 
   const startMatch = () => {
@@ -171,6 +192,28 @@ export function App() {
     setScreen('match');
   };
 
+  /** Una partita di prova dell'EDITOR: sopra l'EDITOR, che resta aperto com'è. Non si salva. */
+  const [trial, setTrial] = useState<{ rec: MatchRecord; what: { card?: CardDef; threat?: Threat }; n: number; scroll: number } | null>(null);
+  const startTrial = (what: { card?: CardDef; threat?: Threat }) => {
+    // Il mazzo scelto, se si può giocare; altrimenti dodici carte del catalogo.
+    const cards = deck && !deckError ? deck.cards : catalog.slice(0, CONFIG.deckSize).map((c) => c.code);
+    setTrial((t) => ({ rec: trialMatch(catalog, threats, cards, settings.level, freshSeed(), what), what, n: (t?.n ?? 0) + 1, scroll: t?.scroll ?? window.scrollY }));
+  };
+  const exitTrial = () => {
+    if (!trial) return;
+    const y = trial.scroll;
+    setTrial(null);
+    // I nomi visti nella prova (magari non salvati) tornano quelli di prima.
+    rememberCardNames(catalog);
+    setExtraThreats(threats);
+    requestAnimationFrame(() => window.scrollTo(0, y));
+  };
+  useBack(exitTrial, 1, !!trial);
+  const inTrial = !!trial;
+  useEffect(() => {
+    if (inTrial) window.scrollTo(0, 0);
+  }, [inTrial]);
+
   const back = () => setScreen('home');
   const exitMatch = () => {
     setRecord(loadMatch());
@@ -179,14 +222,12 @@ export function App() {
   // Il tasto Indietro del telefono fa come la freccia in alto; la partita resta salvata.
   useBack(screen === 'match' ? exitMatch : back, 0, screen !== 'home');
 
-  const shareDeck = (d: Deck) =>
-    setSharing({
-      title: `il mazzo «${d.name}»`,
-      deck: d,
-      deckMods: overridesFor(d.cards, overrides),
-      // Le carte create nel mazzo e quelle che le carte (anche modificate) del mazzo indicano.
-      custom: customFor([...d.cards, ...Object.values(overridesFor(d.cards, overrides)).flatMap((o) => customRefs(o.effects))], custom),
-    });
+  const shareDeck = (d: Deck) => {
+    const deckMods = overridesFor(d.cards, overrides);
+    // Le carte create nel mazzo e quelle che le carte (anche modificate) del mazzo indicano.
+    const mine = customFor([...d.cards, ...Object.values(deckMods).flatMap((o) => customRefs(o.effects))], custom);
+    setSharing({ title: `il mazzo «${d.name}»`, deck: d, deckMods, custom: mine, threats: threatsFor([...mine, ...Object.values(deckMods)].map((c) => c.effects), threatMods) });
+  };
   const acceptImport = (applyCards: boolean) => {
     if (!incoming) return;
     const { payload } = incoming;
@@ -194,7 +235,7 @@ export function App() {
     const cards = payload.cards ?? {};
     const nCards = Object.keys(cards).length;
     // Le carte create arrivano sempre (un mazzo che le contiene senza di loro non si gioca).
-    const m = addCustom(payload.custom ?? []);
+    const { cards: m, threats: tm } = receive(payload.custom ?? [], payload.threats);
     if (m.added.length) done.push(m.added.length === 1 ? `Aggiunta la carta creata «${m.added[0].name}».` : `Aggiunte ${m.added.length} carte create.`);
     if (m.full.length) done.push(`Non c'era posto per: ${m.full.join(', ')}.`);
     if (payload.deck) {
@@ -206,18 +247,17 @@ export function App() {
       done.push(`Mazzo «${name}» aggiunto e scelto per giocare.`);
     }
     if (nCards && (applyCards || !payload.deck)) {
-      updateOverrides({ ...overrides, ...remapOverrides(cards, m.map) });
+      updateOverrides({ ...overrides, ...remapOverrides(cards, m.map, tm.map) });
       done.push(nCards === 1 ? 'Applicata 1 carta modificata.' : `Applicate ${nCards} carte modificate.`);
     }
     const nThreats = Object.keys(payload.threats ?? {}).length;
-    if (nThreats) {
-      updateThreatMods({ ...threatMods, ...payload.threats });
-      done.push(nThreats === 1 ? 'Applicato 1 Imprevisto modificato.' : `Applicati ${nThreats} Imprevisti modificati.`);
-    }
+    if (tm.changed.length) done.push(tm.changed.length === 1 ? 'Applicato 1 Imprevisto modificato.' : `Applicati ${tm.changed.length} Imprevisti modificati.`);
+    if (tm.added.length) done.push(tm.added.length === 1 ? `Aggiunto l'Imprevisto «${tm.added[0]}».` : `Aggiunti ${tm.added.length} Imprevisti creati.`);
+    if (tm.full.length) done.push(`Non c'era posto per: ${tm.full.join(', ')}.`);
     setIncoming(null);
     if (!payload.deck) setEditorTab((t) => ({ tab: nThreats && !nCards && !payload.custom?.length ? 'threats' : 'cards', n: t.n + 1 }));
     if (screen !== 'match') setScreen(payload.deck ? 'decks' : 'editor');
-    if (!payload.deck && !nCards && !nThreats && m.added.length === 0 && m.same.length) done.push('Avevi già queste carte.');
+    if (!done.length && (m.same.length || tm.same.length)) done.push(m.same.length ? 'Avevi già queste carte.' : 'Avevi già questi Imprevisti.');
     setNotice({ text: done.length ? done.join(' ') : 'Niente da aggiungere.' });
   };
 
@@ -273,23 +313,34 @@ export function App() {
   if (screen === 'cards') return view(<CardsScreen cards={catalog} mine={custom} onBack={back} />);
   if (screen === 'editor') {
     return view(
-      <Editor
-        key={editorTab.n}
-        initialTab={editorTab.tab}
-        overrides={overrides}
-        onChange={updateOverrides}
-        custom={custom}
-        customErrors={full.customErrors}
-        onCustomChange={updateCustom}
-        onAddCustom={addCustom}
-        threats={threats}
-        threatMods={threatMods}
-        threatErrors={threatSet.errors}
-        onThreatChange={updateThreatMods}
-        onShare={setSharing}
-        onImport={() => setPasting(true)}
-        onBack={back}
-      />,
+      <>
+        <div className="screen" hidden={!!trial}>
+          <Editor
+            key={editorTab.n}
+            initialTab={editorTab.tab}
+            overrides={overrides}
+            onChange={updateOverrides}
+            custom={custom}
+            customErrors={full.customErrors}
+            onCustomChange={updateCustom}
+            onReceive={receive}
+            threats={threats}
+            threatMods={threatMods}
+            threatErrors={threatSet.errors}
+            onThreatChange={updateThreatMods}
+            onShare={setSharing}
+            onImport={() => setPasting(true)}
+            onTry={startTrial}
+            onNotice={(text) => setNotice({ text })}
+            onBack={back}
+          />
+        </div>
+        {trial && (
+          <Safe key={trial.n} fallback={(e) => <BrokenMatch error={e} trial onRestart={() => startTrial(trial.what)} onBack={exitTrial} />}>
+            <Match record={trial.rec} speed={settings.speed} onExit={exitTrial} onRematch={() => startTrial(trial.what)} />
+          </Safe>
+        )}
+      </>,
     );
   }
   if (screen === 'guide') {

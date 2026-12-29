@@ -4,6 +4,7 @@ import { CONFIG } from '../config';
 import {
   addChargeNext,
   addChargeNow,
+  addShield,
   addToken,
   affinityOf,
   card,
@@ -23,7 +24,7 @@ import { FAMILIES, type Faction, type G, type Side, type Threat, type ThreatEffe
 import { num, str, type Opt, type P } from './helpers';
 import type { ParamDef } from './templates';
 
-export const MAX_THREAT_EFFECTS = 2;
+export const MAX_THREAT_EFFECTS = 3;
 
 /** Le carte di un rione che un Imprevisto vede: tutte tranne quelle intoccabili. */
 const unitsIn = (g: G, zone: number, side?: Side): Unit[] => (g.db.untouchable?.size ? allIn(g, zone, side).filter((u) => !isUntouchable(g, u)) : allIn(g, zone, side));
@@ -204,6 +205,22 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
         },
       };
     },
+  },
+  {
+    id: 't_low',
+    label: `Qui vince chi ha meno ${W.pres}`,
+    group: 'Sempre',
+    params: [],
+    text: () => `Qui vince chi ha meno ${W.pres}.`,
+    build: () => ({ rules: ['low'] }),
+  },
+  {
+    id: 't_double',
+    label: `Questo ${W.zone} vale doppio`,
+    group: 'Sempre',
+    params: [],
+    text: () => `Questo ${W.zone} vale doppio: chi lo vince ne conquista 2.`,
+    build: () => ({ rules: ['double'] }),
   },
   {
     id: 't_affinity',
@@ -433,6 +450,7 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
         { v: 'draw', label: 'chi la gioca pesca una carta (una volta per turno)' },
         { v: 'dice', label: `chi la gioca ha +1 ${W.die} nel prossimo turno (una volta per turno)` },
         { v: 'pres', label: `la carta prende ${W.pres} in più o in meno (per sempre)` },
+        { v: 'shield', label: 'la carta prende uno Scudo (assorbe la prossima perdita)' },
       ]),
       int('amount', 'Quanto (−2…+2, non 0)', -2, 2, 1, (p) => str(p, 'what') === 'pres'),
     ],
@@ -440,6 +458,8 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
       switch (str(p, 'what')) {
         case 'pres':
           return `Ogni carta che arriva qui prende ${signed(num(p, 'amount'))} ${W.pres}.`;
+        case 'shield':
+          return `Ogni carta che arriva qui prende uno Scudo: la prossima volta che perde ${W.pres}, non la perde.`;
         case 'dice':
           return `Quando giochi una carta qui, hai +1 ${W.die} nel prossimo turno (una volta per turno).`;
         default:
@@ -451,6 +471,10 @@ export const THREAT_TEMPLATES: ThreatTemplate[] = [
         const what = str(p, 'what');
         if (what === 'pres') {
           changePresence(g, u, num(p, 'amount'), null);
+          return;
+        }
+        if (what === 'shield') {
+          addShield(g, u, 1);
           return;
         }
         if (!played || !onceThisTurn(g, z, u.side, 't_arrive')) return;
@@ -534,6 +558,8 @@ export function compileThreat(t: Pick<Threat, 'effects'>): ThreatFx | null {
   if (revealed) out.revealed = revealed;
   if (endTurn) out.endTurn = endTurn;
   if (arrive) out.arrive = arrive;
+  const rules = parts.flatMap((x) => x.rules ?? []);
+  if (rules.length) out.rules = rules;
   if (blocks.length) out.blocked = (g, z, side, code) => blocks.some((f) => f(g, z, side, code));
   if (ties.length)
     out.tie = (g, z) => {

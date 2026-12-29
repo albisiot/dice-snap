@@ -212,6 +212,8 @@ function quickPlan(g: G, side: Side): Play[] {
   const foe = other(side);
   const b = computeBoard(g);
   const margin = [0, 1, 2].map((z) => (g.s.zones[z].destroyed ? Infinity : b.totals[z][side] - b.totals[z][foe]));
+  // Dove vince chi ha meno, le carte ci vanno per ultime.
+  const late = (z: number) => (b.rules?.low[z] ? 1000 : 0);
   const pres = (hid: number) => {
     const hc = g.s.sides[side].hand.find((h) => h.hid === hid)!;
     return card(g, hc.code).presence + hc.presMod;
@@ -219,7 +221,7 @@ function quickPlan(g: G, side: Side): Play[] {
   const hand = g.s.sides[side].hand.slice().sort((a, c) => pres(c.hid) - pres(a.hid));
   const plays: Play[] = [];
   for (const hc of hand) {
-    const zones = [0, 1, 2].filter((z) => margin[z] !== Infinity).sort((a, c) => margin[a] - margin[c]);
+    const zones = [0, 1, 2].filter((z) => margin[z] !== Infinity).sort((a, c) => margin[a] + late(a) - margin[c] - late(c));
     for (const z of zones) {
       const trial = [...plays, { hid: hc.hid, zone: z }];
       if (!validatePlays(g, side, trial)) {

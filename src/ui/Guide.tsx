@@ -82,6 +82,10 @@ export function Guide({ compact }: { compact?: boolean }) {
         <ul>
           <li>Un {W.zone} è di chi ha più {W.pres} lì; a parità non è di nessuno. Un {W.zone} distrutto non è di nessuno.</li>
           <li>Vince chi conduce almeno 2 {W.zones}. Altrimenti vince chi ha più {W.pres} sommando tutti i {W.zones}; se anche quella è pari, è parità.</li>
+          <li>
+            Due regole possono cambiare un {W.zone}, e si leggono sul tabellone: <b>▼ vince chi ha meno</b> {W.pres}, e <b>×2 vale doppio</b> (chi
+            lo vince ne conquista 2: per vincere la partita serve più della metà di quello che valgono tutti).
+          </li>
           <li>Alcuni effetti allungano la partita, fino a {CONFIG.maxTurns} turni.</li>
         </ul>
       </Sec>
@@ -633,23 +637,43 @@ export function Guide({ compact }: { compact?: boolean }) {
             si scopre un {W.threat}» e «Quando si scopre l'{W.threat} di questo {W.zone}» (chi è già in gioco quando si scopre).
           </li>
           <li>
+            <b>Scudo</b> (segno ⛨): assorbe la prossima perdita di {W.pres} di quella carta, poi si consuma. Se ne possono avere più d'uno.
+          </li>
+          <li>
+            <b>Mani e {W.zones}</b>: «I giocatori si scambiano le mani», tutte o N carte a caso per uno; «Cambia la regola di un {W.zone}» fa vincere
+            lì chi ha meno {W.pres}, o lo fa valere doppio.
+          </li>
+          <li>
+            <b>Fuori dal tabellone</b>: molte azioni possono scattare anche quando la carta è ancora in mano o nel mazzo (campo «Dalla mano o dal
+            mazzo» dell'EDITOR), oppure quando viene scartata. Una reazione può avere due filtri insieme («una carta con Costo 2 o meno e con
+            un certo talento»), come i bersagli.
+          </li>
+          <li>
+            <b>Usare l'EDITOR</b>: le azioni sono divise in gruppi e si cercano scrivendo («pesca», «chiude»); le opzioni meno usate stanno in
+            «Altre opzioni». «Annulla» torna indietro di un passo, «Duplica» copia un effetto, e un avviso ⚠ dice quando una combinazione non
+            può mai fare niente. <b>«Prova»</b> apre una partita con la carta già in mano e i {W.dice} per giocarla: non tocca la tua partita
+            in corso, e «Torna all'EDITOR» ti riporta dov'eri, anche senza aver salvato.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, famiglia, talenti, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
             mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.
           </li>
           <li>
-            <b>Cambiare gli {W.threats}</b>: nella scheda «{W.threats}» dell'EDITOR scegli per ognuno i talenti che chiede (da 1 a 3) e fino a
-            2 regole per il suo {W.zone}, fra 14 modelli: {W.pres} in più o in meno a certe carte, punti sul totale, chi vince in parità,
-            affinità doppia o nulla, carte bloccate, costi diversi, cosa succede quando si scopre, a fine turno o quando arriva una carta. Nome
-            e luogo restano quelli. «Ripristina originale» lo rimette com'era.
+            <b>Cambiare o creare gli {W.threats}</b>: nella scheda «{W.threats}» dell'EDITOR scegli per ognuno i talenti che chiede (fino a 3) e
+            fino a 3 regole per il suo {W.zone}: {W.pres} in più o in meno a certe carte, punti sul totale, chi vince in parità, vince chi ha
+            meno, {W.zone} che vale doppio, affinità doppia o nulla, carte bloccate, costi diversi, cosa succede quando si scopre, a fine turno o
+            quando arriva una carta. «Ripristina originale» rimette com'era uno di quelli del gioco. «+ Nuovo {W.threat}» ne crea uno tuo, con
+            nome e luogo: può uscire a caso come gli altri, o arrivare solo con una carta («Cambia un {W.threat}»).
           </li>
           <li>
             <b>Condividere</b>: in Mazzi ogni mazzo ha «Condividi», nell'EDITOR si condividono tutte le carte modificate o create, oppure una sola.
             Si ottiene un link (o un codice da copiare): chi lo apre vede cosa riceve e sceglie se aggiungerlo. Un mazzo porta con sé le carte
             create che contiene. Le carte ricevute si aggiungono alle tue senza sostituirne nessuna (se un nome è già usato, prende un numero). Con
-            «Importa» si incolla un link o un codice ricevuto. Nella scheda «{W.threats}», «Condividi» manda gli {W.threats} modificati.
+            «Importa» si incolla un link o un codice ricevuto. Nella scheda «{W.threats}», «Condividi» manda gli {W.threats} modificati e creati; una carta
+            porta con sé gli {W.threats} creati che usa.
           </li>
-          <li>Mazzi, carte modificate e create, {W.threats} modificati e partita in corso restano salvati su questo dispositivo.</li>
+          <li>Mazzi, carte e {W.threats} modificati e creati, e partita in corso restano salvati su questo dispositivo.</li>
         </ul>
       </Sec>
       <Sec title="Rarità e fazioni">

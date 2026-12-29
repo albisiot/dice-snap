@@ -28,7 +28,21 @@ function Broken({ title, error, children }: { title: string; error: Error; child
 }
 
 /** La partita non si apre, per esempio perché il salvataggio è rovinato. onRestart manca se il mazzo scelto non si può giocare. */
-export function BrokenMatch({ error, onRestart, onBack }: { error: Error; onRestart?: () => void; onBack: () => void }) {
+export function BrokenMatch({ error, onRestart, onBack, trial }: { error: Error; onRestart?: () => void; onBack: () => void; /** Una prova dell'EDITOR. */ trial?: boolean }) {
+  if (trial)
+    return (
+      <Broken title="Questa prova non si apre" error={error}>
+        <p>Con questa carta (o questo Imprevisto) la partita non riesce a cominciare o si ferma. Quello che stavi scrivendo nell'EDITOR è ancora lì.</p>
+        {onRestart && (
+          <button className="btn primary" onClick={onRestart}>
+            Riprova
+          </button>
+        )}
+        <button className="btn" onClick={onBack}>
+          Torna all'EDITOR
+        </button>
+      </Broken>
+    );
   return (
     <Broken title="Questa partita non si apre" error={error}>
       <p>Il salvataggio è rovinato, oppure qualcosa è andato storto. I tuoi mazzi e le tue carte non sono stati toccati.</p>

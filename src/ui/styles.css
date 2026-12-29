@@ -932,6 +932,23 @@ h4 {
   color: #f3dcff;
 }
 
+/* Scudo: assorbe la prossima perdita di Influenza. Un bordo azzurro dentro la carta e il segno a sinistra del numero. */
+.ucard.shielded {
+  box-shadow: inset 0 0 0 2px #5aaee0;
+}
+
+.ucard .shd {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  z-index: 1;
+  transform: translateY(-50%);
+  font: 700 10px/12px var(--mono);
+  padding: 0 2px;
+  background: #143e5a;
+  color: #bfe6ff;
+}
+
 /* Il compito di una carta esiliata a inizio partita: sotto il numero del mazzo, senza allargare la riga. */
 .deck-col {
   display: flex;
@@ -1805,6 +1822,12 @@ h4 {
   line-height: 1.2;
 }
 
+/* Regola del rione data da una carta o dall'Imprevisto: vince chi ha meno, vale doppio. */
+.zspecial {
+  font: 600 9.5px/1.25 var(--mono);
+  color: #ffb3c7;
+}
+
 /* Rione segnato da una carta (per un obiettivo). */
 .zflag {
   font-size: 9.5px;
@@ -2215,8 +2238,288 @@ h4 {
 
 .params {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr));
   gap: 8px;
+}
+
+/* Telefono: due campi per riga, il modulo è lungo la metà. */
+@media (max-width: 599px) {
+  .params {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.params .field > input,
+.params .field > select {
+  width: 100%;
+  min-width: 0;
+}
+
+.ed-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ed-nums {
+  gap: 14px;
+  align-items: flex-end;
+}
+
+/* In alto, accanto al bot: questa partita è una prova dell'EDITOR. */
+.trial {
+  padding: 0 6px;
+  color: var(--ink);
+  background: var(--gold);
+  font: 700 12px/18px var(--cond);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* L'EDITOR sotto una partita di prova: resta aperto ma nascosto, senza cambiare la disposizione della pagina. */
+.screen {
+  display: contents;
+}
+
+.screen[hidden] {
+  display: none;
+}
+
+/* Un campo con tante scelte: un bottone che apre l'elenco con la ricerca. */
+.pickbtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 8px;
+  text-align: left;
+  font: 400 14px/1.25 var(--sans);
+  color: var(--text);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+}
+
+.pickbtn > .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pickbtn > [aria-hidden] {
+  color: var(--label);
+}
+
+.pick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+
+.pick > input {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  width: 100%;
+}
+
+/* I nomi dei gruppi: si scorre di lato e toccandone uno ci si va. */
+.pick-jump {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.pick-jump .chip {
+  flex-shrink: 0;
+}
+
+.pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 40vh;
+}
+
+.pick-list section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  /* Il titolo non finisce sotto la ricerca. */
+  scroll-margin-top: 46px;
+}
+
+.pick-list h4 {
+  margin: 8px 0 2px;
+  color: var(--gold2);
+  font: 600 14px var(--cond);
+  letter-spacing: 0.04em;
+}
+
+.pick-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  color: var(--text);
+  background: var(--bg2);
+  border: 1px solid var(--line);
+}
+
+.pick-item.on {
+  border-color: var(--gold);
+  box-shadow: inset 4px 0 0 var(--gold);
+}
+
+.pick-in {
+  color: var(--label);
+  font-size: 11px;
+}
+
+/* La testata di un effetto: chiuso si vede solo questa, con il suo testo. */
+.fx-head {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+  font: 400 14px/1.4 var(--sans);
+}
+
+.fx-arrow {
+  color: var(--label);
+}
+
+.fx-text {
+  display: block;
+  margin-top: 3px;
+}
+
+.fx-warn {
+  padding: 6px 8px;
+  border-left: 3px solid var(--warn);
+  background: rgba(8, 30, 60, 0.5);
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.fx-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Parti del modulo che si chiudono: «Altre opzioni», «Talenti»… */
+.more > summary,
+.ed-sec > summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: var(--label);
+  font-size: 13px;
+}
+
+.ed-sec {
+  border-top: 1px solid var(--line);
+}
+
+.ed-sec > summary b {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.ed-sec-in {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.more[open] > summary {
+  margin-bottom: 6px;
+}
+
+.more .used {
+  color: var(--gold);
+}
+
+/* La barra con l'anteprima e «Salva»: resta in fondo allo schermo finché il modulo è in vista. */
+.savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0 -12px -12px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  background: var(--panel2);
+  border-top: 1.5px solid var(--gold);
+}
+
+.savebar-card {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+}
+
+.savebar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 14px var(--cond);
+}
+
+.savebar-title .gold {
+  color: var(--gold);
+}
+
+.savebar-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.savebar-btns {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* Un avviso breve non copre la barra. */
+body:has(.savebar) .toast {
+  bottom: calc(110px + env(safe-area-inset-bottom));
+}
+
+/* Telefono: l'anteprima intera si apre dalla barra, non occupa altro posto in fondo. */
+@media (max-width: 899px) {
+  .ed-full {
+    display: none;
+  }
+
+  .savebar-btns {
+    flex: 1 1 100%;
+  }
+
+  .savebar-btns .btn {
+    flex: 1;
+  }
 }
 
 .preview {
@@ -2666,6 +2969,32 @@ h4 {
   }
   84% {
     transform: rotate(-2deg);
+  }
+}
+
+/* Scudo: un anello azzurro che si stringe sulla carta. */
+.ucard.fx-shield::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: 3px solid #7fd0ff;
+  pointer-events: none;
+  animation: fxshield calc(0.8s * var(--fxs)) ease-out both;
+}
+
+@keyframes fxshield {
+  0% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+  45% {
+    transform: scale(0.96);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
   }
 }
 
@@ -3218,6 +3547,10 @@ h4 {
 
 .fxb-tag {
   background: #6a2c8f;
+}
+
+.fxb-shield {
+  background: #1f6fa3;
 }
 
 .fxb-swap {

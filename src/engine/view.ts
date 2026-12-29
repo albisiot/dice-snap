@@ -50,6 +50,8 @@ export interface UnitView {
   textOf: string | null;
   /** Carta creata durante la partita. */
   created: boolean;
+  /** Scudi: quante perdite di Influenza assorbe ancora. */
+  shield: number;
   /** I «Ritardo (N)» che contano: turni interi che mancano, il turno alla cui fine scattano, che cosa faranno. */
   delays: { left: number; at: number; body: string }[];
   /** I talenti cambiati dagli effetti: 1 dato, −1 tolto. */
@@ -64,6 +66,9 @@ export interface ZoneView {
   destroyed: boolean;
   silenced: boolean;
   totals: [number, number];
+  /** Regole del rione: lo vince chi ha meno Influenza; quanto vale (1 o 2). */
+  low: boolean;
+  worth: number;
   /** Totali fermati da un effetto: non cambiano più, qualunque cosa succeda. */
   frozen: [boolean, boolean];
   /** Il totale avversario contiene carte coperte («10+?»). */
@@ -213,6 +218,7 @@ export function buildView(g: G, viewer: Side): SideView {
         large: sizeOf(u) > 1,
         textOf: hidden || !u.text ? null : card(g, u.text).name,
         created: !hidden && !!u.data.created,
+        shield: hidden ? 0 : (u.data.shield ?? 0),
         delays: hidden ? [] : delaysOf(g, u),
         talents: hidden || !u.code ? {} : Object.fromEntries(ABILITIES.flatMap((a) => (talentMod(g, u, a) ? [[a, talentMod(g, u, a)]] : []))),
       });
@@ -227,6 +233,8 @@ export function buildView(g: G, viewer: Side): SideView {
       silenced: s.zones[z].silenced,
       event: s.showEvent && s.showEvent.zone === z ? { side: s.showEvent.side, code: s.showEvent.code } : null,
       totals,
+      low: !!b.rules?.low[z],
+      worth: b.rules?.worth[z] ?? 1,
       frozen,
       hiddenFoe,
       leader: hiddenFoe ? '?' : b.leader[z],

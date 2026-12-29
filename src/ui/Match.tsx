@@ -64,7 +64,7 @@ export function Match(props: MatchProps) {
   if (setup.ok) return <MatchBoard {...props} record={rec} />;
   const answer = (i: number) => {
     const next: MatchRecord = { ...rec, start: [...(rec.start ?? []), i] };
-    saveMatch(next);
+    if (!rec.trial) saveMatch(next);
     setRec(next);
   };
   return (
@@ -369,7 +369,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
     const turn = mv.length ? { plays: mine.plays, acts: mine.acts, moves: mv, answers: ans, bot } : { plays: mine.plays, acts: mine.acts, answers: ans, bot };
     const newRec: MatchRecord = { ...rec, turns: [...rec.turns, turn] };
     setRec(newRec);
-    saveMatch(r.g.s.phase === 'over' ? null : newRec); // a partita finita non c'è nulla da riprendere
+    if (!rec.trial) saveMatch(r.g.s.phase === 'over' ? null : newRec); // a partita finita non c'è nulla da riprendere
     setChoice(null);
     nextG.current = r.g;
     const steps = shownFrames(r.frames, (s) => buildView({ s, db: g.db, decide: g.decide, rt: freshRuntime(true) }, HUMAN));
@@ -587,6 +587,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
       </div>
 
       <div className="foe-info">
+        {record.trial && <b className="trial">Prova</b>}
         <span key={`fh${frameIdx}`} className={fx ? cntFx(fx.foeHand, fx.foeHandTouched) : ''}>
           Bot {BOT_LEVELS.find((l) => l.v === rec.level)?.label.toLowerCase()}: {view.foeHandCount} in mano
           {fx && fx.foeHand !== 0 && <b className="fx-delta">{delta(fx.foeHand)}</b>}
@@ -652,6 +653,16 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                       {l.short}
                     </div>
                   ))}
+                  {zv.low && !zv.destroyed && (
+                    <div className="zspecial" title={`In questo ${W.zone} vince chi ha meno ${W.pres}`}>
+                      ▼ vince chi ha meno
+                    </div>
+                  )}
+                  {zv.worth > 1 && !zv.destroyed && (
+                    <div className="zspecial" title={`Questo ${W.zone} vale doppio: chi lo vince ne conquista 2`}>
+                      ×2 vale doppio
+                    </div>
+                  )}
                   {zv.flags.map((f, i) => (
                     <div key={`f${i}`} className="zflag" title={f.name ? `Rione segnato da ${f.name}` : "Rione segnato da una carta dell'avversario"}>
                       ⚑ {f.name ?? 'avversario'}
@@ -1034,6 +1045,11 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     </div>
                   )}
                   {detailUnit.tagged && <div style={{ color: '#e9c4ff' }}>◎ Contrassegnata: resta così finché è in gioco.</div>}
+                  {detailUnit.shield > 0 && (
+                    <div style={{ color: '#a9dcff' }}>
+                      ⛨ {detailUnit.shield === 1 ? `Scudo: la prossima perdita di ${W.pres} non conta.` : `${detailUnit.shield} Scudi: le prossime ${detailUnit.shield} perdite di ${W.pres} non contano.`}
+                    </div>
+                  )}
                   {detailUnit.doubled && <div style={{ color: '#9ff1fb' }}>Segno «doppio»: i suoi «Sempre» contano doppio.</div>}
                   {detailUnit.twice && <div style={{ color: '#9ff1fb' }}>Effetto raddoppiato: lo fa due volte.</div>}
                   <div className="muted">
@@ -1126,23 +1142,32 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
       {panel === 'menu' && (
         <Modal onClose={() => setPanel(null)} title="Partita">
           <div className="page">
-            <p className="muted small">La partita resta salvata nel browser: puoi tornare al menu e riprenderla.</p>
+            <p className="muted small">
+              {record.trial ? "È una partita di prova: non si salva, e la partita che avevi in corso resta com'era." : 'La partita resta salvata nel browser: puoi tornare al menu e riprenderla.'}
+            </p>
             <button className="btn" onClick={onExit}>
-              Torna al menu
+              {record.trial ? "Torna all'EDITOR" : 'Torna al menu'}
             </button>
-            <button
-              className="btn danger"
-              disabled={!!view.noQuit}
-              onClick={() => {
-                if (confirm('Abbandonare la partita? Non si potrà riprendere.')) {
-                  saveMatch(null);
-                  onExit();
-                }
-              }}
-            >
-              Abbandona la partita
-            </button>
-            {view.noQuit && <p className="error small">{view.noQuit}: da questo turno nessuno può abbandonare la partita.</p>}
+            {record.trial && (
+              <button className="btn" onClick={onRematch}>
+                Ricomincia la prova
+              </button>
+            )}
+            {!record.trial && (
+              <button
+                className="btn danger"
+                disabled={!!view.noQuit}
+                onClick={() => {
+                  if (confirm('Abbandonare la partita? Non si potrà riprendere.')) {
+                    saveMatch(null);
+                    onExit();
+                  }
+                }}
+              >
+                Abbandona la partita
+              </button>
+            )}
+            {!record.trial && view.noQuit && <p className="error small">{view.noQuit}: da questo turno nessuno può abbandonare la partita.</p>}
           </div>
         </Modal>
       )}
@@ -1153,9 +1178,9 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
             <h2>{won ? 'Vittoria!' : lost ? 'Sconfitta' : 'Parità'}</h2>
             <p className="muted">
               {result.reason === 'zones'
-                ? `${won ? 'Hai' : lost ? 'Il bot ha' : 'Nessuno ha'} conquistato almeno 2 ${W.zones} su 3.`
+                ? `${won ? 'Hai' : lost ? 'Il bot ha' : 'Nessuno ha'} conquistato ${result.worth ? `più della metà dei ${W.zones} (uno che vale doppio conta 2)` : `almeno 2 ${W.zones} su 3`}.`
                 : result.reason === 'total'
-                  ? `Nessuno ha conquistato 2 ${W.zones}: decide l'${W.pres} totale (${result.sum[0]} contro ${result.sum[1]}).`
+                  ? `Nessuno ha conquistato ${result.worth ? `più della metà dei ${W.zones}` : `2 ${W.zones}`}: decide l'${W.pres} totale (${result.sum[0]} contro ${result.sum[1]}).`
                   : `Stessi ${W.zones} e stessa ${W.pres} totale.`}
             </p>
           </div>
@@ -1169,16 +1194,18 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                   <span>
                     {result.totals[i][0]} – {result.totals[i][1]} ·{' '}
                     {g.s.zones[i].destroyed ? 'distrutto' : z === HUMAN ? 'tuo' : z === 1 ? 'del bot' : 'di nessuno'}
+                    {(result.worth?.[i] ?? 1) > 1 && ' · vale doppio'}
+                    {result.low?.[i] && !g.s.zones[i].destroyed && ' · vince chi ha meno'}
                   </span>
                 </div>
               ))}
             </div>
             <div className="row">
               <button className="btn primary grow" onClick={onRematch}>
-                Nuova partita
+                {record.trial ? 'Prova di nuovo' : 'Nuova partita'}
               </button>
               <button className="btn grow" onClick={onExit}>
-                Menu
+                {record.trial ? "Torna all'EDITOR" : 'Menu'}
               </button>
             </div>
             <button className="btn small" onClick={() => setShowResult(false)}>

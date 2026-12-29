@@ -4,7 +4,7 @@
 import { applyOverridesWith, CARDS, OFFICIAL_OVERRIDES, type CardOverride, type Overrides } from '../data/catalog';
 import { cleanIncoming, remapCardRefs } from '../data/custom';
 import { upgradeEffects } from '../data/legacy';
-import { cleanThreatMods, type ThreatOverrides } from '../data/threatMods';
+import { cleanThreatMods, isCustomThreat, remapThreatRefs, type ThreatOverrides } from '../data/threatMods';
 import type { CardDef } from '../engine/types';
 
 export interface SharePayload {
@@ -13,7 +13,7 @@ export interface SharePayload {
   cards?: Overrides;
   /** Carte create con l'EDITOR (intere: chi le riceve non le ha). */
   custom?: CardDef[];
-  /** Imprevisti modificati con l'EDITOR. */
+  /** Imprevisti modificati o creati con l'EDITOR. */
   threats?: ThreatOverrides;
 }
 
@@ -147,14 +147,22 @@ export function cleanPayload(raw: unknown): { payload: SharePayload; discarded: 
     payload.deck = { name: name || 'Mazzo ricevuto', cards: deck.cards.slice() };
   }
 
-  // Prima le carte create: le modifiche alle carte del catalogo possono indicarle.
+  // Prima gli Imprevisti: le carte create possono portarne in gioco uno creato.
+  if (r.threats !== undefined) {
+    const { mods, discarded: bad } = cleanThreatMods(r.threats);
+    discarded.push(...bad);
+    if (Object.keys(mods).length) payload.threats = mods;
+  }
+  const madeThreats = Object.keys(payload.threats ?? {}).filter(isCustomThreat);
+
+  // Poi le carte create: le modifiche alle carte del catalogo possono indicarle.
   if (r.custom !== undefined) {
     if (!Array.isArray(r.custom)) fail('Le carte create nel codice non sono valide.');
-    const { cards, discarded: bad } = cleanIncoming(r.custom);
+    const { cards, discarded: bad } = cleanIncoming(r.custom, 60, madeThreats);
     discarded.push(...bad);
     if (cards.length) payload.custom = cards;
   }
-  const known = new Set((payload.custom ?? []).map((c) => c.code));
+  const known = new Set([...(payload.custom ?? []).map((c) => c.code), ...madeThreats]);
 
   if (r.cards !== undefined) {
     if (!isObj(r.cards)) fail('Le carte nel codice non sono valide.');
@@ -179,12 +187,6 @@ export function cleanPayload(raw: unknown): { payload: SharePayload; discarded: 
       else cards[code] = ov;
     }
     payload.cards = cards;
-  }
-
-  if (r.threats !== undefined) {
-    const { mods, discarded: bad } = cleanThreatMods(r.threats);
-    discarded.push(...bad);
-    if (Object.keys(mods).length) payload.threats = mods;
   }
 
   if (!payload.deck && !payload.cards && !payload.custom && !payload.threats) fail('Il codice è vuoto.');
@@ -229,9 +231,9 @@ export function overridesFor(cards: string[], overrides: Overrides): Overrides {
   return out;
 }
 
-/** Le modifiche ricevute, con i codici delle carte create cambiati come nelle tue (vedi mergeCustom). */
-export function remapOverrides(cards: Overrides, map: Record<string, string>): Overrides {
+/** Le modifiche ricevute, con i codici delle carte e degli Imprevisti creati cambiati come nei tuoi (vedi mergeCustom e mergeThreats). */
+export function remapOverrides(cards: Overrides, map: Record<string, string>, threats: Record<string, string> = {}): Overrides {
   const out: Overrides = {};
-  for (const [code, o] of Object.entries(cards)) out[code] = o.effects ? { ...o, effects: remapCardRefs(o.effects, map) } : o;
+  for (const [code, o] of Object.entries(cards)) out[code] = o.effects ? { ...o, effects: remapThreatRefs(remapCardRefs(o.effects, map), threats) } : o;
   return out;
 }

@@ -60,14 +60,16 @@ describe('Pesca carte scelte da un mazzo', () => {
 });
 
 describe('Alla pesca', () => {
-  it('solo azioni su mano, mazzi, Dadi e Imprevisti', () => {
+  it('le azioni su mano, mazzi, Dadi e Imprevisti, e quelle sul tabellone che non dipendono da «qui»', () => {
     for (const id of DRAW_ACTIONS) {
       expect(TEMPLATES[id]?.act, id).toBeTruthy();
       expect(validateSpec(dr(id, id === 'summon' ? { where: 'random' } : {})), id).toBeNull();
     }
     expect(validateSpec(dr('summon', { where: 'others' }))).toMatch(/alla pesca questa carta non è in un rione/);
-    expect(validateSpec(dr('give'))).toMatch(/alla pesca/);
-    expect(validateSpec(dr('swap_cards'))).toMatch(/alla pesca/);
+    expect(validateSpec(dr('give', { target: 'self' }))).toMatch(/alla pesca/);
+    expect(validateSpec(dr('give', { target: 'own_random_here' }))).toMatch(/alla pesca questa carta non è in un rione, quindi «qui» non vale/);
+    expect(validateSpec(dr('give', { target: 'own_random_any' }))).toBeNull();
+    expect(validateSpec(dr('fuse'))).toMatch(/alla pesca questa carta non è in gioco/);
   });
 
   it('+1 alle carte in mano quando la peschi, senza scrivere nel registro', () => {
