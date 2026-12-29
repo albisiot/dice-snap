@@ -4,7 +4,7 @@ import { W } from '../theme';
 import type { CardDef, EffectSpec } from '../types';
 import { specConds, withDefaults } from './compile';
 import { str } from './helpers';
-import { ROLL_TRIGGERS, TEMPLATES, ZONE_TRIGGERS } from './templates';
+import { GOAL_TRIGGERS, ROLL_TRIGGERS, TEMPLATES, ZONE_TRIGGERS } from './templates';
 
 /** A fine partita non c'è un altro turno: queste azioni riguardano solo quello che si gioca o si pesca dopo. */
 const NEXT_ONLY = ['next_card', 'no_play', 'last_play', 'force_play', 'cost_next', 'extend', 'reveal_first', 'see_first', 'charge_next', 'charge_perm', 'drain', 'dice_bonus', 'herald', 'tag_draws', 'end_twice', 'give_movable', 'move_window', 'brand'];
@@ -89,7 +89,7 @@ export function idleWarning(effects: EffectSpec[], at: number, card: Pick<CardDe
   if (on === 'self_kills' && !effects.some((x, i) => i !== at && x.on !== 'self_kills' && TEMPLATES[x.template] && /elimin|distrugg|copia|ripet|testo|effetto/i.test(TEMPLATES[x.template].text(withDefaults(TEMPLATES[x.template], x.params)))))
     return 'Scatta quando questa carta ne elimina un\'altra, ma nessun altro suo effetto elimina carte: aggiungine uno.';
   // «Quella carta» è la carta che fa scattare una reazione: negli altri momenti non c'è.
-  if (t.act && ['arrive', 'endTurn', 'startTurn', 'nextEnd', 'gameEnd', 'activate', 'delay', ...ROLL_TRIGGERS, ...ZONE_TRIGGERS].includes(on)) {
+  if (t.act && ['arrive', 'endTurn', 'startTurn', 'nextEnd', 'gameEnd', 'activate', 'delay', ...ROLL_TRIGGERS, ...ZONE_TRIGGERS, ...GOAL_TRIGGERS].includes(on)) {
     const p = withDefaults(t, e.params);
     const shown = t.params.filter((d) => !d.showIf || d.showIf(p)).map((d) => String(p[d.key]));
     const noZone = !ZONE_TRIGGERS.includes(on) && shown.some((v) => v === 'ev_zone' || v === 'ev_from');
@@ -98,6 +98,7 @@ export function idleWarning(effects: EffectSpec[], at: number, card: Pick<CardDe
   }
   if (usesRoll && !e.on?.startsWith('own_roll') && !e.on?.startsWith('foe_roll') && !(e.link && effects.slice(0, at).some((x) => x.template === 'roll'))) return 'Usa il dado lanciato, ma nessun effetto prima di questo (e legato a lui) lo lancia.';
   if (conds.some((c) => c.startsWith('prev_')) && !e.link) return 'La condizione guarda la carta colpita dall\'effetto prima, ma questo effetto non è legato a nessuno.';
+  if (on === 'self_objective' && !effects.some((x) => x.template === 'objective')) return 'Scatta quando completi il suo obiettivo, ma la carta non ha un Obiettivo.';
   if (conds.includes('objective') && !effects.some((x) => x.template === 'objective')) return 'Chiede un obiettivo completato, ma la carta non ha un Obiettivo.';
   const toNext = (e.template === 'transform' && str(e.params, 'target') === 'self' && str(e.params, 'into') === 'next') || str(e.params, 'reward') === 'self_next' || str(e.params, 'mode') === 'next_form';
   if (toNext && !card.next) return 'Usa la forma successiva, ma la carta non ne ha una: sceglila sopra.';

@@ -21,7 +21,7 @@ class FakeWorker {
     if (req.type === 'db') {
       this.run = botRunner(req.build);
       this.run(req);
-    } else this.asked.push(structuredClone(req));
+    } else if (req.type === 'plan') this.asked.push(structuredClone(req));
   }
   answer() {
     for (const req of this.asked.splice(0)) this.onmessage?.({ data: this.run!(req) });

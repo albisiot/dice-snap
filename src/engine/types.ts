@@ -25,7 +25,7 @@ export type Faction = 'hero' | 'villain' | 'neutral';
 export type Rarity = 1 | 2 | 3 | 4 | 5;
 
 /** Come un effetto si lega a quello prima. */
-export type Link = 'then' | 'else' | 'or' | 'rand' | 'turn' | 'also';
+export type Link = 'then' | 'else' | 'or' | 'orf' | 'rand' | 'turn' | 'also';
 
 /** Un effetto come lo salva l'EDITOR: modello + parametri (+ momento alternativo, + «solo dopo l'obiettivo»). */
 export interface EffectSpec {
@@ -50,14 +50,23 @@ export interface EffectSpec {
   ef2?: string;
   en2?: number;
   ec2?: string;
+  /** Per le reazioni a una carta qualsiasi: solo le tue o solo quelle avversarie. */
+  es?: 'own' | 'foe';
+  /** Per le reazioni a una carta: solo qui, in un altro rione o in un rione vicino. */
+  ew?: 'here' | 'else' | 'near';
   after?: 'objective';
   /**
    * Legame con l'effetto prima (stesso momento): «then» = se lo fai, «else» = altrimenti,
-   * «or» = oppure (chi gioca la carta sceglie quale dei due), «also» = nella stessa situazione dell'effetto prima.
+   * «or» = oppure (chi gioca la carta sceglie quale dei due; «orf»: lo sceglie l'avversario), «also» = nella stessa situazione dell'effetto prima.
    */
   link?: Link;
-  /** Per le reazioni: al massimo una volta per turno o una volta per partita. */
-  limit?: 'turn' | 'game';
+  /**
+   * Fin dove arriva il legame. Un'alternativa («oppure»): «all» = al posto di tutto quello che c'è prima, «one» = solo
+   * dell'effetto prima. Un passo dopo una scelta: «in» = solo se si fa l'ultima alternativa (senza: in ogni caso).
+   */
+  lk?: 'one' | 'all' | 'in';
+  /** Per le reazioni: al massimo una volta per turno o per partita (o 2, 3… volte). */
+  limit?: Limit;
   /** Per le reazioni: ogni N volte che scatta, il suo numero principale cresce di 1 («dopo N volte migliora»). */
   grow?: number;
   /**
@@ -66,6 +75,9 @@ export interface EffectSpec {
    */
   delay?: number;
 }
+
+/** «Quante volte» può scattare un effetto: una (o N) per turno, una (o N) per partita. */
+export type Limit = 'turn' | 'turn2' | 'turn3' | 'game' | 'game2' | 'game3' | 'game4' | 'game5';
 
 export interface CardDef {
   code: string;
@@ -86,6 +98,11 @@ export interface CardDef {
   kind?: 'event';
   /** La forma successiva (facoltativa): il codice della carta in cui si trasforma con gli effetti «forma successiva». */
   next?: string;
+  /**
+   * Fuori dai mazzi e dalle carte a caso (solo per quelle create): «effect» arriva solo con un effetto che la indica
+   * (o la sua squadra); «draft» è ancora da finire; «new» non è mai stata salvata.
+   */
+  only?: 'effect' | 'draft' | 'new';
 }
 
 export interface Threat {
@@ -132,6 +149,10 @@ export interface ThreatFx {
   startTurn?(g: G, zone: number): void;
   /** Una carta arriva qui (played: giocata dalla mano). */
   arrive?(g: G, zone: number, u: Unit, played: boolean): void;
+  /** Una carta si è spostata qui. */
+  moved?(g: G, zone: number, u: Unit): void;
+  /** Una carta che era qui è stata eliminata (u non è più in gioco). */
+  eliminated?(g: G, zone: number, u: Unit): void;
 }
 
 export interface Unit {
@@ -160,15 +181,22 @@ export interface Unit {
   extra?: string[];
   /** Il testo che ha al posto del suo: quello di questa carta. */
   text?: string;
-  /** Influenza data o tolta da un'altra carta «finché…»: conta solo mentre quella è in gioco e la condizione è vera. */
+  /** Influenza (o altro, vedi `Held.k`) data o tolta da un'altra carta «finché…»: conta solo mentre quella è in gioco e la condizione è vera. */
   held?: Held[];
 }
 
-/** Influenza a condizione: chi la dà (uid), quanta, e la condizione vista da chi la dà («always»: basta che sia in gioco). */
+/** Un effetto a condizione: chi lo dà (uid), quanto, e la condizione vista da chi lo dà («always»: basta che sia in gioco). */
 export interface Held {
   by: number;
   n: number;
   c: string;
+  /**
+   * Che cosa dà: senza, Influenza. «mute» resta senza effetto, «move» Spostabile, «tal:str» il talento (n −1: lo toglie),
+   * «safe:eliminate:foe» protetta da quelle cose (per colpa di chi), «cost» il Costo di una carta in mano, «shut» un rione chiuso.
+   */
+  k?: string;
+  /** Vale fino alla fine di questo turno, senza guardare chi lo dà né una condizione. */
+  until?: number;
 }
 
 export interface HandCard {
@@ -211,6 +239,8 @@ export interface HandCard {
   by?: number;
   /** Gli effetti «una volta per partita» che aveva già usato quando era in gioco. */
   lim?: Record<string, number>;
+  /** Costo in più o in meno «finché…» (vedi `Held`). */
+  held?: Held[];
 }
 
 /** Giocate obbligate (segno `force`): a caso, almeno una carta, prima carta in un altro rione. */
@@ -253,6 +283,9 @@ export interface Mark {
   amount?: number;
   mode?: string;
   maxCost?: number;
+  /** no_play «finché…»: chi lo chiude (uid) e la sua condizione. */
+  by?: number;
+  c?: string;
   /** Quante carte colpisce ancora (next_card); undefined = tutte nel periodo. */
   uses?: number;
   source?: number;
@@ -522,7 +555,9 @@ export type EvType =
   /** Si è scoperto l'Imprevisto di un rione (zone), all'inizio di un turno. */
   | 'threat_revealed'
   /** È cambiato chi conduce un rione (zone): side è chi lo conduce adesso (nessuno, se è pari), was chi lo conduceva prima. */
-  | 'lead';
+  | 'lead'
+  /** Un giocatore (side) ha completato l'obiettivo di una carta (code; unit se è in gioco). */
+  | 'objective';
 
 export interface Ev {
   type: EvType;
@@ -575,6 +610,9 @@ export interface DelayPart {
 }
 
 export type GuardAction = 'eliminate' | 'exile' | 'move' | 'control' | 'silence';
+
+/** Le regole fisse di una carta: niente da fare, valgono e basta (anche a condizione, vedi flagsNow). */
+export type FlagRules = Pick<ZoneEffect, 'nullifies' | 'capOpponents' | 'doublesOngoing' | 'doublesArrive' | 'survive' | 'standIn' | 'untouchable'>;
 
 export interface ZoneEffect {
   arrive?(g: G, self: Unit): void;
@@ -671,6 +709,10 @@ export interface ZoneEffect {
   large?: boolean;
   /** Gli effetti delle altre carte e degli Imprevisti non la vedono, non la scelgono e non la cambiano. */
   untouchable?: boolean;
+  /** Le regole fisse di questa parte valgono solo a una condizione («Intoccabile se è in seconda linea»). */
+  flagIf?(g: G, self: Unit): boolean;
+  /** Una carta con regole fisse a condizione: una voce per effetto (senza `ok` vale sempre). Vedi flagsNow. */
+  flagParts?: { ok?(g: G, self: Unit): boolean; is: FlagRules }[];
   /** Questa parte è la copia di un effetto raddoppiato («D:»): il suo «Attiva» scatta insieme al primo. */
   dup?: boolean;
 }
@@ -733,6 +775,8 @@ export interface Frame {
 
 export interface Runtime {
   reacting: Set<number>;
+  /** I rioni il cui Imprevisto sta già reagendo a una carta eliminata o spostata: non reagisce a quello che fa lui. */
+  threatOn?: Set<number>;
   depth: number;
   gainDepth: number;
   /** >0 mentre si ripete o si copia un «All'arrivo» (niente ripetizioni dentro le ripetizioni). */
@@ -779,6 +823,10 @@ export interface Runtime {
   lastHint?: string;
   /** Che cosa sta succedendo (la scritta per un fotogramma che non è il passo di un effetto). */
   ctx?: string;
+  /** Mentre si guarda la condizione di un effetto «finché…» che cambia le regole di una carta: lì dentro gli altri non contano (niente giri in tondo). */
+  holding?: boolean;
+  /** Lo stesso per «Intoccabile se…». */
+  untouching?: boolean;
   /** La carta il cui effetto si sta svolgendo: chi elimina, chi crea. */
   actor?: Actor;
   /** Le carte giocate in questo turno e non ancora svelate, per lato. */
@@ -826,6 +874,8 @@ export interface Db {
   zoneRules?: boolean;
   /** Fra le carte c'è una reazione a chi passa in testa in un rione: il motore controlla i rioni a ogni passo. */
   leadWatch?: boolean;
+  /** Qualche carta reagisce a un obiettivo completato? */
+  goalWatch?: boolean;
   /** Fra le carte c'è uno scambio di mani: il bot guarda anche quante carte ha in mano. */
   handSwap?: boolean;
   /** Le carte che gli effetti degli altri non vedono e non toccano (di solito nessuna: così il motore non perde tempo). */

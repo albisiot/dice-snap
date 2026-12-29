@@ -163,7 +163,7 @@ describe('Testi e scelte', () => {
   it('la partita mostra chi la dà e se adesso conta', () => {
     const { g, ally } = setup([keep('give', WIN)]);
     const seen = (viewer: 0 | 1) => buildView(g, viewer).zones[0].units[0].find((u) => u.uid === ally.uid)!.held;
-    expect(seen(0)).toEqual([{ n: 3, on: true, from: 'FX', mine: true, until: 'finché FX è in gioco e stai vincendo questo rione' }]);
+    expect(seen(0)).toEqual([{ what: '+3 Influenza', on: true, from: 'FX', mine: true, until: 'finché FX è in gioco e stai vincendo questo rione' }]);
     place(g, 1, 0, 'BIG');
     expect(seen(1)[0]).toMatchObject({ on: false, mine: false });
     expect(renderLog(g, 0).join('\n')).toContain('N01: +3 Influenza finché vale la condizione di FX.');

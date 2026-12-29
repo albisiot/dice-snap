@@ -4,6 +4,7 @@ import {
   affinityOf,
   baseLeaders,
   baseOf,
+  isMuted,
   baseTotals,
   card,
   cloneG,
@@ -50,6 +51,9 @@ export const TARGET_LABELS: Record<string, string> = {
   own_random_any: "un'altra tua carta a caso",
   own_choose_any: "un'altra tua carta a tua scelta",
   own_choose_here: "un'altra tua carta qui a tua scelta",
+  // Le sceglie l'avversario («fchoose»): le sue, o le tue.
+  own_fchoose_any: "un'altra tua carta a scelta dell'avversario",
+  own_fchoose_here: "un'altra tua carta qui a scelta dell'avversario",
   own_all_here: 'le tue altre carte qui',
   own_all: 'tutte le tue altre carte',
   own_neighbors: 'le tue carte nei rioni vicini',
@@ -61,6 +65,8 @@ export const TARGET_LABELS: Record<string, string> = {
   foe_random_any: 'una carta avversaria a caso',
   foe_choose_here: 'una carta avversaria qui a tua scelta',
   foe_choose_any: 'una carta avversaria a tua scelta',
+  foe_fchoose_here: "una carta avversaria qui a scelta dell'avversario",
+  foe_fchoose_any: "una carta avversaria a scelta dell'avversario",
   foe_all_here: 'tutte le carte avversarie qui',
   foe_all: 'tutte le carte avversarie',
   foe_neighbors: 'le carte avversarie nei rioni vicini',
@@ -138,6 +144,8 @@ export const T_OWN_ONE = [
   'own_random_any',
   'own_choose_any',
   'own_choose_here',
+  'own_fchoose_any',
+  'own_fchoose_here',
   'own_last',
   'own_weakest_else',
   'own_strongest_else',
@@ -181,6 +189,8 @@ export const T_FOE_ONE = [
   'foe_weakest_else',
   'foe_choose_here',
   'foe_choose_any',
+  'foe_fchoose_here',
+  'foe_fchoose_any',
   'foe_random_back',
   'foe_strongest_back',
   'foe_weakest_back',
@@ -201,6 +211,8 @@ export const targetOpts = opts;
 export function isChoose(key: string) {
   return key.includes('choose');
 }
+/** Chi sceglie il bersaglio: chi ha la carta, o l'avversario. */
+const chooserOf = (key: string, self: Unit): Side => (key.includes('fchoose') ? other(self.side) : self.side);
 
 /** Aggiunge un filtro al bersaglio: «foe_all_here» + Costo 3 o meno → «foe_all_here|cost_le:3». */
 export function withFilter(key: string, kind: string, n: number): string {
@@ -298,7 +310,7 @@ function baseCandidates(g: G, self: Unit, key: string, ev?: Ev): Unit[] {
   const at = key.indexOf('@');
   const z = at < 0 ? self.zone : Number(key.slice(at + 1));
   if (at >= 0) key = key.slice(0, at);
-  switch (key) {
+  switch (key.replace('fchoose', 'choose')) {
     case 'self':
       return s.units.includes(self) ? [self] : [];
     case 'event_unit':
@@ -572,7 +584,8 @@ export function forTargets(
     const t2 = findUnit(g2, options[i].uid);
     if (t2) fn(g2, s2, t2);
   };
-  const idx = list.length === 1 ? 0 : g.decide[self.side](g, self.side, { title: `${self.name}: ${title}`, options, optional: false }, apply);
+  const who = chooserOf(key, self);
+  const idx = list.length === 1 ? 0 : g.decide[who](g, who, { title: `${self.name}: ${title}${who === self.side ? '' : ' (scegli tu)'}`, options, optional: false }, apply);
   if (idx >= 0 && idx < list.length) {
     g.rt.exclude?.add(list[idx].uid);
     fn(g, self, list[idx]);
@@ -627,6 +640,16 @@ export const TARGET_FILTERS: Opt[] = [
 ];
 /** «prima», «seconda»…: l'ordinale femminile di N. */
 export const ordinalF = (n: number): string => ['prima', 'seconda', 'terza', 'quarta', 'quinta', 'sesta', 'settima', 'ottava'][n - 1] ?? `${n}ª`;
+/** «Protegge una carta»: da che cosa (nell'elenco), e come si dice di una carta o di più carte («non può essere eliminata»). */
+export const SAFE_WHAT: Record<string, { pick: string; one: string; many: string }> = {
+  loss: { pick: `perdite di ${W.pres}`, one: `perdere ${W.pres}`, many: `perdere ${W.pres}` },
+  eliminate: { pick: 'eliminazione ed esilio', one: 'essere eliminata né esiliata', many: 'essere eliminate né esiliate' },
+  destroy: { pick: "solo l'eliminazione (non l'esilio)", one: 'essere eliminata', many: 'essere eliminate' },
+  move: { pick: 'spostamenti e cambi di lato', one: 'essere spostata né cambiare lato', many: 'essere spostate né cambiare lato' },
+  all: { pick: 'tutto questo', one: `perdere ${W.pres}, essere eliminata, esiliata o spostata`, many: `perdere ${W.pres}, essere eliminate, esiliate o spostate` },
+  silence: { pick: "perdita dell'effetto (il testo non si può togliere)", one: "perdere l'effetto", many: "perdere l'effetto" },
+};
+
 /** I filtri che usano il numero N. */
 export const FILTER_N = ['cost_le', 'cost_ge', 'cost_eq', 'cost_pair', 'pres_le', 'pres_ge', 'play_nth'];
 /**
@@ -895,9 +918,9 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
     case 'activate':
       return fxHas(fxOf(g, u), kind);
     case 'quick':
-      return !u.silenced && isQuick(g, u.code);
+      return !isMuted(g, u) && isQuick(g, u.code);
     case 'has_fx':
-      return !!u.code && !u.silenced && card(g, u.code).effects.some((e) => e.template !== 'none');
+      return !!u.code && !isMuted(g, u) && card(g, u.code).effects.some((e) => e.template !== 'none');
     case 'movable':
       return !!fxOf(g, u)?.movable;
     case 'moved_turn':
@@ -914,7 +937,7 @@ export function unitPasses(g: G, u: Unit, kind: string, n: number, presOf: (u: U
     case 'plain':
       return !!u.code && affinityOf(g, u) === 0;
     case 'no_fx':
-      return !u.code || u.silenced || !card(g, u.code).effects.some((e) => e.template !== 'none');
+      return !u.code || isMuted(g, u) || !card(g, u.code).effects.some((e) => e.template !== 'none');
     case 'created':
       return !u.code || !!u.data.created;
     case 'token':
@@ -1025,7 +1048,7 @@ export function bestOption<T>(g: G, side: Side, items: T[], apply: (g: G, item: 
 
 export const CONDITIONS: Opt[] = [
   { v: 'always', label: 'sempre' },
-  { v: 'count_cmp', label: 'se un conteggio arriva a un numero, o ne supera un altro (scegli sotto)' },
+  { v: 'count_cmp', label: 'se conti certe carte (o altro) e arrivi a un numero, o superi un altro conteggio (scegli sotto)' },
   { v: 'winning_here', label: 'se stai vincendo questo rione' },
   { v: 'losing_here', label: 'se stai perdendo questo rione' },
   { v: 'only_card', label: 'se è la tua unica carta qui' },
@@ -1229,9 +1252,47 @@ export const CMP_COUNTS: (Opt & { one?: boolean })[] = [
   { v: 'self_pres', label: `l'${W.pres} di questa carta`, one: true },
   { v: 'total_here', label: `la tua ${W.pres} in questo rione`, one: true },
   { v: 'foe_total_here', label: `l'${W.pres} avversaria in questo rione`, one: true },
+  { v: 'all_here', label: 'le altre carte qui, tue e avversarie' },
+  { v: 'costlier_here', label: 'le carte qui con un Costo più alto di questa' },
+  { v: 'foe_neighbors', label: 'le carte avversarie nei rioni vicini' },
+  { v: 'families_here', label: 'le famiglie diverse fra le tue carte qui' },
+  { v: 'diff_pres_here', label: `i valori diversi di ${W.pres} fra le altre carte qui` },
+  { v: 'unique_cost', label: "le tue carte in gioco con un Costo che nessun'altra tua carta ha" },
+  { v: 'own_ongoing', label: 'le tue altre carte con un effetto «Sempre»' },
+  { v: 'own_arrive', label: "le tue altre carte con un «All'arrivo»" },
+  { v: 'arrive_any', label: "le altre carte in gioco con un «All'arrivo», tue e avversarie" },
+  { v: 'tokens', label: 'le pedine in gioco' },
+  { v: 'own_tokens', label: 'le tue pedine in gioco' },
+  { v: 'zero_pres', label: `le carte in gioco con 0 ${W.pres}` },
+  { v: 'hit_any', label: `le carte in gioco a cui è stata tolta ${W.pres}` },
+  { v: 'text_changed', label: 'le carte in gioco con il testo cambiato' },
+  { v: 'stealers', label: `le tue carte che hanno rubato ${W.pres}` },
+  { v: 'zones_costliest', label: 'i rioni dove la carta più costosa è tua' },
+  { v: 'zones_full', label: 'i rioni pieni da entrambe le parti' },
+  { v: 'own_full_zones', label: 'i rioni dove hai tutti i posti pieni' },
+  { v: 'elim_zones', label: 'i rioni dove una tua carta è stata eliminata' },
+  { v: 'created_hand', label: 'le carte create nella tua mano' },
+  { v: 'created_played', label: 'le carte create che hai giocato in questa partita' },
+  { v: 'movable_played', label: 'le carte Spostabili che hai giocato in questa partita' },
+  { v: 'drawn_since', label: 'le carte che hai pescato da quando questa carta è in gioco' },
+  { v: 'moved_since', label: 'le carte spostate da quando questa carta è in gioco' },
+  { v: 'charges', label: 'i colpi caricati da questa carta' },
+  { v: 'acts_own', label: 'gli effetti «Attiva» che hai usato in questa partita' },
+  { v: 'acts_all', label: "gli effetti «Attiva» usati in questa partita, da te o dall'avversario" },
+  { v: 'charge_perm', label: `i ${W.dice} in più per sempre che hai` },
+  { v: 'leftover_last', label: `i ${W.dice} che ti sono avanzati nel turno prima` },
+  { v: 'leftover_turns', label: `i turni chiusi con ${W.dice} avanzati` },
+  { v: 'spent_all_turns', label: `i turni in cui hai speso tutti i ${W.dice}` },
+  { v: 'turns_2plays', label: 'i turni in cui hai giocato almeno 2 carte' },
+  { v: 'discard_turns', label: 'i turni in cui hai scartato almeno una carta' },
+  { v: 'elim_pres', label: `l'${W.pres} scritta delle carte eliminate, tue e avversarie`, one: true },
+  { v: 'discard_pres', label: `l'${W.pres} scritta delle carte nei tuoi scarti`, one: true },
+  { v: 'deck_top_cost', label: 'il Costo della carta in cima al tuo mazzo', one: true },
+  { v: 'prev_hits', label: "le carte colpite dall'effetto prima" },
+  { v: 'pick', label: 'le carte scelte da te (di chi, dove e con quale filtro: scegli sotto)' },
 ];
 /** Con che cosa si confronta: un numero, o un altro conteggio. */
-export const CMP_WITH: Opt[] = [{ v: 'n', label: 'un numero' }, ...CMP_COUNTS];
+export const CMP_WITH: Opt[] = [{ v: 'n', label: 'un numero' }, ...CMP_COUNTS.filter((x) => x.v !== 'pick')];
 /** Condizioni sulla carta colpita dall'effetto prima: valgono solo in un effetto legato con «Se lo fai». */
 export const isPrevKey = (k: string) => /^(not~)?prev_|^cnt~prev_|~@prev_/.test(k);
 /** Come si confronta il conteggio con N. */
@@ -1253,7 +1314,8 @@ const joinArt = (prep: 'di' | 'a', s: string) => {
 /** «cnt~own_here~ge~2» → «se le tue altre carte qui sono almeno 2»; «cnt~own_elim~gt~@foe_elim» → «se le tue carte eliminate sono più delle carte avversarie eliminate». */
 export function cmpLabel(key: string): string {
   const [, k, c, n] = key.split('~');
-  const def = CMP_COUNTS.find((x) => x.v === k);
+  if (k.startsWith('pick:') && !n?.startsWith('@')) return pickCondLabel(k, c, Number(n) || 0);
+  const def = k.startsWith('pick:') ? { v: k, label: pickPlural(k), one: false } : CMP_COUNTS.find((x) => x.v === k);
   if (n?.startsWith('@')) {
     const b = CMP_COUNTS.find((x) => x.v === n.slice(1))?.label ?? n;
     const how = def?.one
@@ -1393,7 +1455,7 @@ export function cond(g: G, self: Unit, key: string): boolean {
     if ((k.startsWith('prev_') || with2.startsWith('prev_')) && !g.rt.prev.some((h) => h.code && g.db.cards[h.code])) return false;
     // Senza un dado lanciato, le condizioni sul suo risultato non valgono.
     if ((k === 'roll' || with2 === 'roll') && g.rt.roll === undefined) return false;
-    const v = count(g, self, k);
+    const v = count(g, self, k.startsWith('pick:') ? k.replaceAll(':', '~') : k);
     const n = with2 ? count(g, self, with2) : Number(nn) || 0;
     return c === 'le' ? v <= n : c === 'eq' ? v === n : c === 'gt' ? v > n : c === 'lt' ? v < n : v >= n;
   }
@@ -1750,6 +1812,33 @@ function pickLabel(key: string): string {
   return `${noun}${ph} ${place}${tail}`;
 }
 
+/** Le carte scelte dentro una condizione si scrivono con i due punti: «cnt~pick:own:any:band_villain:3~ge~2». */
+const PICK_COND_PLACE: Record<string, string> = { ...PICK_PLACE, hand: 'in mano', here_hand: 'qui o in mano', any_hand: 'in gioco o in mano', deck: 'nel mazzo', start_deck: 'nel mazzo iniziale' };
+const pickInPlay = (where: string) => !['hand', 'deck', 'start_deck'].includes(where);
+/** «se hai almeno 2 altre carte dei Bari in gioco», «se l'avversario non ha carte con Costo 1 nel mazzo iniziale». */
+function pickCondLabel(k: string, op: string, n: number): string {
+  const [, who, where, f, fn] = k.split(':');
+  const ph = (plural: boolean) => (f && f !== 'none' ? ` ${filterPhrase(f, Number(fn) || 0, plural)}` : '');
+  const others = who === 'own' && pickInPlay(where);
+  const place = PICK_COND_PLACE[where] ?? 'qui';
+  const tail = (plural: boolean) => ` ${place}${who === 'any' ? (plural ? ', tue o avversarie' : ', tua o avversaria') : ''}`;
+  if ((n === 0 && (op === 'le' || op === 'eq')) || (n === 1 && op === 'lt'))
+    return `se ${who === 'foe' ? "l'avversario non ha" : who === 'any' ? 'non ci sono' : 'non hai'} ${others ? 'altre ' : ''}carte${ph(true)}${tail(true)}`;
+  // «Più di 0» si legge «almeno una».
+  const [how, m] = op === 'gt' && n === 0 ? ['almeno', 1] : [CMP_OPS.find((x) => x.v === op)?.label ?? 'almeno', n];
+  const one = m === 1;
+  const verb = who === 'foe' ? "l'avversario ha" : who === 'any' ? (one ? "c'è" : 'ci sono') : 'hai';
+  return `se ${verb} ${how} ${one ? (others ? "un'altra carta" : 'una carta') : `${m} ${others ? 'altre ' : ''}carte`}${ph(!one)}${tail(!one)}`;
+}
+/** «le tue altre carte dei Bari in gioco»: per confrontarle con un altro conteggio. */
+function pickPlural(k: string): string {
+  const [, who, where, f, fn] = k.split(':');
+  const ph = f && f !== 'none' ? ` ${filterPhrase(f, Number(fn) || 0, true)}` : '';
+  if (where === 'deck' || where === 'start_deck') return `le carte${ph} ${(where === 'deck' ? PICK_DECK : PICK_START)[who] ?? PICK_DECK.own}`;
+  if (where === 'hand') return `le carte${ph} ${PICK_HAND[who] ?? PICK_HAND.own}`;
+  return `${who === 'own' ? 'le tue altre carte' : who === 'foe' ? 'le carte avversarie' : 'le carte'}${ph} ${PICK_COND_PLACE[where] ?? 'qui'}${who === 'any' ? ', tue e avversarie,' : ''}`;
+}
+
 /** Quante sono le carte scelte: in gioco (con l'Influenza senza gli effetti «Sempre») e/o in mano. */
 function pickCount(g: G, self: Unit, key: string): number {
   const [, who, where, f, nn] = key.split('~');
@@ -1819,7 +1908,7 @@ export function count(g: G, self: Unit, key: string): number {
     case 'own_here':
       return inZone ? unitsIn(see, z, mine).filter((u) => u !== self).length : 0;
     case 'text_changed':
-      return s.units.filter((u) => !!u.code && (!!u.text || !!u.extra?.length || u.silenced)).length;
+      return s.units.filter((u) => !!u.code && (!!u.text || !!u.extra?.length || isMuted(g, u))).length;
     case 'acts_all':
       return (s.sides[mine].actsUsed ?? 0) + (s.sides[foe].actsUsed ?? 0);
     case 'acts_own':

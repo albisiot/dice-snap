@@ -3,6 +3,7 @@ import { CONFIG } from './config';
 import {
   addToken,
   asThreat,
+  catalogCodes,
   card,
   deliverHidden,
   changePresence,
@@ -15,6 +16,8 @@ import {
   fxOf,
   handBonus,
   handUntouchable,
+  heldMove,
+  heldOn,
   isUntouchable,
   sizeOf,
   sizeOfCode,
@@ -57,7 +60,7 @@ import { botDecider } from './deciders';
 import { cardTexts } from './effects/compile';
 import { allFilters, codePasses } from './effects/helpers';
 import { W } from './theme';
-import type { Db, Decider, ForceMode, G, HandCard, Move, Pending, Play, PlanStep, Result, Side, SideState, State, Threat, Unit } from './types';
+import type { Db, Decider, ForceMode, G, HandCard, Mark, Move, Pending, Play, PlanStep, Result, Side, SideState, State, Threat, Unit } from './types';
 
 export interface Setup {
   decks: [string[], string[]];
@@ -113,6 +116,7 @@ export function validateDeck(db: Pick<Db, 'cards'>, deck: string[]): string | nu
   if (deck.length !== CONFIG.deckSize) return `Il mazzo deve avere ${CONFIG.deckSize} carte (ne ha ${deck.length}).`;
   if (new Set(deck).size !== deck.length) return 'Le carte del mazzo devono essere tutte diverse.';
   for (const c of deck) if (!db.cards[c]) return `Carta sconosciuta nel mazzo: ${c}.`;
+  for (const c of deck) if (db.cards[c].only) return `«${db.cards[c].name}» ${db.cards[c].only === 'effect' ? 'arriva solo con un effetto' : 'è ancora da finire'}: toglila dal mazzo.`;
   return null;
 }
 
@@ -126,8 +130,8 @@ function pickThreats(g: G, ids?: string[]): { threats: Threat[]; reserve: Threat
     });
     return { threats: list.slice(0, CONFIG.zones), reserve: list.slice(CONFIG.zones) };
   }
-  // Gli Imprevisti speciali arrivano solo con l'effetto di una carta.
-  const shuffled = shuffleInPlace(g, all.filter((t) => !t.special));
+  // Gli Imprevisti speciali arrivano solo con l'effetto di una carta; uno ancora vuoto (né talenti né regole) non esce.
+  const shuffled = shuffleInPlace(g, all.filter((t) => !t.special && (t.abilities.length > 0 || !!t.effects?.length)));
   const chosen: Threat[] = [];
   const places = new Set<string>();
   for (const t of shuffled) {
@@ -187,7 +191,7 @@ export function createGame(db: Db, setup: Setup, deciders?: [Decider, Decider]):
   }
 
   const inDecks = new Set([...setup.decks[0], ...setup.decks[1]]);
-  const candidates = Object.keys(db.cards).filter((c) => !inDecks.has(c));
+  const candidates = catalogCodes(db).filter((c) => !inDecks.has(c));
   s.pool = shuffleInPlace(g, candidates).slice(0, CONFIG.poolSize);
 
   for (const sd of s.sides) shuffleInPlace(g, sd.deck);
@@ -333,6 +337,9 @@ function markActive(g: G, m: { from: number; until: number }) {
   return m.from <= g.s.turn && g.s.turn <= m.until;
 }
 
+/** Un segno «finché…»: chi l'ha messo è in gioco e la sua condizione è vera. */
+const markHolds = (g: G, m: Mark): boolean => m.by === undefined || !!heldOn(g, { by: m.by, n: 1, c: m.c ?? 'always', k: 'shut' });
+
 function hasSeeFirst(g: G, side: Side) {
   return g.s.marks.some((m) => m.kind === 'see_first' && m.side === side && markActive(g, m));
 }
@@ -353,7 +360,8 @@ export function zoneClosing(g: G, side: Side, zone: number): 'now' | 'next' | 'l
   const ms = s.marks.filter(
     (m) => m.kind === 'no_play' && m.maxCost === undefined && (m.side === null || m.side === side) && (m.zone === undefined || m.zone === zone),
   );
-  const closedAt = (t: number) => ms.some((m) => m.from <= t && t <= m.until);
+  // Una chiusura «finché…» si sa solo per adesso: più avanti può essere finita.
+  const closedAt = (t: number) => ms.some((m) => m.from <= t && t <= m.until && (m.by === undefined || (t === s.turn && markHolds(g, m))));
   if (closedAt(s.turn)) return 'now';
   // Una carta in gioco che chiude il rione finché resta («qui nessuno può più giocare carte»): vale anche per la carta più cara.
   // (Con la carta più cara e con la più economica: «solo le carte con Costo N o più» non chiude il rione.)
@@ -384,6 +392,7 @@ export function playCost(g: G, side: Side, hc: HandCard, zone: number, before?: 
   if (!alone) cost += threatFx(g, zone)?.cost?.(g, zone, side, hc.code) ?? 0;
   // Costi cambiati solo per un turno (questa carta, o le carte giocate in quel turno).
   for (const t of hc.tmpCost ?? []) if (markActive(g, t)) cost += t.d;
+  if (!alone) for (const h of hc.held ?? []) if (heldOn(g, h)) cost += h.n;
   let cap = Infinity;
   for (const m of alone ? [] : g.s.marks) {
     if (m.kind !== 'cost' || !markActive(g, m)) continue;
@@ -469,7 +478,7 @@ export function zoneBlock(g: G, side: Side, zone: number, code: string, reveal =
   }
   if (threatFx(g, zone)?.blocked?.(g, zone, side, code)) return `L'${W.threat} «${s.threats[zone].name}» impedisce di giocare qui questa carta.`;
   for (const m of s.marks) {
-    if (m.kind !== 'no_play' || !markActive(g, m)) continue;
+    if (m.kind !== 'no_play' || !markActive(g, m) || !markHolds(g, m)) continue;
     if (m.side !== null && m.side !== side) continue;
     if (m.zone !== undefined && m.zone !== zone) continue;
     if (m.maxCost === undefined || c.cost <= m.maxCost) return 'Un effetto chiude questo rione.';
@@ -519,6 +528,7 @@ export function moveRights(g: G, u: Unit): MoveRight[] {
   }
   // Una carta intoccabile non riceve permessi dagli altri.
   if (isUntouchable(g, u)) return out;
+  if (heldMove(g, u)) out.push({ kind: 'aura', each: true });
   if (g.s.units.some((p) => p !== u && fxOf(g, p)?.grantsMove?.(g, p, u))) out.push({ kind: 'aura', each: true });
   for (const m of g.s.marks) {
     if (m.kind !== 'move_into' || !markActive(g, m) || m.zone === undefined || m.zone === u.zone) continue;
@@ -1041,6 +1051,7 @@ function extraObjectives(g: G, u: Unit) {
     if (g.rt.frames) frameIfChanged(g, g.rt.ctx ?? '');
     ob.reward(g, u.side, u.code!, u);
     frame(g, `${sideName(u.side)} completa un altro obiettivo di ${u.name}`);
+    if (g.db.goalWatch) emit(g, { type: 'objective', side: u.side, code: u.code!, unit: u, zone: u.zone });
   });
 }
 
@@ -1077,6 +1088,8 @@ function checkObjectives(g: G) {
           here ? { uid: here.uid, side, code, name, label: 'Obiettivo completato', moment: 'objective', body: t?.body ?? '', did: true } : undefined,
         );
       }
+      // «Quando completi l'obiettivo»: dopo la ricompensa.
+      if (g.db.goalWatch) emit(g, { type: 'objective', side, code, ...(unit ? { unit, zone: unit.zone } : {}) });
     }
   }
 }

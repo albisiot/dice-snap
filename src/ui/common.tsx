@@ -4,7 +4,7 @@ import { cardTexts } from '../engine/effects/compile';
 import { PART_OF, cardName } from '../engine/effects/templates';
 import { ABILITY_NAMES, FACTION_ONE, FAMILY_NAMES, RARITY_NAMES, W } from '../engine/theme';
 import { ABILITIES, type Ability, type CardDef, type Faction, type Quest, type Rarity, type Threat } from '../engine/types';
-import type { ExtraView, UnitView } from '../engine/view';
+import type { ExtraView, HeldView, UnitView } from '../engine/view';
 import { useBack } from './back';
 import type { CardFx } from './revealFx';
 
@@ -117,6 +117,7 @@ export function HandCard({
   muted,
   textOf,
   extra,
+  held,
   mine,
   fx,
   hid,
@@ -142,6 +143,8 @@ export function HandCard({
   textOf?: string | null;
   /** I testi in più, presi da altre carte. */
   extra?: ExtraView[];
+  /** Costo in più o in meno «finché…». */
+  held?: HeldView[];
   /** Una carta creata da te con l'EDITOR (nel catalogo e nei mazzi). */
   mine?: boolean;
   /** Durante lo svelamento: che cosa le è appena successo (pescata, Costo o Influenza cambiati). */
@@ -155,7 +158,7 @@ export function HandCard({
   const branded = !!brandedBy?.length;
   const locked = lockedTurn !== undefined && lockedTurn !== null;
   const temp = tempTurn !== undefined && tempTurn !== null;
-  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || temp || branded || !!doubled || !!created || locked || !!muted || !!textOf || !!extra?.length || !!mine;
+  const marked = !!poison || (doomTurn !== undefined && doomTurn !== null) || temp || branded || !!doubled || !!created || locked || !!muted || !!textOf || !!extra?.length || !!held?.length || !!mine;
   return (
     <div
       className={`card hcard ${selected ? 'sel' : ''} ${dim ? 'unaffordable' : ''} ${inDeck ? 'in-deck' : ''} ${fx?.main ? `fx-${fx.main}` : ''} ${fx?.hit ? 'fx-hit' : ''}`}
@@ -240,6 +243,11 @@ export function HandCard({
               +{extra.length} {extra.length > 1 ? 'effetti' : 'effetto'}
             </span>
           )}
+          {!!held?.length && (
+            <span className="hmark brand" title={held.map(heldLine).join('\n')}>
+              ◐ Costo
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -258,6 +266,7 @@ export function handMarkLines(h: {
   muted?: boolean;
   textOf?: string | null;
   extra?: ExtraView[];
+  held?: HeldView[];
 }): string[] {
   const out: string[] = [];
   if (h.muted) out.push("Senza effetto: l'ha perso mentre era in mano, quindi entra in gioco senza effetto.");
@@ -269,6 +278,7 @@ export function handMarkLines(h: {
   if (h.doomTurn !== null) out.push(`Condannata: giocala entro il turno ${h.doomTurn}, altrimenti la scarti.`);
   if (h.tempTurn !== undefined && h.tempTurn !== null) out.push(`Temporanea: giocala entro il turno ${h.tempTurn}, altrimenti esce dal gioco.`);
   if (h.brandedBy.length) out.push(`Marchiata: se la giochi, ${h.brandedBy.join(', ')} dell'avversario ${h.brandedBy.length > 1 ? 'raddoppiano' : 'raddoppia'} la sua ${W.pres}.`);
+  for (const x of h.held ?? []) out.push(`◐ ${heldLine(x)}.`);
   if (h.doubled) out.push('Doppio: quando la giochi, i suoi «Sempre» contano doppio.');
   return out;
 }
@@ -398,11 +408,9 @@ export function UnitCard({
   );
 }
 
-const signed = (n: number) => `${n > 0 ? '+' : '−'}${Math.abs(n)}`;
-
-/** «+3 da Lampionaia: adesso conta (finché Lampionaia è in gioco e stai vincendo questo rione)». */
-export const heldLine = (h: UnitView['held'][number]): string =>
-  `${signed(h.n)} ${W.pres} da ${h.from}${h.mine ? '' : ' (avversaria)'}: ${h.on ? 'adesso conta' : 'adesso non conta'}${h.until ? ` («${h.until}»)` : ''}`;
+/** «+3 Influenza da Lampionaia: adesso conta (finché Lampionaia è in gioco e stai vincendo questo rione)». */
+export const heldLine = (h: HeldView): string =>
+  h.from ? `${h.what} da ${h.from}${h.mine ? '' : ' (avversaria)'}: ${h.on ? 'adesso conta' : 'adesso non conta'}${h.until ? ` («${h.until}»)` : ''}` : `${h.what} ${h.until}`;
 
 /** Influenza «finché…»: ◐ acceso mentre conta, spento quando la condizione non è vera. */
 function HeldMark({ u }: { u?: UnitView }) {
@@ -490,6 +498,9 @@ export function Talents({ card, req = [], changed = {} }: { card: CardDef; req?:
 }
 
 /** changed: i talenti che gli effetti hanno dato o tolto a una carta in gioco. */
+/** Perché una carta creata non sta nei mazzi. */
+export const ONLY_TEXT = { effect: 'Speciale: arriva solo con un effetto', draft: 'Da finire: non esce ancora in partita', new: 'Mai salvata: non esce ancora in partita' } as const;
+
 export function BigCard({ card, threat, extra, changed = {} }: { card: CardDef; threat?: Threat | null; extra?: ReactNode; changed?: Partial<Record<Ability, 1 | -1>> }) {
   const fam = card.family;
   const ev = card.kind === 'event';
@@ -504,6 +515,7 @@ export function BigCard({ card, threat, extra, changed = {} }: { card: CardDef; 
           <div className="muted small">{card.epithet}</div>
           {card.team && <div className="small">Squadra: {card.team}</div>}
           {card.next && <div className="small">Forma successiva: {cardName(card.next)}</div>}
+          {card.only && <div className="small mine" style={{ marginLeft: 0 }}>{ONLY_TEXT[card.only]}</div>}
           <div className="row wrap" style={{ marginTop: 6, gap: 6 }}>
             <span className="chip" style={{ borderColor: FACTION_COLOR[card.faction] }}>
               {FACTION_ONE[card.faction]}

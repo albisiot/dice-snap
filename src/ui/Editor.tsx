@@ -20,6 +20,7 @@ import { plain, searchOptions } from './editorParts';
 import type { ShareRequest } from './ShareDialogs';
 import { loadScene, saveScene, type KeptDraft } from './store';
 import { ThreatEditor } from './ThreatEditor';
+import { PowerDialog } from './PowerDialog';
 import { TrialDialog, cleanScene, sceneText } from './TrialDialog';
 
 /** Tutto quello che si può cercare di una carta oltre al nome; il testo degli effetti si prepara una volta sola. */
@@ -58,6 +59,7 @@ export function Editor({
   onShare,
   onImport,
   onTry,
+  deck,
   onNotice,
   onBack,
 }: {
@@ -81,6 +83,8 @@ export function Editor({
   onImport: () => void;
   /** Una partita di prova con questa carta o questo Imprevisto, anche non salvati. */
   onTry: (what: TrialWhat) => void;
+  /** Il mazzo scelto, se si può giocare (per «Quanto è forte?»). */
+  deck: { name: string; cards: string[] } | null;
   /** Un avviso breve, che si vede da qualunque punto della pagina. */
   onNotice: (text: string) => void;
   onBack: () => void;
@@ -138,6 +142,8 @@ export function Editor({
   const [rawScene, setRawScene] = useState<unknown>(loadScene);
   const scene = useMemo(() => cleanScene(rawScene, allCards, threats), [rawScene, allCards, threats]);
   const [staging, setStaging] = useState<TrialWhat | null>(null);
+  /** La carta di cui si guarda «Quanto è forte?». */
+  const [power, setPower] = useState<CardDef | null>(null);
   const changeScene = (s: TrialScene | null) => {
     setRawScene(s);
     saveScene(s);
@@ -167,14 +173,14 @@ export function Editor({
       return;
     }
     const names = allCards.map((c) => c.name);
-    const card = from ? { ...structuredClone(from), code: newCode, name: uniqueName(`${from.name} (copia)`, names) } : blankCard(newCode, uniqueName('Nuova carta', names));
+    const card = from ? { ...structuredClone(from), code: newCode, name: uniqueName(`${from.name} (copia)`, names), only: from.only ?? ('new' as const) } : blankCard(newCode, uniqueName('Nuova carta', names));
     onCustomChange([...custom, card]);
     setCode(newCode);
     setOnlyMine(false);
     onNotice(
       from
         ? `Creata «${card.name}», copia di «${from.name}»: ora è una carta tua, cambiala come vuoi e salva.`
-        : `Creata «${card.name}»: scegli nome, banda, rarità, famiglia, talenti, numeri ed effetti, poi salva.`,
+        : `Creata «${card.name}»: scegli nome, banda, rarità, famiglia, talenti, numeri ed effetti, poi salva. Finché non la salvi non esce in partita.`,
     );
   }
 
@@ -386,7 +392,7 @@ export function Editor({
           <>
         <p className="muted small" style={{ margin: 0 }}>
           Modifica le carte del catalogo o <b>creane di nuove</b>: si salvano in questo browser e valgono per le partite nuove (una partita già cominciata
-          non cambia). Le carte create si usano nei mazzi come le altre, e anche il bot può pescarle. Per mandarle a un amico usa «Condividi»: riceve un
+          non cambia). Le carte create si usano nei mazzi come le altre, e anche il bot può pescarle (tranne quelle speciali o da finire). Per mandarle a un amico usa «Condividi»: riceve un
           link. Per rendere ufficiali le modifiche esporta il JSON e mettilo nel repository in <code>src/data/overrides.json</code>.
         </p>
         <div className="row wrap" style={{ gap: 8 }}>
@@ -449,7 +455,7 @@ export function Editor({
                   <div className="grow">
                     <div>
                       {c.name} {overrides[c.code] && <span className="mod">● modificata</span>}
-                      {customSet.has(c.code) && <span className="mine">✎ tua</span>}
+                      {customSet.has(c.code) && <span className="mine">✎ tua{c.only ? ` · ${{ effect: 'speciale', draft: 'da finire', new: 'mai salvata' }[c.only]}` : ''}</span>}
                     </div>
                     <div className="muted small">
                       {c.code} · {RARITY_NAMES[c.rarity]} · Costo {c.cost} · {c.kind === 'event' ? 'Evento' : `${W.pres} ${c.presence}`}
@@ -500,6 +506,7 @@ export function Editor({
             }}
             onDuplicate={(c) => addCard(c)}
             onTry={(card) => tryIt({ card })}
+            onPower={setPower}
             scene={sceneText(scene)}
             onScene={(card) => setStaging({ card })}
             resume={resume?.code === current.code ? resume.data : null}
@@ -509,6 +516,7 @@ export function Editor({
           </>
         )}
       </div>
+      {power && <PowerDialog card={power} cards={allCards} threats={threats} deck={deck} onClose={() => setPower(null)} />}
       {staging && (
         <TrialDialog
           scene={scene}

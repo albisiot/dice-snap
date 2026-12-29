@@ -282,6 +282,7 @@ const NO_UNIT: UnitView = {
   shield: 0,
   delays: [],
   held: [],
+  heldMute: false,
   talents: {},
 };
 
@@ -392,7 +393,7 @@ export function revealFx(prevView: SideView, view: SideView, frame: Frame, prevS
         f.badges.push({ k: 'mute', t: '⊘ Senza effetto' });
       }
       // Lo aveva perso solo per un po': è finita.
-      if (p.mutedUntil !== null && !u.silenced && !u.hidden) {
+      if ((p.mutedUntil !== null || p.heldMute) && !u.silenced && !u.hidden) {
         kinds.push('morph');
         f.badges.push({ k: 'morph', t: '✧ Effetto tornato' });
       }

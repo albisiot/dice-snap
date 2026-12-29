@@ -24,7 +24,7 @@ import type { CardDef, EffectSpec } from '../src/engine/types';
 import { decodeShare, encodeShare, remapOverrides, type SharePayload } from '../src/ui/share';
 import { dbWith, game, playFromHand } from './helpers';
 
-const card = (code: string, name: string, extra: Partial<CardDef> = {}): CardDef => ({ ...blankCard(code, name), ...extra });
+const card = (code: string, name: string, extra: Partial<CardDef> = {}): CardDef => ({ ...blankCard(code, name), only: undefined, ...extra });
 const summon = (code: string): EffectSpec => ({ template: 'summon', params: { from: 'card', code, where: 'here' } });
 
 describe('carte create: codici e nomi', () => {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Modal } from './common';
+import { meanings } from './synonyms';
 
 export interface PickOption {
   v: string;
@@ -35,25 +36,43 @@ export const plain = (s: string) =>
     .replace(/[«»"'’`]/g, ' ')
     .toLowerCase();
 
-/** Le voci che contengono tutte le parole cercate; prima quelle dove stanno nel nome. */
-export function searchOptions(options: PickOption[], query: string): PickOption[] {
+/**
+ * Le voci che contengono tutte le parole cercate; prima quelle dove stanno nel nome.
+ * wide: vale anche il significato delle parole («cura» trova «+1 Influenza»), dopo le voci con le parole esatte.
+ */
+export function searchOptions(options: PickOption[], query: string, wide = false): PickOption[] {
   const words = plain(query).split(/\s+/).filter(Boolean);
   if (!words.length) return options;
+  const senses = wide ? words.map((w) => meanings(w).map(plain)) : null;
   const rank = (o: PickOption) => {
     const name = plain(o.label);
     if (words.every((w) => name.includes(w))) return name.startsWith(words[0]) ? 0 : 1;
     const all = `${name} ${plain(o.group ?? '')} ${plain(o.hint ?? '')} ${o.v}`;
-    return words.every((w) => all.includes(w)) ? 2 : 3;
+    if (words.every((w) => all.includes(w))) return 2;
+    if (!senses) return 5;
+    const means = (text: string) => senses.every((s) => s.some((x) => text.includes(x)));
+    return means(name) ? 3 : means(all) ? 4 : 5;
+  };
+  const found = options
+    .map((o, i) => ({ o, i, r: rank(o) }))
+    .filter((x) => x.r < 5)
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.o);
+  if (found.length || !senses || words.length < 2) return found;
+  // «cura tutte»: nessuna voce dice tutto, quindi quelle che dicono almeno una parola (prima chi ne dice di più).
+  const some = (o: PickOption) => {
+    const all = plain(`${o.label} ${o.hint ?? ''}`);
+    return senses.filter((s) => s.some((x) => all.includes(x))).length;
   };
   return options
-    .map((o, i) => ({ o, i, r: rank(o) }))
-    .filter((x) => x.r < 3)
-    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((o, i) => ({ o, i, n: some(o) }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n || a.i - b.i)
     .map((x) => x.o);
 }
 
 /** Una scelta: menu normale se le voci sono poche, altrimenti un bottone che apre l'elenco con ricerca e gruppi. options può essere una funzione: si prepara solo quando serve. */
-export function Pick({ label, value, current, options, onChange, long, check, bare, chips }: { label: ReactNode; value: string; /** Il nome della voce scelta (se options è una funzione). */ current?: string; options: PickOption[] | (() => PickOption[]); onChange: (v: string) => void; long?: boolean; /** Perché una voce adesso non vale (null: vale). */ check?: (v: string) => string | null; /** Solo il bottone, senza l'etichetta sopra. */ bare?: boolean; /** Le scorciatoie ai gruppi (false: sono troppi). */ chips?: boolean }) {
+export function Pick({ label, value, current, options, onChange, long, check, bare, chips, wide }: { label: ReactNode; value: string; /** Il nome della voce scelta (se options è una funzione). */ current?: string; options: PickOption[] | (() => PickOption[]); onChange: (v: string) => void; long?: boolean; /** Perché una voce adesso non vale (null: vale). */ check?: (v: string) => string | null; /** Solo il bottone, senza l'etichetta sopra. */ bare?: boolean; /** Le scorciatoie ai gruppi (false: sono troppi). */ chips?: boolean; /** La ricerca capisce anche le parole di tutti i giorni. */ wide?: boolean }) {
   const [open, setOpen] = useState(false);
   if (Array.isArray(options) && !long && options.length <= LONG) {
     const bad = badOptions(options, check);
@@ -85,6 +104,7 @@ export function Pick({ label, value, current, options, onChange, long, check, ba
           options={Array.isArray(options) ? options : options()}
           check={check}
           chips={chips}
+          wide={wide}
           onClose={() => setOpen(false)}
           onPick={(v) => {
             setOpen(false);
@@ -96,12 +116,12 @@ export function Pick({ label, value, current, options, onChange, long, check, ba
   );
 }
 
-function PickList({ title, value, options, check, chips = true, onPick, onClose }: { title: string; value: string; options: PickOption[]; check?: (v: string) => string | null; chips?: boolean; onPick: (v: string) => void; onClose: () => void }) {
+function PickList({ title, value, options, check, chips = true, wide, onPick, onClose }: { title: string; value: string; options: PickOption[]; check?: (v: string) => string | null; chips?: boolean; wide?: boolean; onPick: (v: string) => void; onClose: () => void }) {
   const [q, setQ] = useState('');
   const list = useRef<HTMLDivElement>(null);
   // Si controllano una volta sola, quando si apre l'elenco.
   const [bad] = useState(() => badOptions(options, check));
-  const all = searchOptions(options, q);
+  const all = searchOptions(options, q, wide);
   const found = all.filter((o) => !bad.has(o.v));
   const off = all.filter((o) => bad.has(o.v));
   const groups = [...new Set(found.map((o) => o.group ?? ''))];

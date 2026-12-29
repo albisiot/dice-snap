@@ -267,6 +267,15 @@ in corso restano salvati sul dispositivo (localStorage).
   motivo; «Copia da un'altra carta…» prende un effetto già fatto (con quelli legati a lui); la ricerca nell'elenco guarda
   anche il testo degli effetti. Le modifiche non salvate restano nel browser (`alea.drafts.v1`, le ultime dieci) e si
   possono riprendere se la pagina si chiude.
+- **«A condizione» per quasi tutto**: valgono solo finché una condizione è vera anche l'effetto perso, un talento dato o
+  tolto, «Spostabile», il Costo di una carta in mano, un rione chiuso, «Protegge una carta scelta» e molti «Sempre»
+  (Intoccabile, resiste, raddoppia, i tetti al Costo). Gli sconti possono crescere «per ogni…», con un massimo.
+- **Scelte con più passi, e dell'avversario**: «Oppure» sceglie fra due serie di effetti (`EffectSpec.lk` dice fin dove
+  arriva); la scelta può farla l'avversario, che può scegliere anche la carta da colpire o da scartare.
+- **Condizioni che contano le carte che vuoi**: tue, avversarie o di chiunque, in gioco, in mano o nel mazzo, con uno o due
+  filtri, da confrontare con un numero o con un altro conteggio.
+- **Reazioni precise**: di chi è la carta, dove succede, al massimo N volte per turno o per partita; anche per una carta
+  qualsiasi eliminata e per gli obiettivi completati.
 - **Condizioni rovesciate e confronti**: ogni condizione può valere quando «non è vera»; «dal turno N in poi»; un conteggio
   si confronta con un numero o con un altro conteggio, anche avversario («se la tua Influenza qui è maggiore di quella
   avversaria»).
@@ -279,6 +288,10 @@ in corso restano salvati sul dispositivo (localStorage).
 - **Prova dall'EDITOR**: «Prova» apre una partita con la carta del modulo già in mano e i Dadi per giocarla (o con
   l'Imprevisto nel primo rione), anche se non è salvata. La partita in corso non si tocca, e al ritorno il modulo è com'era.
   Con ⚙ si prepara la situazione (`alea.scene.v1`): turno di partenza, Imprevisti, carte già in gioco e in mano.
+- **Quanto è forte?**: dal modulo di una carta il bot gioca contro se stesso 200 partite a coppie, uguali in tutto tranne la
+  carta (nell'altra c'è una carta qualsiasi dello stesso Costo), e l'EDITOR dice che differenza fa. È un'indicazione:
+  conta l'Influenza a fine partita e le vittorie, e una differenza più piccola dell'errore non viene detta.
+- **Ricerca delle azioni**: una sola, su tutti i momenti e con le parole di tutti i giorni («uccide», «cura»: `src/ui/synonyms.ts`).
 - **Scudo, regole dei rioni, mani scambiate**: uno Scudo (⛨) assorbe la prossima perdita di Influenza; in un rione può
   vincere chi ha meno Influenza, o il rione può valere doppio (serve più della metà del valore di tutti i rioni); i giocatori possono
   scambiarsi le mani, tutte o in parte. Molte azioni scattano anche dalla mano, dal mazzo o allo scarto, e le reazioni
@@ -287,7 +300,8 @@ in corso restano salvati sul dispositivo (localStorage).
   storia, Costo, Influenza, tipo, effetti); «Copia come nuova» parte da una carta esistente. Hanno codici propri
   (X00–X99, poi Y00…, mai uguali a quelli del catalogo), si usano nei mazzi e in partita come le altre, anche dal bot,
   e gli effetti «una carta precisa» possono indicarle. Si salvano nel browser (`alea.custom.v1`), si esportano in JSON
-  e viaggiano nei link: un mazzo porta con sé le carte create che contiene.
+  e viaggiano nei link: un mazzo porta con sé le carte create che contiene. Una carta può essere «speciale» (arriva solo con
+  un effetto che la nomina) o «da finire» (non esce in partita; `CardDef.only`); una nuova esce solo dopo che è stata salvata.
 - **Regole degli Imprevisti**: quasi ogni Imprevisto ha una regola per il suo rione, uguale per i due giocatori
   e attiva da quando si scopre (es. «Qui le carte con Costo 2 o meno hanno +1 Influenza», «Quando si scopre, ogni
   giocatore pesca una carta», «Le carte qui non possono essere spostate»). Nella scheda «Imprevisti» dell'EDITOR si
@@ -296,7 +310,8 @@ in corso restano salvati sul dispositivo (localStorage).
   Due modelli usano le azioni delle carte, sulle carte del rione o sui giocatori, a inizio o a fine turno, quando si scopre
   o quando arriva una carta; si possono ripetere con scelte diverse. Quasi ogni regola può avere una condizione (turno,
   numero di carte, chi conduce) e gli stessi filtri delle carte: «Dal turno 4 in poi: a fine turno, elimina la carta più
-  debole qui di ogni giocatore».
+  debole qui di ogni giocatore». Le condizioni possono essere due, anche contando le carte che vuoi; una regola può scattare
+  quando una carta si sposta o viene eliminata qui, crescere «per ogni…» e far diventare l'Imprevisto un altro.
 - **Imprevisti creati**: «+ Nuovo Imprevisto» ne fa uno con nome, luogo, talenti e regole. Esce a caso come gli altri,
   oppure solo con l'effetto «Cambia un Imprevisto» di una carta. Hanno codici propri (U00, U01…) e viaggiano nei link insieme
   alle carte che li usano; se ne elimini uno, le carte che lo portavano in gioco perdono quell'effetto.
@@ -368,9 +383,10 @@ src/engine/   motore delle regole, puro e deterministico (nessun Date.now o Math
   core.ts         stato, calcolo del tabellone, eventi e azioni di base
   game.ts         creazione della partita, turno, svelamento, fine partita
   effects/        modelli d'effetto (templates.ts), condizioni e bersagli (helpers.ts), testo e controlli (compile.ts),
-                  regole degli Imprevisti (threats.ts), avvisi dell'EDITOR (idle.ts)
+                  scelte con più passi (links.ts), regole degli Imprevisti (threats.ts, threatList.ts), avvisi dell'EDITOR (idle.ts)
   bot.ts          bot: goloso (prova le giocate su una copia), e il Difficile che gioca i piani fino in fondo
   botJob.ts       richieste e risposte del bot nel Web Worker (catalogo compilato lì, stato copiato dalla pagina)
+  power.ts        «Quanto è forte?»: partite fra bot a coppie, con la carta e senza
   match.ts        registro della partita e "replay": la partita si ricostruisce da seme + scelte
   view.ts         ciò che un giocatore può vedere (carte coperte escluse)
 src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json), carte create (custom.ts),
@@ -378,6 +394,7 @@ src/data/     carte, Imprevisti, modifiche ufficiali (overrides.json), carte cre
 src/ui/       schermate React; l'EDITOR è in Editor.tsx, CardForm.tsx, EffectBox.tsx e ThreatEditor.tsx, con gruppi, ricerca
               e passaggi fra effetti in editorGroups.ts, editorParts.tsx ed editorSpecs.ts; share.ts (link di condivisione), pwa.ts (app installabile),
               botWorker.ts e botClient.ts (il bot nel Web Worker, con il ripiego sulla pagina),
+              powerClient.ts e PowerDialog.tsx («Quanto è forte?», con worker suoi),
               back.ts (il tasto Indietro), Safe.tsx (il messaggio al posto di una schermata rotta),
               revealFx.ts (che cosa animare a ogni passo dello svelamento; le animazioni sono in styles.css),
               effects.tsx (le scintille fra le carte e la pioggia di Dadi della vittoria)

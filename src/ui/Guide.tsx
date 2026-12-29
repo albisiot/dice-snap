@@ -381,6 +381,24 @@ export function Guide({ compact }: { compact?: boolean }) {
             carte, ci sono anche i «Sempre» con una condizione.
           </li>
           <li>
+            <b>A condizione anche il resto</b>: possono valere solo finché una condizione è vera anche l'effetto perso, un talento dato o tolto,
+            «Spostabile», il Costo di una carta in mano, un {W.zone} chiuso e «Protegge una carta scelta». Lo stesso per molti «Sempre»: «Finché
+            stai vincendo questo {W.zone}, è Intoccabile», resiste, raddoppia. «Sconto (o rincaro)» può crescere «per ogni…», con un massimo.
+          </li>
+          <li>
+            <b>Contare le carte che vuoi tu</b>: una condizione può contare carte tue, avversarie o di chiunque, qui, altrove, in mano o nel mazzo,
+            con uno o due filtri: «se hai almeno 2 altre carte della banda dei Bari in gioco», «se l'avversario ha una carta con Costo 5 o più qui».
+          </li>
+          <li>
+            <b>Scelte con più passi</b>: con «Oppure» si sceglie fra due serie di effetti, non solo fra due effetti; il campo «Al posto di che cosa»
+            dice fin dove arriva la scelta. Può scegliere anche l'avversario: «L'avversario sceglie: scarta una carta; oppure perde 3 {W.pres}
+            qui». Può scegliere lui anche la carta da colpire, o quella da scartare.
+          </li>
+          <li>
+            <b>Reazioni precise</b>: di una reazione si può dire di chi è la carta (tua, avversaria, di chiunque), dove succede e al massimo
+            quante volte vale, per turno o per partita. Ce ne sono anche per una carta qualsiasi eliminata e per gli obiettivi completati.
+          </li>
+          <li>
             <b>Un altro {W.zone}</b>: gli effetti che agiscono «qui» possono agire nel {W.zone} centrale, in uno a tua scelta, in uno dove stai
             perdendo o vincendo, in quello a sinistra o a destra (campo «In quale {W.zone}»). Allo stesso modo si sceglie quale {W.zone} chiudere,
             distruggere o segnare.
@@ -668,7 +686,8 @@ export function Guide({ compact }: { compact?: boolean }) {
             un certo talento»), come i bersagli.
           </li>
           <li>
-            <b>Usare l'EDITOR</b>: le azioni sono divise in gruppi e si cercano scrivendo («pesca», «chiude»); le opzioni meno usate stanno in
+            <b>Usare l'EDITOR</b>: le azioni sono divise in gruppi e si cercano scrivendo, anche con parole di tutti i giorni («uccide», «cura», «congela»): la ricerca guarda le azioni di ogni momento, e
+            sceglierne una di un altro momento cambia anche quello. Le opzioni meno usate stanno in
             «Altre opzioni». Le scelte che adesso non valgono sono spente, con il motivo. «Annulla» torna indietro di un passo, «Duplica» copia un
             effetto, «Copia da un'altra carta…» ne prende uno già fatto, e un avviso ⚠ dice quando una combinazione non può mai fare niente. La
             ricerca nell'elenco guarda anche il testo delle carte («pesca», «elimina»). Se la pagina si chiude prima di aver salvato, l'EDITOR
@@ -680,9 +699,17 @@ export function Guide({ compact }: { compact?: boolean }) {
             quali {W.threats}, quali carte sono già in gioco e quali hai in mano. La scelta resta per le prove dopo.
           </li>
           <li>
+            <b>Quanto è forte?</b>: il bot gioca da solo 200 partite a due a due, uguali in tutto: in una c'è la tua carta, nell'altra al suo posto
+            una qualsiasi dello stesso Costo. Alla fine dice se la carta aiuta di più o di meno, con mazzi a caso o col tuo. Ci mette da qualche
+            decina di secondi a qualche minuto e si può fermare quando vuoi. È solo un'indicazione: il bot non sa sfruttare ogni combinazione.
+          </li>
+          <li>
             <b>Creare carte</b>: nell'EDITOR «+ Nuova carta» ne crea una tua, da zero: nome, soprannome, banda, rarità, famiglia, talenti, la storia,
             Costo, {W.pres}, tipo ed effetti. «Copia come nuova» parte da una carta che c'è già. Le carte create hanno il segno <b>✎ tua</b>, si
-            mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. «Elimina» la toglie anche dai mazzi.
+            mettono nei mazzi come le altre (filtro «Create da te») e anche il bot può pescarle. Una carta nuova
+            esce in partita solo dopo che l'hai salvata. Con «Dove si trova» una carta può essere <b>speciale</b> (non sta nei mazzi e non esce a
+            caso: arriva solo con un effetto che la nomina) o <b>da finire</b> (non esce da nessuna parte, ma con «Prova» la giochi lo stesso).
+            «Elimina» la toglie anche dai mazzi.
           </li>
           <li>
             <b>Cambiare o creare gli {W.threats}</b>: nella scheda «{W.threats}» dell'EDITOR scegli per ognuno i talenti che chiede (fino a 3) e
@@ -691,8 +718,9 @@ export function Guide({ compact }: { compact?: boolean }) {
             quando arriva una carta. «Ripristina originale» rimette com'era uno di quelli del gioco. «+ Nuovo {W.threat}» ne crea uno tuo, con
             nome e luogo: può uscire a caso come gli altri, o arrivare solo con una carta («Cambia un {W.threat}»). Con «Fa qualcosa alle carte
             qui» e «Fa qualcosa ai giocatori» scegli quando (a inizio o a fine turno, quando si scopre, quando arriva una carta), che cosa e a chi;
-            quasi ogni regola può valere solo a una condizione: «Dal turno 4 in poi: a fine turno, elimina la carta più debole qui di ogni
-            giocatore».
+            quasi ogni regola può valere solo a una condizione, o a due: «Dal turno 4 in poi: a fine turno, elimina la carta più debole qui di ogni
+            giocatore». Una regola può scattare anche quando una carta si sposta qui o viene eliminata qui, crescere «per ogni…» e trasformare
+            l'{W.threat} in un altro.
           </li>
           <li>
             <b>Condividere</b>: in Mazzi ogni mazzo ha «Condividi», nell'EDITOR si condividono tutte le carte modificate o create, oppure una sola.

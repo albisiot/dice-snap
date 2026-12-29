@@ -111,6 +111,7 @@ export function checkCustomCard(saved: unknown, opts: { known?: ReadonlySet<stri
   };
   if (team) card.team = team;
   if (kind) card.kind = kind;
+  if (raw.only === 'effect' || raw.only === 'draft' || raw.only === 'new') card.only = raw.only;
   // La forma successiva: una carta che esiste (se non c'è più, la carta resta senza).
   if (typeof raw.next === 'string' && raw.next && raw.next !== raw.code && isCardCode(raw.next, opts.known)) card.next = raw.next;
   return { card, error: null };
@@ -234,9 +235,9 @@ export function mergeCustom(mine: CardDef[], incoming: CardDef[]): MergeResult {
   return { list: [...mine, ...added], map, added, same, renamed, full };
 }
 
-/** Una carta nuova con valori di partenza (Legno, Vagabondi, nessun talento). */
+/** Una carta nuova con valori di partenza (Legno, Vagabondi, nessun talento). Finché non la salvi non esce in partita. */
 export function blankCard(code: string, name: string): CardDef {
-  return { code, name, epithet: '', faction: 'neutral', rarity: 1, family: 'body', talents: [], cost: 1, presence: 2, effects: [], lore: '' };
+  return { code, name, epithet: '', faction: 'neutral', rarity: 1, family: 'body', talents: [], cost: 1, presence: 2, effects: [], lore: '', only: 'new' };
 }
 
 /** Le carte create indicate da questi effetti («una carta precisa»). */

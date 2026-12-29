@@ -2,7 +2,7 @@
 // creati da te (codici U00–U99), tutti nello stesso elenco.
 // Si ricontrollano sempre: una modifica non valida viene scartata e l'Imprevisto resta com'era.
 import { MAX_THREAT_EFFECTS, validateThreatEffects } from '../engine/effects/threats';
-import { setExtraThreats } from '../engine/effects/templates';
+import { setExtraThreats } from '../engine/effects/threatList';
 import { ABILITIES, type Ability, type EffectSpec, type Threat, type ThreatEffectSpec } from '../engine/types';
 import { THREATS } from './threats';
 
@@ -148,6 +148,16 @@ export function threatsWith(local: unknown = {}): { threats: Threat[]; errors: s
     if (r.threat) threats.push(r.threat);
     else errors.push(`${threatName(k, mods as ThreatOverrides)}: ${r.error}`);
   }
+  // Una regola «Diventa un altro Imprevisto» che ne indica uno che non c'è (più) si toglie.
+  const here = new Set(threats.map((t) => t.id));
+  for (const t of threats) {
+    const lost = ruleRefs(t.effects).filter((id) => !here.has(id));
+    if (!lost.length) continue;
+    errors.push(`${t.name}: una regola lo fa diventare un Imprevisto che non c'è (${lost.join(', ')}).`);
+    const left = t.effects!.filter((e) => !becomes(e) || here.has(String(e.params.tid)));
+    if (left.length) t.effects = left;
+    else delete t.effects;
+  }
   // Così gli effetti delle carte («Cambia un Imprevisto» → uno preciso) possono indicarli.
   setExtraThreats(threats);
   return { threats, errors };
@@ -197,7 +207,32 @@ export function threatCounts(mods: ThreatOverrides): { changed: string[]; made: 
   return { changed, made, text: [say(changed.length, 'modificato', 'modificati'), say(made.length, 'creato', 'creati')].filter(Boolean).join(' e ') };
 }
 
-const sameThreat = (a: ThreatOverride, b: ThreatOverride) => JSON.stringify([a.name, a.place, !!a.special, a.abilities, a.effects ?? []]) === JSON.stringify([b.name, b.place, !!b.special, b.abilities, b.effects ?? []]);
+/** Uguali in tutto; gli Imprevisti creati che indicano si confrontano per nome (i codici cambiano da un browser all'altro). */
+const sameThreat = (a: ThreatOverride, b: ThreatOverride, inA: ThreatOverrides, inB: ThreatOverrides) => {
+  const key = (t: ThreatOverride, all: ThreatOverrides) =>
+    JSON.stringify([t.name, t.place, !!t.special, t.abilities, (t.effects ?? []).map((e) => (becomes(e) && isCustomThreat(e.params.tid) ? { ...e, params: { ...e.params, tid: `=${threatName(String(e.params.tid), all)}` } } : e))]);
+  return key(a, inA) === key(b, inB);
+};
+
+const becomes = (e: ThreatEffectSpec) => e.template === 't_become' && e.params?.to !== 'reserve' && typeof e.params?.tid === 'string';
+/** Gli Imprevisti creati che queste regole indicano («Diventa un altro Imprevisto»). */
+export const ruleRefs = (effects: ThreatEffectSpec[] | undefined): string[] => (effects ?? []).filter((e) => becomes(e) && isCustomThreat(e.params.tid)).map((e) => String(e.params.tid));
+/** Toglie le regole che portano a un Imprevisto creato (cancellato). */
+export function dropThreatRules(mods: ThreatOverrides, id: string): ThreatOverrides {
+  return Object.fromEntries(Object.entries(mods).map(([k, o]) => [k, ruleRefs(o.effects).includes(id) ? { ...o, effects: o.effects!.filter((e) => !becomes(e) || e.params.tid !== id) } : o]));
+}
+/** Questi Imprevisti con quelli creati che indicano, e quelli che indicano loro, e così via. */
+export function withRuleRefs(ids: Iterable<string>, mods: ThreatOverrides): ThreatOverrides {
+  const out: ThreatOverrides = {};
+  const todo = [...ids];
+  while (todo.length) {
+    const id = todo.shift()!;
+    if (Object.hasOwn(out, id) || !Object.hasOwn(mods, id)) continue;
+    out[id] = mods[id];
+    todo.push(...ruleRefs(mods[id].effects));
+  }
+  return out;
+}
 
 /** Un nome che nessun altro Imprevisto usa: «Nome», poi «Nome (2)»… */
 export function uniqueThreatName(name: string, taken: Iterable<string>): string {
@@ -234,7 +269,7 @@ export function mergeThreats(mine: ThreatOverrides, incoming: ThreatOverrides): 
       out.changed.push(threatName(id, incoming));
       continue;
     }
-    const twin = Object.keys(mine).find((k) => isCustomThreat(k) && sameThreat(mine[k], o));
+    const twin = Object.keys(mine).find((k) => isCustomThreat(k) && sameThreat(mine[k], o, mine, incoming));
     if (twin) {
       out.map[id] = twin;
       out.same.push(o.name ?? id);
@@ -251,6 +286,20 @@ export function mergeThreats(mine: ThreatOverrides, incoming: ThreatOverrides): 
     out.mods[free] = { ...o, name };
     out.added.push(name);
   }
+  // Le regole «Diventa un altro Imprevisto» seguono i codici nuovi; quelle di un Imprevisto senza più posto si tolgono.
+  for (const id of Object.keys(incoming)) {
+    const at = isCustomThreat(id) ? out.map[id] : id;
+    if (!at || (Object.hasOwn(mine, at) && isCustomThreat(id)) || !ruleRefs(out.mods[at]?.effects).length) continue;
+    const o = out.mods[at];
+    out.mods[at] = {
+      ...o,
+      effects: o.effects!.flatMap((e) => {
+        if (!becomes(e) || !isCustomThreat(e.params.tid)) return [e];
+        const to = out.map[String(e.params.tid)];
+        return to ? [{ ...e, params: { ...e.params, tid: to } }] : [];
+      }),
+    };
+  }
   return out;
 }
 
@@ -264,7 +313,7 @@ export function threatRefs(effects: EffectSpec[] | undefined): string[] {
 /** Gli Imprevisti creati da mandare insieme a questi effetti (undefined: nessuno). */
 export function threatsFor(lists: (EffectSpec[] | undefined)[], mods: ThreatOverrides): ThreatOverrides | undefined {
   const ids = [...new Set(lists.flatMap(threatRefs))].filter((id) => Object.hasOwn(mods, id));
-  return ids.length ? Object.fromEntries(ids.map((id) => [id, mods[id]])) : undefined;
+  return ids.length ? withRuleRefs(ids, mods) : undefined;
 }
 
 /** Cambia i codici degli Imprevisti indicati negli effetti. */

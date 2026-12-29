@@ -887,6 +887,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                       muted={h.muted}
                       textOf={h.textOf}
                       extra={h.extra}
+                      held={h.held}
                       fx={gh.fx}
                       onClick={() => undefined}
                     />
@@ -912,6 +913,7 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     muted={h.muted}
                     textOf={h.textOf}
                     extra={h.extra}
+                    held={h.held}
                     fx={fx?.hand.get(h.hid)}
                     selected={sel === h.hid}
                     dim={phase === 'plan' && (cost > left || autoplay)}
@@ -1044,7 +1046,8 @@ function MatchBoard({ record, speed, onExit, onRematch }: MatchProps) {
                     {detailUnit.bonus ? `, bonus ${detailUnit.bonus > 0 ? '+' : ''}${detailUnit.bonus}` : ''}
                     {liveUnit && phase !== 'reveal' && affinityOf(g, liveUnit) ? `, affinità +${affinityOf(g, liveUnit)}` : ''})
                   </div>
-                  {detailUnit.silenced && (
+                  {detailUnit.heldMute && <div className="error">Adesso è senza effetto: può riaverlo (vedi ◐ qui sotto).</div>}
+                  {detailUnit.silenced && !detailUnit.heldMute && (
                     <div className="error">
                       Ha perso l'effetto{detailUnit.mutedUntil !== null ? ` fino alla fine ${detailUnit.mutedUntil === view.turn ? 'di questo turno' : `del turno ${detailUnit.mutedUntil}`}` : ''}.
                     </div>

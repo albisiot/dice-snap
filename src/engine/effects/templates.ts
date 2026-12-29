@@ -90,12 +90,19 @@ import {
   setDeckText,
   handFx,
   holdPresence,
+  holdCost,
+  holdMute,
+  holdOn,
+  isMuted,
+  hasTalent,
+  FOREVER,
   boostHand,
+  catalogCodes,
   cloneG,
   delayArrive,
 } from '../core';
 import { CARDS } from '../../data/cards';
-import { THREATS } from '../../data/threats';
+import { THREAT_OPTS, threatNameOf } from './threatList';
 import { ABILITY_NAMES, W } from '../theme';
 import { ABILITIES, type Ability, type Db, type EffectSpec, type Ev, type ForceMode, type G, type HandCard, type Side, type Threat, type Unit, type ZoneEffect } from '../types';
 import {
@@ -108,6 +115,7 @@ import {
   CONDITIONS,
   EVENT_FILTERS,
   PICK_WHERE,
+  SAFE_WHAT,
   PICK_WHO,
   allFilters,
   codePasses,
@@ -262,29 +270,18 @@ export function rememberCardNames(cards: readonly { code: string; name: string }
 export const cardName = (code: string) => `«${CARDS.find((c) => c.code === code)?.name ?? EXTRA_CARDS.get(code) ?? SEEN_NAMES.get(code) ?? code}»`;
 NAMES.of = cardName;
 
-/** Gli Imprevisti che un effetto può portare in gioco: quelli ufficiali e quelli creati con l'EDITOR (vedi setExtraThreats). */
-const threatOpts = (list: readonly Pick<Threat, 'id' | 'name' | 'place'>[]): Opt[] => list.map((t) => ({ v: t.id, label: `${t.name} (${t.place})` }));
-export const THREAT_OPTS: Opt[] = threatOpts(THREATS);
-const THREAT_NAMES = new Map(THREATS.map((t) => [t.id, t.name]));
-/** Gli Imprevisti di adesso (con nomi cambiati e quelli creati): l'elenco resta lo stesso oggetto, così i modelli lo vedono. */
-export function setExtraThreats(threats: readonly Pick<Threat, 'id' | 'name' | 'place'>[]) {
-  THREAT_OPTS.splice(0, THREAT_OPTS.length, ...threatOpts(threats));
-  rememberThreatNames(threats);
-}
-/** Nomi degli Imprevisti visti in una partita (anche creati e poi cancellati): servono solo per i testi. */
-export function rememberThreatNames(threats: readonly Pick<Threat, 'id' | 'name'>[]) {
-  for (const t of threats) THREAT_NAMES.set(t.id, t.name);
-}
-const threatNameOf = (id: string) => THREAT_NAMES.get(id) ?? id;
 const copiesOf = (n: number, code: string) => (n === 1 ? cardName(code) : `${n} copie di ${cardName(code)}`);
 const COND = (def = 'always') => en('cond', 'Condizione', CONDITIONS, def);
 /** Influenza data o tolta: per sempre, oppure solo mentre la condizione è vera (si accende e si spegne da sola). */
-const KEEP = () => en('keep', 'Per quanto', o([['ever', 'per sempre'], ['while', 'a condizione (finché è vera e questa carta è in gioco)']]), 'ever');
-/** L'effetto vale «finché…»: la condizione non decide se scatta, ma quando l'Influenza conta. */
-export const isWhile = (p: Record<string, number | string> | undefined): boolean => p?.keep === 'while';
+const WHILE_OPT: [string, string] = ['while', 'a condizione (finché è vera e questa carta è in gioco)'];
+const KEEP = () => en('keep', 'Per quanto', o([['ever', 'per sempre'], WHILE_OPT]), 'ever');
+/** L'effetto vale «finché…»: la condizione non decide se scatta, ma quando conta. Alcuni modelli lo dicono nel loro «Per quanto». */
+export const isWhile = (p: Record<string, number | string> | undefined): boolean => p?.keep === 'while' || p?.span === 'while' || p?.dur === 'while';
+/** La condizione di un effetto «finché…». */
+const whileKey = (p: P): string => str(p, 'cond') || 'always';
 const keepPrefix = (p: P): string => (isWhile(p) ? `${cap1(whileText(str(p, 'cond')))}, ` : condPrefix(str(p, 'cond')));
 /** Cambia l'Influenza di una carta, per sempre o «finché…». */
-const givePresence = (p: P, g: G, s: Unit, t: Unit, n: number) => void (isWhile(p) ? holdPresence(g, t, n, s, str(p, 'cond') || 'always') : changePresence(g, t, n, s.side));
+const givePresence = (p: P, g: G, s: Unit, t: Unit, n: number) => void (isWhile(p) ? holdPresence(g, t, n, s, whileKey(p)) : changePresence(g, t, n, s.side));
 const TL = (k: string | number) => {
   const [b, at] = String(k).split('|')[0].split('@');
   const m = /^(.*)#(\d+)$/.exec(b);
@@ -963,7 +960,7 @@ const OWN_DISCARD_MANY: Record<string, string> = {
   last: 'le ultime arrivate',
   choose: 'a tua scelta',
 };
-const FOE_DISCARD_WHICH = OWN_DISCARD_WHICH.filter(([k]) => k !== 'choose' && k !== 'all');
+const FOE_DISCARD_WHICH: [string, string][] = OWN_DISCARD_WHICH.filter(([k]) => k !== 'all').map(([k, l]) => (k === 'choose' ? [k, 'a scelta di chi la scarta'] : [k, l]));
 const FOE_DISCARD_ONE: Record<string, string> = {
   random: 'una carta a caso dalla mano',
   costly: 'la sua carta più costosa dalla mano',
@@ -972,6 +969,7 @@ const FOE_DISCARD_ONE: Record<string, string> = {
   weak: `la sua carta con meno ${W.pres} dalla mano`,
   first: 'la prima carta arrivata nella sua mano',
   last: "l'ultima carta arrivata nella sua mano",
+  choose: 'una carta a sua scelta dalla mano',
 };
 const FOE_DISCARD_MANY: Record<string, string> = {
   random: 'a caso',
@@ -981,6 +979,7 @@ const FOE_DISCARD_MANY: Record<string, string> = {
   weak: `quelle con meno ${W.pres}`,
   first: 'le prime arrivate',
   last: 'le ultime arrivate',
+  choose: 'a sua scelta',
 };
 /** Il filtro delle carte da scartare: «Solo carte…» e il suo N. */
 const DISCARD_FILTER_PARAMS = (): ParamDef[] => [
@@ -1216,7 +1215,7 @@ const PRES_FROM = o([
 const PRES_PARAMS = (): ParamDef[] => [en('ps', `${W.pres} della carta`, PRES_FROM, 'keep'), int('pres', `${W.pres} in più (o in meno)`, -3, 4, 0)];
 
 function randomBase(g: G, p: P): string[] {
-  return str(p, 'rs') === 'all' ? Object.keys(g.db.cards) : g.s.pool;
+  return str(p, 'rs') === 'all' ? catalogCodes(g.db) : g.s.pool;
 }
 /** Le carte fra cui scegliere a caso, con il filtro (characters: solo personaggi, per metterle in gioco). */
 function randomCodes(g: G, self: Unit, p: P, characters: boolean): string[] {
@@ -1332,7 +1331,7 @@ function textIntoCode(g: G, self: Unit, p: P, code: string): string | undefined 
       const cost = card(g, code).cost;
       return atRandom(
         g,
-        Object.keys(g.db.cards).filter((c) => c !== code && card(g, c).cost === cost),
+        catalogCodes(g.db).filter((c) => c !== code && card(g, c).cost === cost),
       );
     }
     case 'foe_deck_bottom':
@@ -1671,15 +1670,20 @@ const ACTION_TEMPLATES: TemplateDef[] = [
     label: "Toglie l'effetto",
     params: [
       en('target', 'A chi', [...TARGETS_SILENCE, ...targetOpts(['foe_all', 'any_strongest_here', 'all_any'])], 'foe_strongest_here'),
-      en('span', 'Per quanto', o([['ever', 'per sempre'], ['turn', 'fino alla fine di questo turno'], ['next', 'fino alla fine del prossimo turno']])),
+      en('span', 'Per quanto', o([['ever', 'per sempre'], ['turn', 'fino alla fine di questo turno'], ['next', 'fino alla fine del prossimo turno'], WHILE_OPT])),
       COND(),
     ],
     text: (p) => {
       const t = TL(p.target);
+      if (isWhile(p)) return `${keepPrefix(p)}${t} ${/^(le|tutte) /.test(t) ? 'restano' : 'resta'} senza effetto.`;
       const span = { turn: ' fino alla fine di questo turno', next: ' fino alla fine del prossimo turno' }[str(p, 'span')] ?? '';
       return `${condPrefix(str(p, 'cond'))}${condPrefix(str(p, 'cond')) ? t : cap1(t)} ${/^(le|tutte) /.test(t) ? 'perdono' : 'perde'} l'effetto${span}.`;
     },
     act: (p) => (g, self, ev) => {
+      if (isWhile(p)) {
+        forTargets(g, self, str(p, 'target'), ev, (g, s, t) => holdMute(g, t, s, whileKey(p)), "quale carta lasciare senza effetto?", (u) => !!u.code && (!u.silenced || u.data.muteEnd !== undefined));
+        return;
+      }
       if (!cond(g, self, str(p, 'cond'))) return;
       const until = { turn: g.s.turn, next: g.s.turn + 1 }[str(p, 'span')];
       forTargets(g, self, str(p, 'target'), ev, (g, s, t) => silence(g, t, s.side, until), "a quale carta togliere l'effetto?", (u) => canSilence(u, until));
@@ -1728,6 +1732,14 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const keep = discardKeep(g, p);
       for (const side of sides)
         for (let i = 0; i < num(p, 'n'); i++) {
+          if (str(p, 'which') === 'choose') {
+            const list = g.s.sides[side].hand.filter(keep);
+            if (!list.length) break;
+            const options = list.map((h) => ({ uid: h.hid, label: `${card(g, h.code).name} (Costo ${card(g, h.code).cost + h.costMod})` }));
+            const idx = list.length === 1 ? 0 : g.decide[side](g, side, { title: `${self.name}: quale carta scartare?`, options, optional: false }, (g2, k) => void discardFromHand(g2, side, list[k].hid, self.side));
+            discardFromHand(g, side, list[Math.max(0, Math.min(list.length - 1, idx))].hid, self.side);
+            continue;
+          }
           const [hc] = pickHand(g, side, str(p, 'which'), keep);
           if (hc) discardFromHand(g, side, hc.hid, self.side);
         }
@@ -1874,7 +1886,8 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       if (f === 'team') {
         // Tutto il catalogo della partita, non solo la riserva: le squadre sono piccole.
         const team = teamOf(g, str(p, 'code'));
-        const mates = team ? Object.keys(g.db.cards).filter((code) => teamOf(g, code) === team) : [];
+        // Anche quelle speciali: indicare la loro squadra è un modo per farle arrivare.
+        const mates = team ? Object.keys(g.db.cards).filter((code) => teamOf(g, code) === team && [undefined, 'effect'].includes(card(g, code).only)) : [];
         for (let i = 0; i < num(p, 'n'); i++) {
           const code = atRandom(g, mates);
           if (code) give(code);
@@ -1927,7 +1940,7 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       ...HAND_PARAMS(),
       int('delta', 'Di quanto', -3, 3, -1),
       en('side', 'Di chi', o([['own', 'tua'], ['foe', "dell'avversario"], ['each', 'di ogni giocatore (ognuno nella sua mano)']])),
-      en('dur', 'Quanto dura', o([['perm', 'finché resta in mano'], ['next', 'solo nel prossimo turno'], ['now', 'solo in questo turno']])),
+      en('dur', 'Quanto dura', o([['perm', 'finché resta in mano'], ['next', 'solo nel prossimo turno'], ['now', 'solo in questo turno'], WHILE_OPT])),
     ],
     text: (p) => {
       const d = num(p, 'delta');
@@ -1935,7 +1948,9 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const h = handText(p, str(p, 'side') === 'foe' ? 'foe' : 'own');
       const dur = { next: ' solo nel prossimo turno', now: ' solo in questo turno' }[str(p, 'dur')] ?? '';
       const what = `${h.pl ? 'costano' : 'costa'} ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${dur}`;
-      return each ? `Ogni giocatore: ${thirdPerson(h.t)} ${what}.` : `${cap1(h.t)} ${what}.`;
+      const pre = isWhile(p) ? keepPrefix(p) : '';
+      const s = each ? `ogni giocatore: ${thirdPerson(h.t)} ${what}.` : `${pre ? h.t : cap1(h.t)} ${what}.`;
+      return pre ? pre + s : cap1(s);
     },
     act: (p) => (g, self) => {
       const sides = str(p, 'side') === 'each' ? [self.side, other(self.side)] : [str(p, 'side') === 'foe' ? other(self.side) : self.side];
@@ -1943,7 +1958,8 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       const t = dur === 'next' ? g.s.turn + 1 : g.s.turn;
       for (const side of sides) {
         for (const hc of pickHandP(g, side, p, self)) {
-          if (dur === 'next' || dur === 'now') (hc.tmpCost ??= []).push({ d: num(p, 'delta'), from: t, until: t });
+          if (dur === 'while') holdCost(g, side, hc, num(p, 'delta'), self, whileKey(p));
+          else if (dur === 'next' || dur === 'now') (hc.tmpCost ??= []).push({ d: num(p, 'delta'), from: t, until: t });
           else hc.costMod += num(p, 'delta');
         }
       }
@@ -2180,11 +2196,13 @@ const ACTION_TEMPLATES: TemplateDef[] = [
       en('zone', 'Dove', o(CLOSE_WHERE)),
       en('who', 'A chi', o([['foe', "all'avversario"], ['all', 'a tutti']])),
       int('maxCost', 'Solo fino al Costo (0 = tutte)', 0, 9, 0),
+      en('dur', 'Per quanto', o([['next', 'solo nel prossimo turno'], ['while', 'dal prossimo turno, a condizione (finché è vera e questa carta è in gioco)']])),
     ],
     text: (p) => {
       const who = str(p, 'who') === 'foe' ? "l'avversario non può" : 'nessuno può';
       const where = Object.fromEntries(CLOSE_WHERE)[str(p, 'zone')];
       const lim = num(p, 'maxCost') > 0 ? ` con Costo ${num(p, 'maxCost')} o meno` : '';
+      if (isWhile(p)) return `Dal prossimo turno, ${lowerFirst(keepPrefix(p))}${who} giocare carte${lim} ${where}.`;
       return `Nel prossimo turno ${who} giocare carte${lim} ${where}.`;
     },
     act: (p) => (g, self) => {
@@ -2195,8 +2213,9 @@ const ACTION_TEMPLATES: TemplateDef[] = [
           side: str(p, 'who') === 'foe' ? other(self.side) : null,
           zone: z,
           from: g.s.turn + 1,
-          until: g.s.turn + 1,
+          until: isWhile(p) ? FOREVER : g.s.turn + 1,
           maxCost: num(p, 'maxCost') > 0 ? num(p, 'maxCost') : undefined,
+          ...(isWhile(p) ? { by: self.uid, c: whileKey(p) } : {}),
         });
       }
     },
@@ -2656,7 +2675,8 @@ const ACTION_TEMPLATES: TemplateDef[] = [
         str(p, 'target'),
         ev,
         (g, _s, t) => {
-          if (!t.code || (!t.text && !t.extra?.length && !t.silenced)) return;
+          if (!t.code || (!t.text && !t.extra?.length && !isMuted(g, t))) return;
+          if (t.held) t.held = t.held.filter((h) => h.k !== 'mute');
           delete t.text;
           delete t.extra;
           t.silenced = false;
@@ -3148,6 +3168,9 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
     params: [
       en('side', 'Per chi', own),
       int('delta', 'Di quanto', -2, 2, -1),
+      en('per', 'Per ogni…', [{ v: 'none', label: 'niente: sempre uguale' }, ...COUNTS], 'none'),
+      ...PICK_PARAMS('per'),
+      { ...int('cap', 'Di quanto al massimo (0 = senza limite)', 0, 9, 0), showIf: (p) => str(p, 'per') !== 'none' },
       en('scope', 'Dove', o([['here', 'qui'], ['all', 'ovunque']])),
       en('cf', 'Solo carte…', NEXT_FILTERS, 'none'),
       { ...int('cn', 'N del filtro', 0, 12, 1), showIf: (p) => FILTER_N.includes(str(p, 'cf')) },
@@ -3161,12 +3184,14 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
       const f = cf && cf !== 'none' ? ` ${filterPhrase(cf, num(p, 'cn'), !first)}` : '';
       const min = d < 0 && num(p, 'min') > 0 ? ` (mai meno di ${num(p, 'min')})` : '';
       const here = str(p, 'scope') === 'here' ? ' qui' : '';
+      const cap = num(p, 'cap') > 0 ? ` (al massimo ${num(p, 'cap')})` : '';
+      const per = (str(p, 'per') || 'none') === 'none' ? '' : ` per ogni ${countLabel(pickKey(p, 'per'))}${cap}`;
       if (first) {
         const who = str(p, 'side') === 'foe' ? `La prima carta${f} che l'avversario gioca${here} in ogni turno` : `La prima carta${f} che giochi${here} in ogni turno`;
-        return `${who} costa ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${min}.`;
+        return `${who} costa ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${per}${min}.`;
       }
       const who = str(p, 'side') === 'foe' ? `Le carte${f} che l'avversario gioca` : `Le carte${f} che giochi`;
-      return `${who}${here} costano ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${min}.`;
+      return `${who}${here} costano ${Math.abs(d)} ${d < 0 ? 'in meno' : 'in più'}${per}${min}.`;
     },
     build: (p) => ({
       playRule: (g, self, side, zone, code, before, hc) => {
@@ -3178,6 +3203,10 @@ const ONGOING_TEMPLATES: TemplateDef[] = [
         // Solo la prima carta così del turno: nessuna carta così giocata prima (qui, se lo sconto vale solo qui).
         if (str(p, 'first') === 'first' && (before ?? []).some((b) => passes(b.code, !!b.created) && (str(p, 'scope') !== 'here' || b.zone === self.zone))) return null;
         let d = num(p, 'delta');
+        if ((str(p, 'per') || 'none') !== 'none') {
+          const n = Math.abs(d) * count(g, self, pickKey(p, 'per'));
+          d = Math.sign(d) * (num(p, 'cap') > 0 ? Math.min(n, num(p, 'cap')) : n);
+        }
         const min = num(p, 'min');
         if (d < 0 && min > 0 && g.db.cards[code]) d = Math.max(d, Math.min(0, min - g.db.cards[code].cost));
         return { costDelta: d };
@@ -3893,19 +3922,25 @@ const OTHER_TEMPLATES: TemplateDef[] = [
       { ...en('cf', 'Quali carte in gioco', TARGET_FILTERS.filter((f) => f.v !== 'none'), 'pres_ge'), showIf: (p) => ['own_f', 'foe_f'].includes(str(p, 'count')) },
       { ...int('cn', 'N del filtro', 0, 12, 4), showIf: (p) => HAND_F.includes(str(p, 'count')) && FILTER_N.includes(handFKey(p)) },
       int('per', 'Di quanto', -2, 2, -1),
+      { ...int('cap', 'Di quanto al massimo (0 = senza limite)', 0, 9, 0) },
+      en('cond', 'Condizione', PLAY_CONDS, 'always'),
     ],
     text: (p) => {
       const k = str(p, 'count');
       const what = HAND_F.includes(k) ? handFLabel(k, handFKey(p), num(p, 'cn')) : countLabel(k);
-      return `Costa ${Math.abs(num(p, 'per'))} ${num(p, 'per') < 0 ? 'in meno' : 'in più'} per ogni ${what}.`;
+      const cap = num(p, 'cap') > 0 ? ` (al massimo ${num(p, 'cap')})` : '';
+      return withCondText(str(p, 'cond'), `Costa ${Math.abs(num(p, 'per'))} ${num(p, 'per') < 0 ? 'in meno' : 'in più'} per ogni ${what}${cap}.`);
     },
     build: (p) => ({
       handCost: (g, side, hc) => {
         const k = str(p, 'count');
-        if (HAND_F.includes(k)) return handFCount(g, side, hc, k, handFKey(p), num(p, 'cn')) * num(p, 'per');
         const pu = pseudoUnit(side, hc.code, card(g, hc.code).name);
-        const n = k === 'own_any' ? unitsOf(g, side).length : count(g, pu, k);
-        return n * num(p, 'per');
+        pu.data.drawnTurn = hc.drawnTurn;
+        if (hc.lateDraw) pu.data.lateDraw = 1;
+        if (!cond(g, pu, str(p, 'cond'))) return 0;
+        const n = HAND_F.includes(k) ? handFCount(g, side, hc, k, handFKey(p), num(p, 'cn')) : k === 'own_any' ? unitsOf(g, side).length : count(g, pu, k);
+        const by = n * num(p, 'per');
+        return num(p, 'cap') > 0 ? Math.sign(by) * Math.min(Math.abs(by), num(p, 'cap')) : by;
       },
     }),
   },
@@ -4429,7 +4464,7 @@ function forCodes(
   if (key === 'deck_random') return one(atRandom(g, sides[mine].deck.filter((c) => ok(c))));
   if (key === 'catalog_random') {
     // k carte diverse, mai questa.
-    const pool = Object.keys(g.db.cards).filter((c) => c !== self.code && ok(c));
+    const pool = catalogCodes(g.db).filter((c) => c !== self.code && ok(c));
     for (let i = 0; i < k && pool.length; i++) fn(g, self, pool.splice(Math.floor(rand(g) * pool.length), 1)[0]);
     return;
   }
@@ -5819,7 +5854,7 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
     label: 'Rende Spostabile una carta',
     params: [
       en('target', 'Quale', targetOpts(['self', ...OWN_OTHERS, 'own_choose_here', 'own_all_here', 'own_all', 'own_all_others', 'all_here', 'event_unit']), 'self'),
-      en('dur', 'Per quanto', o([['next', 'solo nel prossimo turno'], ['perm', 'per il resto della partita']])),
+      en('dur', 'Per quanto', o([['next', 'solo nel prossimo turno'], ['perm', 'per il resto della partita'], WHILE_OPT])),
       { ...en('mode', 'Quante volte', o([['once', 'una volta'], ['twice', 'due volte'], ['each', 'una volta per turno']])), showIf: (p) => str(p, 'dur') === 'perm' },
       int('mb', `${W.pres} in più la prima volta che si sposta`, 0, 3, 0),
     ],
@@ -5830,6 +5865,7 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
       const both = bareTarget(String(p.target)) === 'all_here';
       const can = both ? 'ogni giocatore può spostare le sue' : pl ? 'puoi spostarle tu' : 'puoi spostarla tu';
       const mb = num(p, 'mb') > 0 ? ` La prima volta che si sposta${pl ? ', ognuna' : ''} ottiene +${num(p, 'mb')} ${W.pres}.` : '';
+      if (isWhile(p)) return `${keepPrefix(p)}${t} ${pl ? 'sono Spostabili' : 'è Spostabile'}: ${can} in un altro rione, una volta per turno${pl ? ' ciascuna' : ''}.${mb}`;
       if (str(p, 'dur') !== 'perm') return `Nel prossimo turno ${t} ${pl ? 'sono Spostabili' : 'è Spostabile'}: ${can} in un altro rione.${mb}`;
       const how = { once: 'una volta', twice: 'due volte', each: 'una volta per turno' }[str(p, 'mode')] ?? 'una volta';
       return `${cap1(t)} ${pl ? 'diventano Spostabili' : 'diventa Spostabile'}: ${can} in un altro rione ${how}${pl ? ' ciascuna' : ''}, prima che si svelino ${both ? 'le' : 'le tue'} carte.${mb}`;
@@ -5846,6 +5882,10 @@ const MORE_OTHER_TEMPLATES: TemplateDef[] = [
         (g, s, t) => {
           if (t.side !== s.side && !both) return;
           const d = t.data;
+          if (isWhile(p)) {
+            if (holdOn(g, t, { by: s.uid, n: 1, c: whileKey(p), k: 'move' }, '{0} è Spostabile') && num(p, 'mb') > 0) d.mvBoost = (d.mvBoost ?? 0) + num(p, 'mb');
+            return;
+          }
           const from = next ? g.s.turn + 1 : g.s.turn;
           d.gMoveFrom = d.gMoveFrom === undefined ? from : Math.min(d.gMoveFrom, from);
           d.gMoveUntil = Math.max(d.gMoveUntil ?? 0, next ? g.s.turn + 1 : 99);
@@ -6115,7 +6155,7 @@ function deckBuffAct(p: P, g: G, self: Unit): number[] {
     else if (what === 'text_up') {
       const t = atRandom(
         g,
-        Object.keys(g.db.cards).filter((x) => x !== sd.deck[i] && !isEventCode(g, x) && card(g, x).cost === c.cost + n),
+        catalogCodes(g.db).filter((x) => x !== sd.deck[i] && !isEventCode(g, x) && card(g, x).cost === c.cost + n),
       );
       if (t) setDeckText(g, side, i, t);
     }
@@ -7232,9 +7272,17 @@ const AFFINITY_TEMPLATES: TemplateDef[] = [
       en('target', 'A chi', [...TARGETS_OWN, ...targetOpts([...T_FOE_ONE, ...T_FOE_GROUP]), ...targetOpts(['all_here', 'all_any'])], 'own_random_here'),
       en('ab', 'Quale talento', o([...ABILITY_OPTS, ['asked', `tutti quelli chiesti dall'${W.threat} del suo rione`]]), 'str'),
       en('dir', 'Che cosa fa', o([['up', 'lo dà'], ['down', 'lo toglie']])),
+      KEEP(),
     ],
     text: (p) => {
-      const verb = str(p, 'dir') === 'down' ? 'Toglie' : 'Dà';
+      const down = str(p, 'dir') === 'down';
+      if (isWhile(p)) {
+        const t = TL(p.target);
+        const pl = /^(le|tutte|i|gli|\d+) /.test(t);
+        const what = str(p, 'ab') === 'asked' ? `i talenti chiesti dall'${W.threat} ${pl ? 'del loro' : 'del suo'} rione` : `il talento ${ABILITY_NAMES[str(p, 'ab') as Ability]}`;
+        return `${keepPrefix(p)}${t} ${down ? (pl ? 'perdono' : 'perde') : pl ? 'hanno' : 'ha'} ${what}.`;
+      }
+      const verb = down ? 'Toglie' : 'Dà';
       const who = a_(TL(p.target));
       return str(p, 'ab') === 'asked'
         ? `${verb} ${who} i talenti chiesti dall'${W.threat} ${/^(alle|a tutte|a \d)/.test(who) ? 'del loro' : 'del suo'} rione.`
@@ -7251,6 +7299,10 @@ const AFFINITY_TEMPLATES: TemplateDef[] = [
         (g, _s, t) => {
           // «Tutti quelli chiesti»: solo se l'Imprevisto del rione della carta è già scoperto.
           const list = ab === 'asked' ? (g.s.revealed[t.zone] ? g.s.threats[t.zone].abilities : []) : [ab as Ability];
+          if (isWhile(p)) {
+            for (const a of list) if (t.code && hasTalent(g, t, a) !== on) holdOn(g, t, { by: _s.uid, n: on ? 1 : -1, c: whileKey(p), k: `tal:${a}` }, `{0} ${on ? 'ha' : 'perde'} il talento ${ABILITY_NAMES[a]}`);
+            return;
+          }
           const done = list.filter((a) => setTalent(g, t, a, on)).map((a) => ABILITY_NAMES[a]);
           if (done.length) log(g, `{0} ${on ? 'ottiene' : 'perde'} ${done.length > 1 ? 'i talenti' : 'il talento'} ${done.join(', ')}.`, [t]);
         },
@@ -7341,7 +7393,7 @@ function withPart(g: G, k: string): string[] {
   if (!all) PARTS.set(g.db, (all = {}));
   return (all[k] ??= Object.values(g.db.cards)
     .filter((c) => {
-      if (c.kind === 'event') return false;
+      if (c.kind === 'event' || c.only) return false;
       // Diventare GIGANTE o intoccabile per caso cambierebbe i posti e le regole di chi la riceve: queste carte restano fuori.
       if (k === 'S' && (g.db.fx[c.code]?.large || g.db.fx[c.code]?.untouchable)) return false;
       return c.effects.some((e) => PART_OF[k](e) && (k !== 'O' || !e.after));
@@ -7392,6 +7444,38 @@ const NEW_TEMPLATES: TemplateDef[] = [
     act: (p) => (g, self, ev) => {
       if (!cond(g, self, str(p, 'cond'))) return;
       forTargets(g, self, str(p, 'target'), ev, (g, _s, t) => addShield(g, t, num(p, 'n')), 'a quale carta dare lo Scudo?');
+    },
+  },
+  {
+    id: 'guard_card',
+    moment: 'arrive',
+    label: 'Protegge una carta scelta',
+    params: [
+      en('target', 'Chi', TARGETS_OWN, 'own_choose_here'),
+      en('from', 'Da cosa', o(Object.entries(SAFE_WHAT).map(([k, x]): [string, string] => [k, x.pick]))),
+      en('by', 'Da quali effetti', o([['foe', "solo quelli dell'avversario"], ['any', 'tutti, anche i tuoi']])),
+      en('dur', 'Per quanto', o([['next', 'fino alla fine del prossimo turno'], ['turn', 'fino alla fine di questo turno'], ['ever', 'per il resto della partita'], WHILE_OPT])),
+    ],
+    text: (p) => {
+      const t = TL(p.target);
+      const pl = /^(le|tutte|i|gli|\d+) /.test(t);
+      const what = SAFE_WHAT[str(p, 'from')] ?? SAFE_WHAT.loss;
+      const span = isWhile(p) ? '' : ({ turn: ' fino alla fine di questo turno', ever: ' per il resto della partita' }[str(p, 'dur')] ?? ' fino alla fine del prossimo turno');
+      const pre = isWhile(p) ? keepPrefix(p) : '';
+      return `${pre}${pre ? t : cap1(t)} non ${pl ? 'possono' : 'può'} ${pl ? what.many : what.one}${str(p, 'by') === 'any' ? '' : " per effetti dell'avversario"}${span}.`;
+    },
+    act: (p) => (g, self, ev) => {
+      const k = `safe:${str(p, 'from')}:${str(p, 'by')}`;
+      const until = isWhile(p) ? undefined : str(p, 'dur') === 'ever' ? FOREVER : g.s.turn + (str(p, 'dur') === 'turn' ? 0 : 1);
+      const what = `{0} non può ${(SAFE_WHAT[str(p, 'from')] ?? SAFE_WHAT.loss).one}`;
+      forTargets(
+        g,
+        self,
+        str(p, 'target'),
+        ev,
+        (g, s, t) => holdOn(g, t, until === undefined ? { by: s.uid, n: 1, c: whileKey(p), k } : { by: -1, n: 1, c: 'always', k, until }, what),
+        'quale carta proteggere?',
+      );
     },
   },
   {
@@ -7632,11 +7716,15 @@ const NEW_TEMPLATES: TemplateDef[] = [
       en(
         'target',
         'Fra quali',
-        targetOpts(['any_choose_any', 'any_choose_here', 'own_choose_any', 'own_choose_here', 'foe_choose_any', 'foe_choose_here', 'any_random_here', 'own_random_any', 'own_random_here', 'own_costliest_any', 'foe_random_any', 'foe_random_here', 'foe_costliest_here']),
+        targetOpts(['any_choose_any', 'any_choose_here', 'own_choose_any', 'own_choose_here', 'foe_choose_any', 'foe_choose_here', 'foe_fchoose_any', 'foe_fchoose_here', 'own_fchoose_any', 'own_fchoose_here', 'any_random_here', 'own_random_any', 'own_random_here', 'own_costliest_any', 'foe_random_any', 'foe_random_here', 'foe_costliest_here']),
         'any_choose_any',
       ),
     ],
-    text: (p) => `${str(p, 'target').includes('_choose_') ? 'Scegli' : 'Sceglie'} ${TL(p.target)}.`,
+    text: (p) => {
+      const k = str(p, 'target');
+      if (k.includes('_fchoose_')) return `L'avversario sceglie ${k.startsWith('foe') ? 'una sua carta' : "un'altra tua carta"}${/_here/.test(k) ? ` ${TL(p.target).includes(' qui ') ? 'qui' : (AT_TEXT[k.split('@')[1]] ?? 'qui')}` : ''}.`;
+      return `${k.includes('_choose_') ? 'Scegli' : 'Sceglie'} ${TL(p.target)}.`;
+    },
     act: (p) => (g, self, ev) => {
       const rest = g.rt.rest;
       forTargets(
@@ -7795,9 +7883,9 @@ const NEW_TEMPLATES: TemplateDef[] = [
     id: 'untouchable',
     moment: 'ongoing',
     label: 'Intoccabile (nessun effetto la vede o la cambia)',
-    params: [],
-    text: () => `Intoccabile: nessun effetto di un'altra carta o di un ${W.threat} la vede, la sceglie, la conta o la cambia (esce dal gioco solo se il suo rione viene distrutto).`,
-    build: () => ({ untouchable: true }),
+    params: [COND()],
+    text: (p) => `Intoccabile${str(p, 'cond') && str(p, 'cond') !== 'always' ? ` ${condLabel(str(p, 'cond'))}` : ''}: nessun effetto di un'altra carta o di un ${W.threat} la vede, la sceglie, la conta o la cambia (esce dal gioco solo se il suo rione viene distrutto).`,
+    build: (p) => condGate({ untouchable: true }, str(p, 'cond')),
   },
 ];
 
@@ -7806,7 +7894,7 @@ export const TEMPLATE_LIST: TemplateDef[] = [...ACTION_TEMPLATES, ...MORE_ACTION
 // ---------- Filtri e condizione per tutti i modelli ----------
 
 /** Modelli fatti solo di regole fisse (niente da accendere o spegnere con una condizione). */
-const FLAG_ONLY = new Set(['o_nullify', 'o_cap', 'o_double_ongoing', 'o_double_arrive', 'movable', 'survive', 'stand_in', 'large', 'untouchable']);
+const FLAG_ONLY = new Set(['movable', 'large']);
 /** Parole che restano maiuscole anche dopo «Se …,». */
 const KEEP_CAPS = [W.pres, W.dice, W.die, W.threat, 'Orda'];
 
@@ -7887,6 +7975,7 @@ function condGate(part: ZoneEffect, key: string): ZoneEffect {
     const f = part.canActivate;
     out.canActivate = (g, u) => ok(g, u) && (!f || f(g, u));
   }
+  if (part.nullifies || part.capOpponents !== undefined || part.doublesOngoing || part.doublesArrive || part.survive || part.standIn || part.untouchable) out.flagIf = ok;
   return out;
 }
 
@@ -8158,11 +8247,13 @@ function enhance(t: TemplateDef) {
   if (!eligible) return;
   t.params.push(COND());
   const text = t.text;
-  t.text = (p) => withCondText(str(p, 'cond'), text(p));
+  // «A condizione»: la condizione la guarda l'effetto stesso, di continuo.
+  t.text = (p) => (isWhile(p) ? text(p) : withCondText(str(p, 'cond'), text(p)));
   if (t.act) {
     const act = t.act;
     t.act = (p) => {
       const a = act(p);
+      if (isWhile(p)) return a;
       const k = str(p, 'cond');
       return (g, self, ev) => {
         if (cond(g, self, k)) a(g, self, ev);
@@ -8193,6 +8284,10 @@ for (const id of ['d_effect', 'd_action', 'dr_effect']) {
   };
 }
 
+/** Un filtro completo, con la sua carta e il secondo filtro: «named@C01+cost_le=2». */
+const filterFull = (p: P, k: string) => (CARD_FILTERS.includes(str(p, k)) ? `${str(p, k)}@${str(p, `${k}c`) || DEFAULT_CARD}` : str(p, k));
+const filterKey = (p: P, k: string) => (p[`${k}2`] === undefined ? filterFull(p, k) : joinFilters(filterFull(p, k), filterFull(p, `${k}2`), num(p, `${k}2n`)));
+
 /** La condizione di un effetto, con la seconda se c'è («a&b»). */
 export const condKey = (p: P) => {
   const one = (k: string, not: unknown) => {
@@ -8200,7 +8295,8 @@ export const condKey = (p: P) => {
     return not === 'yes' && k && k !== 'always' ? `${NOT}${full}` : full;
   };
   const than = p.qw === undefined || p.qw === 'n' ? num(p, 'qn') : `@${str(p, 'qw')}`;
-  const first = str(p, 'cond') === 'count_cmp' ? `cnt~${str(p, 'qk') || 'own_here'}~${str(p, 'qc') || 'ge'}~${than}` : one(str(p, 'cond'), p.cnot);
+  const counted = str(p, 'qk') === 'pick' ? `pick:${str(p, 'qpw') || 'own'}:${str(p, 'qpz') || 'any'}:${filterKey(p, 'qpf') || 'none'}:${p.qpn ?? 3}` : str(p, 'qk') || 'own_here';
+  const first = str(p, 'cond') === 'count_cmp' ? `cnt~${counted}~${str(p, 'qc') || 'ge'}~${than}` : one(str(p, 'cond'), p.cnot);
   return joinCond(first, p.cond2 === undefined ? undefined : one(str(p, 'cond2'), p.cnot2), str(p, 'cj') === 'or');
 };
 
@@ -8215,6 +8311,7 @@ function addSecondCond(t: TemplateDef) {
   const canBeAlways = first.options!.some((o) => o.v === 'always');
   const counted = first.options!.some((o) => o.v === 'count_cmp');
   const isCmp = (p: P) => str(p, 'cond') === 'count_cmp';
+  const isPick = (p: P) => isCmp(p) && str(p, 'qk') === 'pick';
   const isNot = (p: P) => p.cnot === 'yes' && str(p, 'cond') !== 'always' && !isCmp(p);
   const notOpts = o([['no', 'è vera'], ['yes', 'non è vera (al contrario)']]);
   const isRoll = (p: P) => str(p, 'cond') === 'roll_in' || (str(p, 'cond') !== 'always' && p.cond2 !== undefined && str(p, 'cond2') === 'roll_in');
@@ -8224,7 +8321,11 @@ function addSecondCond(t: TemplateDef) {
     { ...en('cnot', 'Vale se la condizione', notOpts, 'no'), showIf: (p: P) => str(p, 'cond') !== 'always' && !isCmp(p) },
     ...(counted
       ? [
-          { ...en('qk', 'Conteggio', CMP_COUNTS, 'own_here'), showIf: isCmp },
+          { ...en('qk', 'Che cosa conti', CMP_COUNTS, 'own_here'), showIf: isCmp },
+          { ...en('qpw', 'Conta le carte', PICK_WHO, 'own'), showIf: isPick },
+          { ...en('qpz', 'Conta le carte che sono', PICK_WHERE, 'any'), showIf: isPick },
+          { ...en('qpf', 'Conta solo le carte…', EVENT_FILTERS, 'none'), showIf: isPick },
+          { ...int('qpn', 'N del filtro (carte contate)', 0, 12, 3), showIf: (p: P) => isPick(p) && FILTER_N.includes(str(p, 'qpf')) },
           { ...en('qc', 'Confronto', CMP_OPS, 'ge'), showIf: isCmp },
           { ...en('qw', 'Rispetto a', CMP_WITH, 'n'), showIf: isCmp },
           { ...int('qn', 'Numero', 0, 20, 2), showIf: (p: P) => isCmp(p) && (p.qw === undefined || p.qw === 'n') },
@@ -8280,7 +8381,8 @@ function addCardFilters(t: TemplateDef) {
     if (d.type !== 'enum' || !d.options!.some((x) => x.v === 'named')) continue;
     const key = d.key;
     const show = d.showIf;
-    keys.push(key);
+    // Il filtro delle carte contate da una condizione lo completa già condKey.
+    if (key !== 'qpf') keys.push(key);
     t.params.splice(i + 1, 0, {
       key: `${key}c`,
       label: 'Quale carta (per il filtro)',
@@ -8304,11 +8406,10 @@ function addCardFilters(t: TemplateDef) {
     i = at + 2;
   }
   if (!keys.length) return;
-  const full = (p: P, k: string) => (CARD_FILTERS.includes(str(p, k)) ? `${str(p, k)}@${str(p, `${k}c`)}` : str(p, k));
   const norm = (p: P): P => {
     let q = p;
     for (const k of keys) {
-      const f = p[`${k}2`] === undefined ? full(p, k) : joinFilters(full(p, k), full(p, `${k}2`), num(p, `${k}2n`));
+      const f = filterKey(p, k);
       if (f !== str(p, k)) q = { ...q, [k]: f };
     }
     return q;
@@ -8341,25 +8442,30 @@ export interface Trigger {
   test: (g: G, self: Unit, ev: Ev) => boolean;
   /** L'evento ha una carta (giocata, eliminata, pescata…) che si può filtrare. */
   filterable?: boolean;
+  /** Si può dire «dove»: succede in un rione («in»), o la carta parte da un rione («from»). */
+  at?: 'in' | 'from';
+  /** Vale per le carte di chiunque: si può dire «di chi». */
+  sides?: boolean;
 }
 
 const isPlay = (ev: Ev) => ev.type === 'arrived' && !!ev.played;
 
 export const TRIGGERS: Trigger[] = [
   { v: 'own_play_here', label: "Quando giochi un'altra carta qui", test: (_g, s, e) => isPlay(e) && e.unit!.side === s.side && e.unit!.zone === s.zone && e.unit !== s , filterable: true },
-  { v: 'own_play_any', label: "Quando giochi un'altra carta", test: (_g, s, e) => isPlay(e) && e.unit!.side === s.side && e.unit !== s , filterable: true },
+  { v: 'own_play_any', at: 'in', label: "Quando giochi un'altra carta", test: (_g, s, e) => isPlay(e) && e.unit!.side === s.side && e.unit !== s , filterable: true },
   { v: 'foe_play_here', label: "Quando l'avversario gioca una carta qui", test: (_g, s, e) => isPlay(e) && e.unit!.side !== s.side && e.unit!.zone === s.zone , filterable: true },
-  { v: 'own_event', label: 'Quando giochi un Evento', test: (_g, s, e) => e.type === 'event_played' && e.side === s.side, filterable: true },
-  { v: 'foe_event', label: "Quando l'avversario gioca un Evento", test: (_g, s, e) => e.type === 'event_played' && e.side !== s.side, filterable: true },
-  { v: 'foe_play_any', label: "Quando l'avversario gioca una carta", test: (_g, s, e) => isPlay(e) && e.unit!.side !== s.side , filterable: true },
+  { v: 'own_event', at: 'in', label: 'Quando giochi un Evento', test: (_g, s, e) => e.type === 'event_played' && e.side === s.side, filterable: true },
+  { v: 'foe_event', at: 'in', label: "Quando l'avversario gioca un Evento", test: (_g, s, e) => e.type === 'event_played' && e.side !== s.side, filterable: true },
+  { v: 'foe_play_any', at: 'in', label: "Quando l'avversario gioca una carta", test: (_g, s, e) => isPlay(e) && e.unit!.side !== s.side , filterable: true },
   { v: 'self_eliminated', label: 'Quando viene eliminata', test: (_g, s, e) => e.type === 'eliminated' && e.unit?.uid === s.uid },
-  { v: 'own_eliminated', label: "Quando un'altra tua carta viene eliminata", test: (_g, s, e) => e.type === 'eliminated' && e.unit!.side === s.side && e.unit!.uid !== s.uid , filterable: true },
-  { v: 'foe_eliminated', label: 'Quando una carta avversaria viene eliminata', test: (_g, s, e) => e.type === 'eliminated' && e.unit!.side !== s.side , filterable: true },
+  { v: 'own_eliminated', at: 'in', label: "Quando un'altra tua carta viene eliminata", test: (_g, s, e) => e.type === 'eliminated' && e.unit!.side === s.side && e.unit!.uid !== s.uid , filterable: true },
+  { v: 'foe_eliminated', at: 'in', label: 'Quando una carta avversaria viene eliminata', test: (_g, s, e) => e.type === 'eliminated' && e.unit!.side !== s.side , filterable: true },
+  { v: 'any_eliminated', at: 'in', sides: true, label: "Quando un'altra carta viene eliminata", test: (_g, s, e) => e.type === 'eliminated' && e.unit?.uid !== s.uid, filterable: true },
   { v: 'self_moved', label: 'Quando viene spostata', test: (_g, s, e) => e.type === 'moved' && e.unit?.uid === s.uid },
-  { v: 'moved_here', label: 'Quando una carta si sposta qui', test: (_g, s, e) => e.type === 'moved' && e.to === s.zone && e.unit?.uid !== s.uid , filterable: true },
-  { v: 'any_moved', label: "Quando un'altra carta viene spostata", test: (_g, s, e) => e.type === 'moved' && e.unit?.uid !== s.uid, filterable: true },
-  { v: 'own_moved', label: 'Quando una tua carta viene spostata (anche questa)', test: (_g, s, e) => e.type === 'moved' && !!e.unit && e.unit.side === s.side, filterable: true },
-  { v: 'foe_moved', label: 'Quando una carta avversaria viene spostata', test: (_g, s, e) => e.type === 'moved' && !!e.unit && e.unit.side !== s.side, filterable: true },
+  { v: 'moved_here', sides: true, label: 'Quando una carta si sposta qui', test: (_g, s, e) => e.type === 'moved' && e.to === s.zone && e.unit?.uid !== s.uid , filterable: true },
+  { v: 'any_moved', sides: true, at: 'from', label: "Quando un'altra carta viene spostata", test: (_g, s, e) => e.type === 'moved' && e.unit?.uid !== s.uid, filterable: true },
+  { v: 'own_moved', at: 'from', label: 'Quando una tua carta viene spostata (anche questa)', test: (_g, s, e) => e.type === 'moved' && !!e.unit && e.unit.side === s.side, filterable: true },
+  { v: 'foe_moved', at: 'from', label: 'Quando una carta avversaria viene spostata', test: (_g, s, e) => e.type === 'moved' && !!e.unit && e.unit.side !== s.side, filterable: true },
   { v: 'own_draw', label: 'Quando peschi', test: (_g, s, e) => e.type === 'drawn' && e.side === s.side , filterable: true },
   { v: 'foe_draw', label: "Quando l'avversario pesca", test: (_g, s, e) => e.type === 'drawn' && e.side !== s.side , filterable: true },
   { v: 'own_discard', label: 'Quando scarti una carta', test: (_g, s, e) => e.type === 'discarded' && e.side === s.side , filterable: true },
@@ -8370,10 +8476,10 @@ export const TRIGGERS: Trigger[] = [
     label: 'Quando il suo testo cambia (sostituito, tolto o con un testo in più)',
     test: (_g, s, e) => e.type === 'text_changed' && e.unit?.uid === s.uid,
   },
-  { v: 'any_returned', label: 'Quando una carta torna in mano', test: (_g, _s, e) => e.type === 'returned' , filterable: true },
-  { v: 'any_silenced', label: "Quando una carta perde l'effetto", test: (_g, s, e) => e.type === 'silenced' && e.unit?.uid !== s.uid , filterable: true },
+  { v: 'any_returned', sides: true, at: 'from', label: 'Quando una carta torna in mano', test: (_g, _s, e) => e.type === 'returned' , filterable: true },
+  { v: 'any_silenced', sides: true, at: 'in', label: "Quando una carta perde l'effetto", test: (_g, s, e) => e.type === 'silenced' && e.unit?.uid !== s.uid , filterable: true },
   { v: 'self_fused', label: "Quando si unisce con un'altra carta", test: (_g, s, e) => e.type === 'fused' && (e.unit?.uid === s.uid || e.other?.uid === s.uid) },
-  { v: 'own_gained', label: `Quando un'altra tua carta guadagna ${W.pres}`, test: (_g, s, e) => e.type === 'gained' && !!e.unit && e.unit.side === s.side && e.unit.uid !== s.uid, filterable: true },
+  { v: 'own_gained', at: 'in', label: `Quando un'altra tua carta guadagna ${W.pres}`, test: (_g, s, e) => e.type === 'gained' && !!e.unit && e.unit.side === s.side && e.unit.uid !== s.uid, filterable: true },
   {
     v: 'side_full',
     label: 'Quando il tuo lato qui si riempie',
@@ -8389,7 +8495,7 @@ export const TRIGGERS: Trigger[] = [
   { v: 'lead_any', label: 'Quando passi in testa in un rione', test: (_g, s, e) => e.type === 'lead' && e.side === s.side },
   { v: 'unlead_any', label: 'Quando perdi il comando di un rione', test: (_g, s, e) => e.type === 'lead' && e.was === s.side },
   {
-    v: 'self_kills',
+    v: 'self_kills', at: 'in',
     label: "Quando elimina un'altra carta",
     test: (_g, s, e) => e.type === 'eliminated' && e.unit?.uid !== s.uid && e.src?.uid === s.uid,
     filterable: true,
@@ -8400,13 +8506,13 @@ export const TRIGGERS: Trigger[] = [
     test: (_g, s, e) => (e.type === 'hand_added' && e.side === s.side) || (e.type === 'returned' && !!e.unit?.code && e.unit.owner === s.side),
   },
   {
-    v: 'own_created_in',
+    v: 'own_created_in', at: 'in',
     label: "Quando un'altra carta creata entra in gioco dalla tua parte",
     test: (_g, s, e) => (e.type === 'arrived' || e.type === 'side_changed') && !!e.unit && e.unit.uid !== s.uid && e.unit.side === s.side && (!e.unit.code || !!e.unit.data.created),
     filterable: true,
   },
   {
-    v: 'foe_created_in',
+    v: 'foe_created_in', at: 'in',
     label: "Quando una carta creata entra in gioco dalla parte dell'avversario",
     test: (_g, s, e) => (e.type === 'arrived' || e.type === 'side_changed') && !!e.unit && e.unit.side !== s.side && (!e.unit.code || !!e.unit.data.created),
     filterable: true,
@@ -8419,20 +8525,49 @@ export const TRIGGERS: Trigger[] = [
   { v: 'own_roll_1', label: 'Quando lanci un dado ed esce 1', test: (_g, s, e) => e.type === 'rolled' && e.side === s.side && e.amount === 1 },
   { v: 'foe_roll', label: "Quando l'avversario lancia un dado", test: (_g, s, e) => e.type === 'rolled' && e.side !== s.side },
   { v: 'foe_discard', label: "Quando l'avversario scarta una carta", test: (_g, s, e) => e.type === 'discarded' && e.side !== s.side, filterable: true },
-  { v: 'own_lost', label: `Quando un'altra tua carta perde ${W.pres}`, test: (_g, s, e) => e.type === 'lost' && !!e.unit && e.unit.side === s.side && e.unit.uid !== s.uid, filterable: true },
-  { v: 'foe_lost', label: `Quando una carta avversaria perde ${W.pres}`, test: (_g, s, e) => e.type === 'lost' && !!e.unit && e.unit.side !== s.side, filterable: true },
-  { v: 'foe_gained', label: `Quando una carta avversaria guadagna ${W.pres}`, test: (_g, s, e) => e.type === 'gained' && !!e.unit && e.unit.side !== s.side, filterable: true },
+  { v: 'own_lost', at: 'in', label: `Quando un'altra tua carta perde ${W.pres}`, test: (_g, s, e) => e.type === 'lost' && !!e.unit && e.unit.side === s.side && e.unit.uid !== s.uid, filterable: true },
+  { v: 'foe_lost', at: 'in', label: `Quando una carta avversaria perde ${W.pres}`, test: (_g, s, e) => e.type === 'lost' && !!e.unit && e.unit.side !== s.side, filterable: true },
+  { v: 'foe_gained', at: 'in', label: `Quando una carta avversaria guadagna ${W.pres}`, test: (_g, s, e) => e.type === 'gained' && !!e.unit && e.unit.side !== s.side, filterable: true },
   { v: 'self_exiled', label: 'Quando viene esiliata', test: (_g, s, e) => e.type === 'exiled' && e.unit?.uid === s.uid },
-  { v: 'any_exiled', label: "Quando un'altra carta viene esiliata", test: (_g, s, e) => e.type === 'exiled' && e.unit?.uid !== s.uid, filterable: true },
-  { v: 'any_transformed', label: "Quando un'altra carta si trasforma", test: (_g, s, e) => e.type === 'transformed' && e.unit?.uid !== s.uid, filterable: true },
+  { v: 'any_exiled', sides: true, at: 'in', label: "Quando un'altra carta viene esiliata", test: (_g, s, e) => e.type === 'exiled' && e.unit?.uid !== s.uid, filterable: true },
+  { v: 'any_transformed', sides: true, at: 'in', label: "Quando un'altra carta si trasforma", test: (_g, s, e) => e.type === 'transformed' && e.unit?.uid !== s.uid, filterable: true },
   { v: 'self_side', label: 'Quando cambia lato', test: (_g, s, e) => e.type === 'side_changed' && e.unit?.uid === s.uid },
   // «side» è il lato nuovo: chi la riceve e chi la perde.
-  { v: 'side_to_own', label: 'Quando una carta avversaria passa dalla tua parte', test: (_g, s, e) => e.type === 'side_changed' && e.unit?.uid !== s.uid && e.side === s.side, filterable: true },
-  { v: 'side_to_foe', label: "Quando un'altra tua carta passa all'avversario", test: (_g, s, e) => e.type === 'side_changed' && e.unit?.uid !== s.uid && e.side !== s.side, filterable: true },
-  { v: 'own_activated', label: "Quando usi l'«Attiva» di un'altra tua carta", test: (_g, s, e) => e.type === 'activated' && e.side === s.side && e.unit?.uid !== s.uid, filterable: true },
+  { v: 'side_to_own', at: 'in', label: 'Quando una carta avversaria passa dalla tua parte', test: (_g, s, e) => e.type === 'side_changed' && e.unit?.uid !== s.uid && e.side === s.side, filterable: true },
+  { v: 'side_to_foe', at: 'in', label: "Quando un'altra tua carta passa all'avversario", test: (_g, s, e) => e.type === 'side_changed' && e.unit?.uid !== s.uid && e.side !== s.side, filterable: true },
+  { v: 'own_activated', at: 'in', label: "Quando usi l'«Attiva» di un'altra tua carta", test: (_g, s, e) => e.type === 'activated' && e.side === s.side && e.unit?.uid !== s.uid, filterable: true },
   { v: 'self_shield', label: 'Quando il suo Scudo assorbe una perdita', test: (_g, s, e) => e.type === 'shielded' && e.unit?.uid === s.uid },
-  { v: 'foe_activated', label: "Quando l'avversario usa l'«Attiva» di una carta", test: (_g, s, e) => e.type === 'activated' && e.side !== s.side, filterable: true },
+  { v: 'foe_activated', at: 'in', label: "Quando l'avversario usa l'«Attiva» di una carta", test: (_g, s, e) => e.type === 'activated' && e.side !== s.side, filterable: true },
+  { v: 'self_objective', label: 'Quando completi il suo obiettivo', test: (_g, s, e) => e.type === 'objective' && e.side === s.side && e.code === s.code },
+  { v: 'own_objective', label: 'Quando completi un obiettivo (di una carta qualsiasi)', test: (_g, s, e) => e.type === 'objective' && e.side === s.side },
+  { v: 'foe_objective', label: "Quando l'avversario completa un obiettivo", test: (_g, s, e) => e.type === 'objective' && e.side !== s.side },
 ];
+/** Gli inneschi a un obiettivo completato (il motore lo annuncia solo se una carta ne ha uno). */
+export const GOAL_TRIGGERS = ['self_objective', 'own_objective', 'foe_objective'];
+/** Di chi è la carta di una reazione «di chiunque», e dove deve succedere. */
+export const TRIG_SIDES: Opt[] = [
+  { v: 'any', label: 'di chiunque' },
+  { v: 'own', label: 'solo le tue' },
+  { v: 'foe', label: "solo quelle dell'avversario" },
+];
+export const TRIG_PLACES: Opt[] = [
+  { v: 'any', label: 'dovunque' },
+  { v: 'here', label: 'solo in questo rione' },
+  { v: 'else', label: 'solo negli altri rioni' },
+  { v: 'near', label: 'solo nei rioni vicini' },
+];
+const PLACE_TEXT: Record<string, Record<string, string>> = {
+  in: { here: 'qui', else: 'in un altro rione', near: 'in un rione vicino' },
+  from: { here: 'da qui', else: 'da un altro rione', near: 'da un rione vicino' },
+};
+/** La carta della reazione è del lato giusto e nel posto giusto? */
+export function trigFits(trig: Trigger, s: Unit, e: Ev, es?: string, ew?: string): boolean {
+  if (es && trig.sides && (e.unit ? e.unit.side === s.side : e.side === s.side) !== (es === 'own')) return false;
+  if (!ew || !trig.at) return true;
+  const z = e.type === 'moved' ? e.from : (e.zone ?? e.unit?.zone);
+  if (z === undefined || z < 0) return false;
+  return ew === 'here' ? z === s.zone : ew === 'else' ? z !== s.zone : Math.abs(z - s.zone) === 1;
+}
 /** Gli inneschi a chi passa in testa in un rione (il motore lo controlla solo se una carta ne ha uno). */
 export const LEAD_TRIGGERS = ['lead_here', 'unlead_here', 'lead_any', 'unlead_any'];
 /** Gli inneschi che riguardano un rione, senza una carta: lì «nel rione di quella carta» si legge «in quel rione». */
@@ -8440,19 +8575,25 @@ export const ZONE_TRIGGERS = [...LEAD_TRIGGERS, 'threat_revealed', 'threat_here'
 /** Gli inneschi di un lancio: gli effetti possono usarne il risultato. */
 export const ROLL_TRIGGERS = ['own_roll', 'own_roll_6', 'own_roll_1', 'foe_roll'];
 
-/** L'etichetta dell'innesco con il filtro sulla carta: «Quando giochi un'altra carta con Costo 3 o meno qui». */
-export function triggerLabel(on: string, ef?: string, en?: number): string {
-  const label = TRIGGERS.find((t) => t.v === on)?.label ?? on;
+/** L'etichetta dell'innesco con di chi, dove e il filtro sulla carta: «Quando giochi un'altra carta con Costo 3 o meno qui». */
+export function triggerLabel(on: string, ef?: string, en?: number, es?: string, ew?: string): string {
+  const trig = TRIGGERS.find((t) => t.v === on);
+  let label = trig?.label ?? on;
+  if (es && trig?.sides) label = label.replace(/(un'altra|una) carta/, (_m, art: string) => (es === 'foe' ? 'una carta avversaria' : `${art} tua carta`));
+  const place = (ew && trig?.at && PLACE_TEXT[trig.at][ew]) || '';
+  // «Quando una tua carta viene spostata da qui (anche questa)».
+  if (place) label = label.includes(' (') ? label.replace(' (', ` ${place} (`) : `${label} ${place}`;
   if (!ef || ef === 'none') return label;
   const phrase = filterPhrase(ef, en ?? 0, false);
   const m = /\b(carta avversaria|carta|Evento)\b/.exec(label);
   if (!m) return `${label} una carta ${phrase}`;
   const end = m.index + m[0].length;
   // «Quando giochi qui un'altra carta con Costo 3 o meno»: il «qui» va prima, così il filtro chiude la frase.
-  if (label.slice(end) === ' qui') {
+  const tail = label.slice(end);
+  if (tail === ' qui' || (place && tail === ` ${place}`)) {
     const head = label.slice(0, m.index);
-    const art = /(un'altra |una |un |la )$/.exec(head);
-    if (art) return `${head.slice(0, art.index)}qui ${art[0]}${m[0]} ${phrase}`;
+    const art = /(un'altra tua |una tua |un'altra |una |un |la )$/.exec(head);
+    if (art) return `${head.slice(0, art.index)}${tail.trim()} ${art[0]}${m[0]} ${phrase}`;
   }
   return `${label.slice(0, end)} ${phrase}${label.slice(end)}`;
 }

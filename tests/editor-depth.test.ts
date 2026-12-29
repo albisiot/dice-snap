@@ -145,7 +145,8 @@ describe('condizione su ogni effetto', () => {
     // «Spostabile» ha una sua condizione («Spostabile (se è in prima linea)»).
     for (const id of ['double', 'create', 'transform', 'copy_fx', 'fuse', 'o_buff', 'o_debuff', 'o_lock', 'ge_mode', 'move_own', 'movable'])
       expect(TEMPLATES[id].params.some((d) => d.key === 'cond'), id).toBe(true);
-    for (const id of ['o_nullify', 'o_cap', 'h_cost_per', 'objective', 'gs_effect']) expect(TEMPLATES[id].params.some((d) => d.key === 'cond'), id).toBe(false);
+    for (const id of ['o_nullify', 'o_cap', 'survive', 'untouchable', 'h_cost_per']) expect(TEMPLATES[id].params.some((d) => d.key === 'cond'), id).toBe(true);
+    for (const id of ['large', 'objective', 'gs_effect']) expect(TEMPLATES[id].params.some((d) => d.key === 'cond'), id).toBe(false);
   });
 
   it('All’arrivo: raddoppia solo se qui non ci sono carte avversarie', () => {

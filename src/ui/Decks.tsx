@@ -164,7 +164,9 @@ function Curve({ cards }: { cards: CardDef[] }) {
 
 export function DeckEditor({ deck, cards, mine, onSave, onCancel }: { deck: Deck; cards: CardDef[]; mine?: CardDef[]; onSave: (d: Deck) => void; onCancel: () => void }) {
   const [name, setName] = useState(deck.name);
-  const [list, setList] = useState<string[]>(deck.cards.filter((c) => cards.some((x) => x.code === c)));
+  // Le carte speciali e quelle da finire non stanno nei mazzi.
+  const free = useMemo(() => cards.filter((c) => !c.only), [cards]);
+  const [list, setList] = useState<string[]>(deck.cards.filter((c) => free.some((x) => x.code === c)));
   const [start] = useState(list);
   /** La freccia in alto e il tasto Indietro: le modifiche non salvate non si perdono senza dirlo. */
   const leave = () => {
@@ -226,7 +228,8 @@ export function DeckEditor({ deck, cards, mine, onSave, onCancel }: { deck: Deck
             {list.length === 0 && <span className="muted small">Scegli {CONFIG.deckSize} personaggi diversi qui sotto.</span>}
           </div>
         </div>
-        <CardBrowser cards={cards} picked={picked} onPick={toggle} mine={mine} />
+        {free.length < cards.length && <p className="muted small">Qui non ci sono le carte create che arrivano solo con un effetto e quelle ancora da finire.</p>}
+        <CardBrowser cards={free} picked={picked} onPick={toggle} mine={mine} />
       </div>
     </div>
   );
@@ -288,7 +291,7 @@ export function DeckList({
       <div className="page">
         <p className="muted small">Un mazzo ha {CONFIG.deckSize} carte diverse, scelte liberamente dal catalogo. Il mazzo con ★ è quello con cui giochi. Con «Condividi» mandi un mazzo a qualcuno con un link.</p>
         {decks.map((d) => {
-          const valid = d.cards.length === CONFIG.deckSize && d.cards.every((c) => byCode.has(c));
+          const valid = d.cards.length === CONFIG.deckSize && d.cards.every((c) => byCode.has(c) && !byCode.get(c)!.only);
           const avg = valid ? (d.cards.reduce((a, c) => a + byCode.get(c)!.cost, 0) / d.cards.length).toFixed(1) : '—';
           return (
             <div key={d.id} className="panel deck-item">
@@ -298,7 +301,7 @@ export function DeckList({
               <div className="grow">
                 <b>{d.name}</b>
                 <div className="muted small">
-                  {d.cards.length}/{CONFIG.deckSize} carte · Costo medio {avg} {valid ? '' : '· incompleto'}
+                  {d.cards.length}/{CONFIG.deckSize} carte · Costo medio {avg} {valid ? '' : d.cards.some((c) => byCode.get(c)?.only) ? '· contiene una carta che ora arriva solo con un effetto o è da finire' : '· incompleto'}
                 </div>
               </div>
               <div className="deck-actions">

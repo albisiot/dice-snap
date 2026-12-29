@@ -8,7 +8,8 @@ type Rule = [string, readonly string[] | RegExp];
 const find = (rules: Rule[], v: string) => rules.find(([, r]) => (Array.isArray(r) ? r.includes(v) : (r as RegExp).test(v)))?.[0] ?? OTHER;
 
 const ACTIONS: Rule[] = [
-  ['Influenza', ['give', 'take', 'double', 'set_pres', 'swap_pres', 'copy_pres', 'steal_pres', 'spread_pres', 'gain_per', 'invert_pres', 'judge', 'shield']],
+  ['Influenza', ['give', 'take', 'double', 'set_pres', 'swap_pres', 'copy_pres', 'steal_pres', 'spread_pres', 'gain_per', 'invert_pres', 'judge']],
+  ['Difesa', ['shield', 'guard_card']],
   ['Togliere carte dal tabellone', ['eliminate', 'exile', 'bounce', 'return_board', 'kill_pending', 'self_to_hand']],
   ['Mettere carte in gioco', ['tokens', 'horde', 'summon', 'revive', 'put_from', 'self_revive']],
   ['Spostare e cambiare lato', ['move_self', 'move_own', 'move_foe', 'steal', 'give_side', 'give_movable', 'move_window']],

@@ -1,13 +1,14 @@
 // Un effetto nel modulo dell'EDITOR: chiuso mostra solo il suo testo, aperto i campi (quelli rari sotto «Altre opzioni»).
 import { useMemo } from 'react';
-import { EVENT_ARRIVE, EVENT_MOMENTS, LIMIT_MOMENTS, LINKS, MAX_DELAY, delayLabel, eventWording, specText } from '../engine/effects/compile';
+import { EVENT_ARRIVE, EVENT_MOMENTS, LIMIT_MOMENTS, LIMIT_TEXT, LINKS, MAX_DELAY, delayLabel, eventWording, specText } from '../engine/effects/compile';
 import { CARD_FILTERS, EVENT_FILTERS, FILTER_N } from '../engine/effects/helpers';
-import { HIDDEN_WHEN, HIDDEN_WHERE, MOMENTS, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type ParamDef } from '../engine/effects/templates';
+import { HIDDEN_WHEN, HIDDEN_WHERE, MOMENTS, TEMPLATES, TRIGGERS, TRIG_PLACES, TRIG_SIDES, amountKey, type MomentKey, type ParamDef, type TemplateDef } from '../engine/effects/templates';
 import { RARITY_NAMES } from '../engine/theme';
-import type { CardDef, EffectSpec } from '../engine/types';
+import { groupStart, linkInfo } from '../engine/effects/links';
+import type { CardDef, EffectSpec, Link } from '../engine/types';
 import { filterGroup, optionGroup, splitFields, templateGroup, triggerGroup } from './editorGroups';
 import { Pick, type PickOption } from './editorParts';
-import { MOMENT_ORDER, canFilter, canLimit, isLinked, setLink, setMoment, setTemplate, templatesFor, whyNot, type EditEffect } from './editorSpecs';
+import { MOMENT_ORDER, canFilter, canLimit, isLinked, setLink, setMoment, setTemplate, templatesElsewhere, templatesFor, whyNot, type EditEffect } from './editorSpecs';
 
 /** Tutte le carte, per i campi «quale carta»: prima quelle create da te, poi per Costo. */
 export const cardOptions = (cards: CardDef[], mine: (code: string) => boolean): PickOption[] =>
@@ -75,19 +76,31 @@ export function EffectBox({
   const moments = isEvent ? MOMENT_ORDER.filter((m) => EVENT_MOMENTS.includes(m)) : MOMENT_ORDER;
   const fields = useMemo(() => (t ? splitFields(t, ed.params) : { main: [], rare: [], used: 0 }), [t, ed.params]);
   const filterable = !linked && canFilter(ed);
+  const trig = !linked && act && ed.moment === 'react' ? TRIGGERS.find((tr) => tr.v === ed.trigger) : undefined;
+  /** Con più passi legati: fin dove arriva un'alternativa, o quando vale un passo dopo una scelta. */
+  const scope = useMemo(() => {
+    const info = linked ? linkInfo(effects.map((e, k) => ({ template: e.template, ...(k > 0 && e.link !== 'none' ? { link: e.link as Link } : {}), ...(e.lk ? { lk: e.lk as EffectSpec['lk'] } : {}) })), i) : null;
+    return info?.scope ? info : null;
+  }, [effects, i, linked]);
+  const from = linked ? groupStart(effects.map((e) => ({ template: e.template, ...(e.link !== 'none' ? { link: e.link as Link } : {}) })), i) : i;
 
   const update = (patch: Partial<EditEffect>, field: string) => onChange(effects.map((e, k) => (k === i ? { ...e, ...patch } : e)), `${ed.id}.${field}`);
   const setParam = (key: string, v: string | number) => update({ params: { ...ed.params, [key]: v } }, `p.${key}`);
   /** Perché una scelta adesso non varrebbe: l'elenco la mostra spenta, con il motivo. */
   const why = (patch: (v: string) => Partial<EditEffect>) => (v: string) => whyNot(effects, i, patch(v), kind);
 
-  const actions = (): PickOption[] =>
-    templatesFor(moment, kind)
-      .filter((x) => !linked || x.act)
-      .map((x) => {
-        const sample = specText({ template: x.id, params: {} }).body;
-        return { v: x.id, label: x.label, group: templateGroup(x), hint: isEvent ? eventWording(sample) : sample };
-      });
+  /** Prima le azioni di questo momento; poi, se l'effetto è a sé, quelle degli altri: sceglierle cambia anche il momento. */
+  const actions = (): PickOption[] => {
+    const option = (x: TemplateDef, group: string): PickOption => {
+      const sample = specText({ template: x.id, params: {} }).body;
+      return { v: x.id, label: x.label, group, hint: isEvent ? eventWording(sample) : sample };
+    };
+    const here = templatesFor(moment, kind).filter((x) => !linked || x.act);
+    return [
+      ...here.map((x) => option(x, templateGroup(x))),
+      ...(linked ? [] : templatesElsewhere(moment, kind).map((x) => option(x.t, `Nel momento «${isEvent && x.moment === 'arrive' ? EVENT_ARRIVE : MOMENTS[x.moment].label}»`))),
+    ];
+  };
 
   const param = (d: ParamDef) => {
     if (d.type === 'int') return <NumberField key={d.key} label={`${d.label} (${d.min}–${d.max})`} min={d.min} max={d.max} value={Number(ed.params[d.key])} onChange={(n) => setParam(d.key, n)} />;
@@ -100,6 +113,7 @@ export function EffectBox({
         label={d.label}
         value={v}
         options={group ? d.options!.map((o) => ({ ...o, group: group(o.v) })) : d.options!}
+        wide
         onChange={(x) => setParam(d.key, x)}
         check={why((x) => ({ params: { ...ed.params, [d.key]: x } }))}
       />
@@ -168,6 +182,24 @@ export function EffectBox({
                 onChange={(v) => onChange(setLink(effects, i, v, kind))}
               />
             )}
+            {scope && (
+              <Pick
+                label={scope.scope === 'alt' ? 'Al posto di che cosa' : 'Quando vale'}
+                value={scope.lk}
+                options={
+                  scope.scope === 'alt'
+                    ? [
+                        { v: 'all', label: i - from > 2 ? `Di tutti gli effetti da ${from + 1} a ${i}` : `Degli effetti ${from + 1} e ${i} insieme` },
+                        { v: 'one', label: `Solo dell'effetto ${i}: quelli prima si fanno sempre` },
+                      ]
+                    : [
+                        { v: 'any', label: 'In ogni caso, qualunque alternativa si faccia' },
+                        { v: 'in', label: `Solo con l'ultima alternativa (l'effetto ${i})` },
+                      ]
+                }
+                onChange={(lk) => update({ lk: lk === 'any' ? '' : lk }, 'lk')}
+              />
+            )}
             {!linked && (
               <label className="field">
                 <span>Momento</span>
@@ -181,8 +213,10 @@ export function EffectBox({
               </label>
             )}
             {!linked && act && ed.moment === 'react' && (
-              <Pick label="Quando scatta" value={ed.trigger} options={TRIGGERS.map((tr) => ({ v: tr.v, label: tr.label, group: triggerGroup(tr.v) }))} onChange={(trigger) => update({ trigger }, 'trigger')} check={why((trigger) => ({ trigger }))} />
+              <Pick label="Quando scatta" value={ed.trigger} options={TRIGGERS.map((tr) => ({ v: tr.v, label: tr.label, group: triggerGroup(tr.v) }))} wide onChange={(trigger) => update({ trigger }, 'trigger')} check={why((trigger) => ({ trigger }))} />
             )}
+            {trig?.sides && <Pick label="Di chi è quella carta" value={ed.es} options={TRIG_SIDES} onChange={(es) => update({ es }, 'es')} check={why((es) => ({ es }))} />}
+            {trig?.at && <Pick label={trig.at === 'from' ? 'Da dove parte' : 'Dove succede'} value={ed.ew} options={TRIG_PLACES} onChange={(ew) => update({ ew }, 'ew')} check={why((ew) => ({ ew }))} />}
             {!linked && act && ed.moment === 'hidden' && (
               <>
                 <Pick label="Quando scatta" long value={ed.hw} options={Object.entries(HIDDEN_WHEN).map(([v, l]) => ({ v, label: l }))} onChange={(hw) => update({ hw }, 'hw')} />
@@ -208,6 +242,7 @@ export function EffectBox({
               value={ed.template}
               current={t?.label ?? ed.template}
               options={actions}
+              wide
               onChange={(tid) => onChange(setTemplate(effects, i, tid, kind))}
               // Le altre azioni si sistemano da sole quando si scelgono; questa vale solo dopo «Se lo fai».
               check={(tid) => (tid === 'rerun_prev' ? whyNot(effects, i, { template: tid, params: {} }, kind) : null)}
@@ -244,8 +279,7 @@ export function EffectBox({
                     value={ed.limit}
                     options={[
                       { v: 'none', label: 'Ogni volta' },
-                      { v: 'turn', label: 'Una volta per turno' },
-                      { v: 'game', label: 'Una volta per partita' },
+                      ...Object.entries(LIMIT_TEXT).map(([v, l]) => ({ v, label: l[0].toUpperCase() + l.slice(1) })),
                     ]}
                     onChange={(limit) => update({ limit }, 'limit')}
                   />

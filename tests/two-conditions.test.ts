@@ -80,9 +80,9 @@ describe('due condizioni: testo e controlli', () => {
         expect(t.params.some((d) => d.key === 'cond2')).toBe(false);
         continue;
       }
-      // Subito dopo la prima: «vale se è vera / non è vera», e i campi del confronto fra conteggi.
+      // Subito dopo la prima: «vale se è vera / non è vera», e i campi del confronto fra conteggi (qp…: le carte scelte da contare).
       const j = t.params.findIndex((d) => d.key === 'cond2');
-      expect([['cnot'], ['cnot', 'qk', 'qc', 'qw', 'qn']]).toContainEqual(t.params.slice(i + 1, j).map((d) => d.key));
+      expect([['cnot'], ['cnot', 'qk', 'qc', 'qw', 'qn']]).toContainEqual(t.params.slice(i + 1, j).map((d) => d.key).filter((k) => !k.startsWith('qp')));
       expect(t.params[j].key).toBe('cond2');
       expect(t.params[j].def).toBe('always');
       expect(t.params.slice(j + 1, j + 3).map((d) => d.key)).toEqual(['cnot2', 'cj']);

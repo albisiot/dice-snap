@@ -4,6 +4,7 @@ import { chooseBotPlays, type BotLevel, type BotPlan } from './bot';
 import { freshRuntime } from './core';
 import { botDecider } from './deciders';
 import { buildDb } from './effects/compile';
+import { powerPair, type PowerPair } from './power';
 import type { CardDef, Db, G, Side, State, Threat } from './types';
 
 /**
@@ -13,10 +14,12 @@ import type { CardDef, Db, G, Side, State, Threat } from './types';
  */
 export type BotRequest =
   | { type: 'db'; build: string; cards: CardDef[]; threats: Threat[] }
-  | { type: 'plan'; id: number; s: State; side: Side; level: BotLevel; known?: BotPlan };
+  | { type: 'plan'; id: number; s: State; side: Side; level: BotLevel; known?: BotPlan }
+  /** «Quanto è forte?»: le coppie di partite da from in poi (vedi power.ts). */
+  | { type: 'power'; id: number; code: string; from: number; n: number; deck?: string[] };
 
 /** stale: il worker è di un'altra build della pagina, che da lì in poi fa pensare il bot da sé. */
-export type BotReply = { id: number; plan: BotPlan } | { id: number; error: string } | { stale: true };
+export type BotReply = { id: number; plan: BotPlan } | { id: number; from: number; pairs: PowerPair[] } | { id: number; error: string } | { stale: true };
 
 /**
  * Chi risponde alle richieste: tiene il catalogo compilato della partita in corso. build è la build del worker.
@@ -45,6 +48,10 @@ export function botRunner(build: string): (req: BotRequest) => BotReply | null {
     }
     try {
       if (!db) throw new Error(dbError || 'Manca il catalogo della partita.');
+      if (req.type === 'power') {
+        const known = db;
+        return { id: req.id, from: req.from, pairs: Array.from({ length: req.n }, (_, k) => powerPair(known, req.code, req.from + k, req.deck)) };
+      }
       // La stessa partita della pagina: stato copiato, catalogo compilato qui, scelte dentro gli effetti fatte dal bot.
       const g: G = { s: req.s, db, decide: [botDecider, botDecider], rt: freshRuntime() };
       return { id: req.id, plan: chooseBotPlays(g, req.side, req.level, req.known) };

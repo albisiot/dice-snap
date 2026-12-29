@@ -8,16 +8,18 @@ import {
   isCustomThreat,
   minAbilities,
   nextThreatId,
+  ruleRefs,
   sameThreatName,
   threatRefs,
   uniqueThreatName,
   validateThreat,
+  withRuleRefs,
   type ThreatOverride,
   type ThreatOverrides,
 } from '../data/threatMods';
 import { THREATS } from '../data/threats';
 import { CONFIG } from '../engine/config';
-import { MAX_THREAT_EFFECTS, REPEATABLE, THREAT_TEMPLATES, THREAT_TEMPLATE_MAP, threatEffectText, threatIdle, threatWithDefaults, tidyThreatEffects, validateThreatEffects } from '../engine/effects/threats';
+import { MAX_THREAT_EFFECTS, REPEATABLE, THREAT_TEMPLATES, THREAT_TEMPLATE_MAP, threatEffectText, threatIdle, threatItFits, threatWithDefaults, tidyThreatEffects, validateThreatEffects } from '../engine/effects/threats';
 import { ABILITY_NAMES, W } from '../engine/theme';
 import { ABILITIES, type Ability, type CardDef, type Threat, type ThreatEffectSpec } from '../engine/types';
 import { useDraft } from './back';
@@ -121,7 +123,10 @@ export function ThreatEditor({
     const byId = new Map(threats.map((t) => [t.id, t]));
     return searchOptions(threats.map((t) => ({ v: t.id, label: t.name, hint: `${t.place} ${talentsText(t.abilities)} ${rulesText(t)}` })), q).map((o) => byId.get(o.v)!);
   }, [threats, q]);
-  const usedBy = useMemo(() => cards.filter((c) => threatRefs(c.effects).includes(current.id)).map((c) => c.name), [cards, current.id]);
+  const usedBy = useMemo(
+    () => [...cards.filter((c) => threatRefs(c.effects).includes(current.id)), ...threats.filter((t) => t.id !== current.id && ruleRefs(t.effects).includes(current.id))].map((c) => c.name),
+    [cards, threats, current.id],
+  );
 
   function add(from: Threat | null) {
     const newId = nextThreatId(Object.keys(threatMods));
@@ -219,7 +224,7 @@ export function ThreatEditor({
           setId(threats[0].id);
           onMsg(`Eliminato «${current.name}».`);
         }}
-        onShare={() => onShare({ title: `l'${W.threat} «${current.name}»`, threats: { [current.id]: threatMods[current.id] } })}
+        onShare={() => onShare({ title: `l'${W.threat} «${current.name}»`, threats: withRuleRefs([current.id], threatMods) })}
       />
     </div>
   );
@@ -299,8 +304,8 @@ function ThreatForm({
   const setParam = (i: number, key: string, v: string | number, field?: string) => {
     const e = effects[i];
     const params = { ...e.params, [key]: v };
-    // «Quella che arriva» e «a chi gioca la carta» hanno senso solo quando arriva una carta.
-    if (key === 'when' && v !== 'arrive') for (const d of THREAT_TEMPLATE_MAP[e.template].params) if (params[d.key] === 'it') params[d.key] = d.def;
+    // «Quella che arriva» e «a chi gioca la carta» hanno senso solo quando succede qualcosa a una carta.
+    if (key === 'when' && !threatItFits(e.template, v)) for (const d of THREAT_TEMPLATE_MAP[e.template].params) if (params[d.key] === 'it') params[d.key] = d.def;
     update(i, { ...e, params }, field);
   };
 
@@ -414,6 +419,7 @@ function ThreatForm({
               <Pick
                 label="Che regola è"
                 long
+                wide
                 value={e.template}
                 current={t.label}
                 options={() =>
@@ -439,7 +445,7 @@ function ThreatForm({
                       key={p.key}
                       label={p.label}
                       value={String(e.params[p.key])}
-                      options={['who', 'f'].includes(p.key) && p.options!.length > 12 ? p.options!.map((o) => ({ ...o, group: p.key === 'who' ? groupOf(o.v) : filterGroup(o.v) })) : p.options!}
+                      options={['who', 'f', 'tf', 'uf', 'pf'].includes(p.key) && p.options!.length > 12 ? p.options!.map((o) => ({ ...o, group: p.key !== 'f' ? groupOf(o.v) : filterGroup(o.v) })) : p.options!}
                       onChange={(v) => setParam(i, p.key, v)}
                       check={['which', 'of'].includes(p.key) ? (v) => validateThreatEffects([{ template: e.template, params: { when: e.params.when, [p.key]: v } }]) : undefined}
                     />
@@ -452,9 +458,9 @@ function ThreatForm({
               </span>
               {threatEffectText(e)}
             </div>
-            {threatIdle(e) && (
+            {threatIdle(e, threat.id) && (
               <div className="fx-warn" role="note">
-                ⚠ {threatIdle(e)}
+                ⚠ {threatIdle(e, threat.id)}
               </div>
             )}
           </div>

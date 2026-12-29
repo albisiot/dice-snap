@@ -1,12 +1,14 @@
 // Dalle specifiche salvate ({ template, params, on?, after? }) agli effetti del motore,
 // più il testo per i giocatori e il controllo dei limiti (lo stesso usato dall'EDITOR).
 import { CONFIG } from '../config';
-import { asActor, baseOf, findUnit, fxOf, fxStep, log, makeUnit, objDone, presenceOf, rand, startDelay } from '../core';
+import { asActor, baseOf, findUnit, mergeFlags, other, fxOf, fxStep, log, makeUnit, objDone, presenceOf, rand, startDelay } from '../core';
 import { W } from '../theme';
-import type { CardDef, Db, EffectSpec, Ev, G, HandCard, Link, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
+import type { CardDef, Db, EffectSpec, Ev, G, HandCard, Limit, Link, PrevHit, Side, Threat, ThreatFx, Unit, ZoneEffect } from '../types';
 import { AT_TEXT, CARD_FILTERS, EVENT_FILTERS, FILTER_N, NOT, bareCond, cond, condConflict, evPasses, isHere, isPrevKey, isRollKey, joinFilters, type P } from './helpers';
+import { before, groupStart, headOf, isAlt, isChoice, linkTree, linkWalk, seesHit, type LinkNode } from './links';
 import { compileThreat } from './threats';
-import { amountKey, condKey, isCardCode, isWhile, rememberCardNames, rememberThreatNames, THREAT_OPTS, GS_ACTIONS, GS_PLACE, DRAW_ACTIONS, HIDDEN_CARD, HIDDEN_WHEN, HIDDEN_WHERE, hiddenLabel, hiddenTest, MOMENTS, OFF_MOMENTS, OFF_NEVER, OFF_ZONES, ON_MOMENTS, PART_OF, ROLL_TRIGGERS, LEAD_TRIGGERS, ZONE_TRIGGERS, rollMax, specMoment, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, ZONE_KEY, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { amountKey, GOAL_TRIGGERS, trigFits, condKey, isCardCode, isWhile, rememberCardNames, GS_ACTIONS, GS_PLACE, DRAW_ACTIONS, HIDDEN_CARD, HIDDEN_WHEN, HIDDEN_WHERE, hiddenLabel, hiddenTest, MOMENTS, OFF_MOMENTS, OFF_NEVER, OFF_ZONES, ON_MOMENTS, PART_OF, ROLL_TRIGGERS, LEAD_TRIGGERS, ZONE_TRIGGERS, rollMax, specMoment, TEMPLATES, TRIGGERS, lowerFirst, triggerLabel, ZONE_KEY, type ActFn, type MomentKey, type TemplateDef } from './templates';
+import { rememberThreatNames, THREAT_OPTS } from './threatList';
 
 export { specMoment };
 
@@ -31,15 +33,11 @@ export function usesRoll(spec: EffectSpec): boolean {
 }
 
 /** Il lancio di cui l'effetto i usa il risultato: l'ultimo «Lancia un dado» prima di lui nello stesso gruppo legato (non fra le sue alternative). */
-function rollBefore(effects: EffectSpec[], i: number): EffectSpec | undefined {
-  let k = i;
-  while (k > 0 && ALT_LINKS.includes(effects[k].link ?? '')) k--;
-  while (k > 0 && effects[k].link) {
-    k--;
-    if (effects[k].template === 'roll') return effects[k];
-  }
-  return undefined;
-}
+const rollBefore = (effects: EffectSpec[], i: number): EffectSpec | undefined =>
+  before(effects, i)
+    .map((k) => effects[k])
+    .filter((e) => e.template === 'roll')
+    .pop();
 
 /** Le condizioni di un effetto (una o due; la seconda conta solo con la prima). */
 export function specConds(spec: EffectSpec): string[] {
@@ -48,7 +46,31 @@ export function specConds(spec: EffectSpec): string[] {
   return condKey(p).split(/[&/]/);
 }
 
-export const LIMIT_TEXT: Record<string, string> = { turn: 'una volta per turno', game: 'una volta per partita' };
+export const LIMIT_TEXT: Record<string, string> = {
+  turn: 'una volta per turno',
+  turn2: 'al massimo 2 volte per turno',
+  turn3: 'al massimo 3 volte per turno',
+  game: 'una volta per partita',
+  game2: 'al massimo 2 volte per partita',
+  game3: 'al massimo 3 volte per partita',
+  game4: 'al massimo 4 volte per partita',
+  game5: 'al massimo 5 volte per partita',
+};
+/** Quante volte al massimo: «turn» 1, «game3» 3. */
+const limitN = (lim: Limit): number => Number(lim.slice(4)) || 1;
+/** Un effetto con «Quante volte» può scattare ancora? v: quello che la carta ricorda (undefined = mai scattato). */
+function limitFree(v: number | undefined, lim: Limit, turn: number): boolean {
+  const n = limitN(lim);
+  if (v === undefined) return true;
+  if (lim.startsWith('turn')) return n === 1 ? v !== turn : Math.floor(v / 100) !== turn || v % 100 < n;
+  return n > 1 && v < n;
+}
+/** Che cosa ricordare dopo che è scattato: il turno, o quante volte (nel turno: turno × 100 + volte). */
+function limitMark(v: number | undefined, lim: Limit, turn: number): number {
+  if (limitN(lim) === 1) return turn;
+  if (lim.startsWith('turn')) return v !== undefined && Math.floor(v / 100) === turn ? v + 1 : turn * 100 + 1;
+  return (v ?? 0) + 1;
+}
 /** I momenti (oltre alle reazioni) che possono avere «una volta per turno / per partita». */
 export const LIMIT_MOMENTS = ['endTurn', 'startTurn'];
 
@@ -64,13 +86,12 @@ export const LINKS: { v: Link; label: string; prefix: string }[] = [
   { v: 'else', label: "Altrimenti: solo se l'effetto prima non ha fatto niente", prefix: 'Altrimenti, ' },
   { v: 'also', label: "E anche: insieme all'effetto prima (anche se quello non ha fatto niente)", prefix: 'E anche: ' },
   { v: 'or', label: 'Oppure: chi gioca la carta sceglie uno dei due', prefix: 'Oppure ' },
+  { v: 'orf', label: "Oppure, sceglie l'avversario: uno dei due, quello che preferisce lui", prefix: 'Oppure ' },
   { v: 'rand', label: 'Oppure, a caso: se ne fa uno solo, scelto a caso', prefix: 'Oppure ' },
   { v: 'turn', label: 'A giro: ogni turno uno diverso, in ordine', prefix: 'Poi ' },
 ];
-/** I legami fra alternative: se ne fa uno solo (scelto da chi gioca, a caso o secondo il turno). */
-const ALT_LINKS = ['or', 'rand', 'turn'];
-const ALT_HEAD: Record<string, string> = { or: 'Scegli: ', rand: 'A caso, uno fra: ', turn: 'Uno diverso per turno, in ordine (dal turno 1): ' };
-const ALT_JOIN: Record<string, string> = { or: '; oppure ', rand: '; oppure ', turn: '; poi ' };
+const ALT_HEAD: Record<string, string> = { or: 'Scegli: ', orf: "L'avversario sceglie: ", rand: 'A caso, uno fra: ', turn: 'Uno diverso per turno, in ordine (dal turno 1): ' };
+const ALT_JOIN: Record<string, string> = { or: '; oppure ', orf: '; oppure ', rand: '; oppure ', turn: '; poi ' };
 
 /** Il filtro sulla carta di un innesco, con la carta scelta se serve («named@C01»). */
 export function efKey(spec: EffectSpec): string | undefined {
@@ -133,7 +154,7 @@ export function specLabel(spec: EffectSpec): string {
     if (spec.on === 'hidden') return hiddenLabel(spec.hw ?? 'turn_end', hiddenPlace(spec), efKey(spec), spec.en) + (spec.limit ? ` (${LIMIT_TEXT[spec.limit]})` : '') + tail;
     if (TRIGGERS.some((t) => t.v === spec.on)) {
       const extra = [spec.limit ? LIMIT_TEXT[spec.limit] : '', spec.grow ? `migliora di 1 ogni ${spec.grow === 1 ? 'volta' : `${spec.grow} volte`}` : ''].filter(Boolean);
-      return triggerLabel(spec.on, efKey(spec), spec.en) + (extra.length ? ` (${extra.join('; ')})` : '') + tail;
+      return triggerLabel(spec.on, efKey(spec), spec.en, spec.es, spec.ew) + (extra.length ? ` (${extra.join('; ')})` : '') + tail;
     }
     const lim = spec.limit && LIMIT_MOMENTS.includes(spec.on) ? ` (${LIMIT_TEXT[spec.limit]})` : '';
     return (ON_MOMENTS.find((m) => m.v === spec.on)?.label ?? spec.on) + lim;
@@ -185,32 +206,63 @@ export function cardTexts(c: CardDef): SpecText[] {
   list.forEach((e, i) => heads.push(e.link && i > 0 ? heads[i - 1] : i));
   const mixed = new Set(list.flatMap((e, i) => (LIMIT_MOMENTS.includes(e.on ?? '') && (e.limit ?? '') !== (list[heads[i]].limit ?? '') ? [heads[i]] : [])));
   const withLim = (b: string, lim?: string) => (lim && LIMIT_TEXT[lim] ? `${b.replace(/\.$/, '')} (${LIMIT_TEXT[lim]}).` : b);
-  list.forEach((e, i) => {
-    const txt = specText(e);
+  const texts = list.map((e, i) => {
     const mix = mixed.has(heads[i]);
-    if (mix) {
-      txt.label = specLabel({ ...e, limit: undefined });
-      txt.body = withLim(txt.body, e.limit);
-    }
-    const prev = out[out.length - 1];
-    // Negli Eventi l'«All'arrivo» si legge «Quando la giochi», e le «altre» carte sono semplicemente le tue carte.
-    if (c.kind === 'event' && txt.moment === 'arrive') {
-      if (txt.label === MOMENTS.arrive.label) txt.label = EVENT_ARRIVE;
-      txt.body = eventWording(txt.body);
-    }
-    if (!txt.link || i === 0 || !prev) {
-      out.push({ ...txt, link: undefined });
-      return;
-    }
-    if (ALT_LINKS.includes(txt.link)) {
-      const own = TEMPLATES[e.template];
-      const body = own ? (mix ? withLim(own.text(withDefaults(own, e.params)), e.limit) : own.text(withDefaults(own, e.params))) : txt.body;
-      const lead = ALT_HEAD[txt.link];
-      const head = prev.body.startsWith(lead) ? prev.body : `${lead}${lowerFirst(prev.body)}`;
-      prev.body = `${head.replace(/\.$/, '')}${ALT_JOIN[txt.link]}${lowerFirst(body)}`;
-    } else prev.body = `${prev.body} ${txt.body}`;
+    const shown = (spec: EffectSpec) => {
+      const txt = specText(spec);
+      if (mix) {
+        txt.label = specLabel({ ...e, limit: undefined });
+        txt.body = withLim(txt.body, e.limit);
+      }
+      // Negli Eventi l'«All'arrivo» si legge «Quando la giochi», e le «altre» carte sono semplicemente le tue carte.
+      if (c.kind === 'event' && txt.moment === 'arrive') {
+        if (txt.label === MOMENTS.arrive.label) txt.label = EVENT_ARRIVE;
+        txt.body = eventWording(txt.body);
+      }
+      return txt;
+    };
+    return { linked: shown(e), alone: shown({ ...e, link: undefined }) };
   });
+  for (let i = 0; i < list.length; ) {
+    let j = i + 1;
+    while (j < list.length && list[j].link) j++;
+    const from = i;
+    out.push({ ...texts[i].linked, link: undefined, body: j - i > 1 ? treeText(linkTree(list.slice(i, j)), (at, on) => texts[from + at][on ? 'linked' : 'alone'].body) : texts[i].alone.body });
+    i = j;
+  }
   return out;
+}
+
+const noDot = (s: string) => s.replace(/\.$/, '');
+/** «Peschi 2 carte (e anche: ne scarti una)»: un ramo di una scelta. */
+function branchText(nodes: LinkNode[], text: (at: number, linked: boolean) => string): string {
+  const [first, ...rest] = nodes;
+  const head = noDot(treeText([first], text));
+  return rest.length ? `${head} (${rest.map((n) => noDot(lowerFirst(treeText([n], text)))).join('; ')})` : head;
+}
+/** Il testo di un gruppo legato; text: quello di un effetto, con o senza «Se lo fai, …» davanti. */
+function treeText(nodes: LinkNode[], text: (at: number, linked: boolean) => string): string {
+  let chosen = false;
+  return nodes
+    .map((n) => {
+      const after = chosen;
+      const at = headOf(n);
+      if (!isChoice(n)) {
+        // «In ogni caso»: qualunque alternativa si sia fatta.
+        if (after && n.when === 'also') return `In ogni caso, ${lowerFirst(text(at, false))}`;
+        if (after && n.when === 'then' && text(at, true).startsWith('Se lo fai, ')) return `In ogni caso, se lo fai, ${lowerFirst(text(at, false))}`;
+        if (after && n.when === 'else') return `Se non è successo niente, ${lowerFirst(text(at, false))}`;
+        return text(at, n.when !== 'always');
+      }
+      chosen = true;
+      const s = `${ALT_HEAD[n.how]}${n.opts.map((o) => lowerFirst(branchText(o, text))).join(ALT_JOIN[n.how])}.`;
+      if (n.when === 'always') return s;
+      if (n.when === 'also') return `${after ? 'In ogni caso, ' : 'E anche '}${lowerFirst(s)}`;
+      if (n.when === 'else') return `Altrimenti, ${lowerFirst(s)}`;
+      // «Lancia un dado. Scegli: se esce 6, …»: come per un effetto solo, il dado e la carta colpita bastano.
+      return text(at, true) === text(at, false) || !text(at, true).startsWith('Se lo fai, ') ? s : `Se lo fai, ${lowerFirst(s)}`;
+    })
+    .join(' ');
 }
 
 export function cardPlainText(c: CardDef): string {
@@ -271,10 +323,11 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
     if (a > b) return `${t.label}: «Il dado dà da ${a} a ${b}» non è possibile, il primo numero deve essere il più basso.`;
   }
   if (spec.link !== undefined && !LINKS.some((l) => l.v === spec.link)) return `Legame sconosciuto: ${spec.link}.`;
+  if (spec.lk !== undefined && (!spec.link || !(isAlt(spec.link) ? ['one', 'all'] : ['in']).includes(spec.lk))) return `Legame non valido: ${String(spec.lk).slice(0, 12)}.`;
   if (spec.limit !== undefined) {
     if (typeof spec.limit !== 'string' || !Object.hasOwn(LIMIT_TEXT, spec.limit)) return `Limite sconosciuto: ${String(spec.limit)}.`;
     if (!TRIGGERS.some((tr) => tr.v === spec.on) && !LIMIT_MOMENTS.includes(spec.on ?? '') && spec.on !== 'hidden')
-      return '«Una volta per turno» e «una volta per partita» valgono solo per le reazioni («Quando…»), «A fine turno», «A inizio turno» e «Dalla mano o dal mazzo».';
+      return '«Quante volte» (per turno o per partita) vale solo per le reazioni («Quando…»), «A fine turno», «A inizio turno» e «Dalla mano o dal mazzo».';
   }
   if (spec.grow !== undefined) {
     if (typeof spec.grow !== 'number' || !Number.isInteger(spec.grow) || spec.grow < 1 || spec.grow > 5) return '«Migliora ogni N volte» va da 1 a 5.';
@@ -305,6 +358,8 @@ export function validateSpec(spec: EffectSpec, known?: ReadonlySet<string>): str
   if ((spec.hw !== undefined || spec.hp !== undefined) && spec.on !== 'hidden') return '«Quando» e «dove» della carta in mano o nel mazzo valgono solo con «Dalla mano o dal mazzo».';
   if (spec.onEach !== undefined && typeof spec.onEach !== 'boolean') return '«Per ogni…» deve essere vero o falso.';
   if (spec.onCost !== undefined && (!Number.isInteger(spec.onCost) || spec.onCost < 0 || spec.onCost > 6)) return 'Il costo di attivazione va da 0 a 6.';
+  if (spec.es !== undefined && (!['own', 'foe'].includes(spec.es) || !TRIGGERS.find((x) => x.v === spec.on)?.sides)) return '«Di chi» vale solo per le reazioni a una carta di chiunque.';
+  if (spec.ew !== undefined && (!['here', 'else', 'near'].includes(spec.ew) || !TRIGGERS.find((x) => x.v === spec.on)?.at)) return '«Dove» vale solo per le reazioni a una carta in un rione.';
   if (spec.ef !== undefined && spec.ef !== 'none') {
     const trig = TRIGGERS.find((x) => x.v === spec.on);
     if (!trig?.filterable && !(spec.on === 'hidden' && HIDDEN_CARD.includes(spec.hw ?? ''))) return 'Il filtro sulla carta vale solo per le reazioni a una carta (giocata, eliminata, pescata…).';
@@ -374,8 +429,12 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
     const prev = effects[i - 1];
     if (!isActionTemplate(e.template) || !isActionTemplate(prev.template)) return "Si possono legare solo due azioni (i modelli «All'arrivo», anche spostati in altri momenti).";
     if (!sameMoment(prev, e)) return `L'effetto ${i + 1} è legato a quello prima: deve scattare nello stesso momento.`;
-    if (ALT_LINKS.includes(e.link) && ALT_LINKS.includes(prev.link ?? '') && prev.link !== e.link)
-      return `Effetto ${i + 1}: le alternative di uno stesso gruppo vanno legate tutte allo stesso modo («Oppure», «A caso» o «A giro»).`;
+  }
+  for (let i = 0; i < effects.length; i++) {
+    if (!isAlt(effects[i].link)) continue;
+    const from = groupStart(effects, i);
+    const { open } = linkWalk(effects.slice(from, i + 1)).info[i - from];
+    if (open && open !== effects[i].link) return `Effetto ${i + 1}: le alternative di uno stesso gruppo vanno legate tutte allo stesso modo («Oppure», «A caso» o «A giro»).`;
   }
   for (let i = 0; i < effects.length; i++) {
     if (effects[i].grow && (effects[i].link || effects[i + 1]?.link)) return `Effetto ${i + 1}: «migliora ogni N volte» non vale per gli effetti legati.`;
@@ -397,13 +456,7 @@ export function validateEffects(effects: EffectSpec[], kind?: CardDef['kind'], k
 }
 
 /** L'effetto usa la carta colpita da quello prima, ma non è legato a lui con «Se lo fai». */
-function prevMissing(effects: EffectSpec[], i: number): boolean {
-  if (!usesPrev(effects[i])) return false;
-  // «E anche» vede la stessa carta dell'effetto a cui si aggiunge.
-  let k = i;
-  while (k > 0 && effects[k].link === 'also') k--;
-  return effects[k].link !== 'then';
-}
+const prevMissing = (effects: EffectSpec[], i: number): boolean => usesPrev(effects[i]) && !seesHit(effects, i);
 
 /** L'effetto usa un dado che nessuno ha lanciato, o un numero che con quel lancio non può uscire. */
 function rollProblem(effects: EffectSpec[], i: number): string | null {
@@ -443,6 +496,8 @@ export function sameMoment(a: EffectSpec, b: EffectSpec): boolean {
     en(a) === en(b) &&
     (a.ec ?? '') === (b.ec ?? '') &&
     two(a) === two(b) &&
+    (a.es ?? '') === (b.es ?? '') &&
+    (a.ew ?? '') === (b.ew ?? '') &&
     (a.onCost ?? 0) === (b.onCost ?? 0) &&
     !!a.onEach === !!b.onEach &&
     specDelay(a) === specDelay(b) &&
@@ -467,7 +522,11 @@ export function eventWording(t: string): string {
     .replace(/\b(\d+) altre tue carte\b/g, '$1 tue carte')
     .replace(/\b([Ll]a tua prima|[Ll]'ultima) altra (tua )?carta\b/g, '$1 $2carta')
     .replace(/\bun'altra tua carta\b/g, 'una tua carta')
-    .replace(/\bUn'altra tua carta\b/g, 'Una tua carta');
+    .replace(/\bUn'altra tua carta\b/g, 'Una tua carta')
+    // «se hai almeno 2 altre carte dei Bari in gioco»
+    .replace(/\b(almeno|al massimo|esattamente|più di|meno di) un'altra carta\b/g, '$1 una carta')
+    .replace(/\b((?:almeno|al massimo|esattamente|più di|meno di) \d+) altre carte\b/g, '$1 carte')
+    .replace(/\bse non hai altre carte\b/gi, (m) => m.replace('altre ', ''));
 }
 
 /** «Quando la giochi»: l'etichetta dell'«All'arrivo» negli Eventi. */
@@ -479,7 +538,7 @@ const EVENT_SELF_OK = ['copy_self', 'deck_add'];
 
 function eventSpecError(e: EffectSpec, n: number): string | null {
   const m = specMoment(e);
-  if (isWhile(e.params)) return `Effetto ${n}: un Evento non resta in gioco, quindi non può dare o togliere ${W.pres} «a condizione».`;
+  if (isWhile(e.params)) return `Effetto ${n}: un Evento non resta in gioco, quindi non può avere effetti «a condizione».`;
   if (!EVENT_MOMENTS.includes(m)) return `Effetto ${n}: un Evento non resta in gioco, quindi non può avere «${MOMENTS[m].label}».`;
   if (m === 'arrive' && !EVENT_SELF_OK.includes(e.template) && specText(e).body.includes('questa carta'))
     return `Effetto ${n}: un Evento va negli scarti subito dopo il suo effetto, quindi non può agire su «questa carta».`;
@@ -635,8 +694,8 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepTe
             const sd = g.s.sides[side];
             if (spec.limit) {
               const last = sd.offLim?.[`${code}:${key}`];
-              if (spec.limit === 'turn' ? last === g.s.turn : last !== undefined) return;
-              (sd.offLim ??= {})[`${code}:${key}`] = g.s.turn;
+              if (!limitFree(last, spec.limit, g.s.turn)) return;
+              (sd.offLim ??= {})[`${code}:${key}`] = limitMark(last, spec.limit, g.s.turn);
             }
             const quiet = g.rt.quiet;
             if (secret) g.rt.quiet = true;
@@ -653,7 +712,7 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepTe
       case 'activate': {
         // Con una condizione si può attivare solo quando è vera (niente Dadi spesi a vuoto).
         // Con Ritardo la condizione si guarda quando l'effetto scatta.
-        // L'Influenza «finché…» si può dare anche prima che la condizione sia vera.
+        // Un effetto «finché…» si può dare anche prima che la condizione sia vera.
         const k = !wait && !isWhile(p) && t.params.some((d) => d.key === 'cond') ? condKey(p) : '';
         return {
           ...(delayed ? { delayed } : {}),
@@ -674,12 +733,12 @@ function partOf(spec: EffectSpec, groupAct?: ActFn, key = '', txt?: () => StepTe
         const ak = grow ? amountKey(t) : undefined;
         const gk = `grow${key}`;
         const react = (g: G, u: Unit, ev: Ev) => {
-          if (!trig.test(g, u, ev) || (ef && !evPasses(g, ev, ef, en, u))) return;
+          if (!trig.test(g, u, ev) || !trigFits(trig, u, ev, spec.es, spec.ew) || (ef && !evPasses(g, ev, ef, en, u))) return;
           // «Una volta per turno / per partita»: la carta ricorda quando è scattata.
           if (lim) {
             const last = u.data[k];
-            if (lim === 'turn' ? last === g.s.turn : last !== undefined) return;
-            u.data[k] = g.s.turn;
+            if (!limitFree(last, lim, g.s.turn)) return;
+            u.data[k] = limitMark(last, lim, g.s.turn);
           }
           if (ak) {
             const fired = u.data[gk] ?? 0;
@@ -954,10 +1013,6 @@ function merge(parts: Part[]): ZoneEffect {
     fx.movableIf = (g, u) => ifs.some((f) => f(g, u));
   }
   for (const p of parts) {
-    if (p.nullifies) fx.nullifies = p.nullifies === 'all' || fx.nullifies === 'all' ? 'all' : 'foes';
-    if (p.capOpponents !== undefined) fx.capOpponents = Math.min(fx.capOpponents ?? Infinity, p.capOpponents);
-    if (p.doublesOngoing) fx.doublesOngoing = true;
-    if (p.doublesArrive) fx.doublesArrive = true;
     if (p.movable) {
       const rank = { once: 1, twice: 2, each: 3 } as const;
       if (!fx.movable || rank[p.movable] > rank[fx.movable]) fx.movable = p.movable;
@@ -969,11 +1024,11 @@ function merge(parts: Part[]): ZoneEffect {
     if (p.handLock) fx.handLock = true;
     if (p.amplify) fx.amplify = p.amplify;
     if (p.large) fx.large = true;
-    if (p.untouchable) fx.untouchable = true;
-    if (p.standIn) fx.standIn = fx.standIn === 'any' ? 'any' : p.standIn;
-    if (p.survive) fx.survive = { n: (fx.survive?.n ?? 0) + p.survive.n, gain: Math.max(fx.survive?.gain ?? 0, p.survive.gain) };
     if ((p as { flagsAfter?: boolean }).flagsAfter) fx.flagsAfter = true;
   }
+  // Le regole fisse: tutte insieme; se una vale solo a una condizione, si tiene anche l'elenco (vedi flagsNow).
+  Object.assign(fx, mergeFlags(parts));
+  if (parts.some((p) => p.flagIf)) fx.flagParts = parts.map((p) => ({ ok: p.flagIf, is: mergeFlags([p]) })).filter((x) => Object.keys(x.is).length > 0);
   return fx;
 }
 
@@ -1045,8 +1100,8 @@ function limitWrap(spec: EffectSpec, act: ActFn, key: string): ActFn {
   const k = `lim${key}`;
   return (g, u, ev) => {
     const last = u.data[k];
-    if (lim === 'turn' ? last === g.s.turn : last !== undefined) return;
-    if (traced(g, u, () => act(g, u, ev)).did) u.data[k] = g.s.turn;
+    if (!limitFree(last, lim, g.s.turn)) return;
+    if (traced(g, u, () => act(g, u, ev)).did) u.data[k] = limitMark(last, lim, g.s.turn);
   };
 }
 
@@ -1065,6 +1120,8 @@ interface Chain {
   prev: PrevHit[];
   hits: number;
 }
+/** Quello che viene dopo un pezzo del gruppo (per il bot, che prova anche gli effetti legati dopo). */
+type After = (g: G, self: Unit, ev?: Ev) => void;
 
 function groupAct(group: EffectSpec[], key = ''): ActFn {
   const acts = group.map((e, i) => {
@@ -1075,25 +1132,26 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
     const t = TEMPLATES[e.template];
     return t.text(withDefaults(t, e.params));
   });
-  const segs: { when: 'always' | 'then' | 'else' | 'also'; opts: number[]; how: string }[] = [];
-  group.forEach((e, k) => {
-    if (k > 0 && e.link && ALT_LINKS.includes(e.link)) {
-      const seg = segs[segs.length - 1];
-      seg.opts.push(k);
-      seg.how = e.link;
-    } else segs.push({ when: k === 0 ? 'always' : e.link === 'else' || e.link === 'also' ? e.link : 'then', opts: [k], how: 'or' });
-  });
+  const tree = linkTree(group);
+  const alone = group.map((e) => specText({ ...e, link: undefined }).body);
+  /** Come si legge un ramo quando chi gioca deve scegliere. */
+  const branchLabel = (o: LinkNode[]) => {
+    if (o.length === 1 && !isChoice(o[0])) return labels[o[0].at];
+    const s = branchText(o, (at, linked) => (linked ? specText(group[at]).body : alone[at]));
+    return `${s[0].toUpperCase()}${s.slice(1)}.`;
+  };
   const onDie = group.map(usesRoll);
   // Un lancio vale solo per il suo gruppo, tranne quando il gruppo reagisce proprio a un lancio.
   const reactsToRoll = ROLL_TRIGGERS.includes(group[0].on ?? '');
 
-  /** I pezzi del gruppo da `from` in poi. */
-  const go = (g: G, self: Unit, ev: Ev | undefined, from: number, at: Chain) => {
+  /** I pezzi di un ramo (o del gruppo) da `from` in poi; after: quello che viene dopo il ramo. */
+  const go = (g: G, self: Unit, ev: Ev | undefined, segs: LinkNode[], from: number, at: Chain, after?: After): { did: boolean; hit: boolean } => {
     const c = { ...at };
+    const all = { did: false, hit: false };
     for (let n = from; n < segs.length; n++) {
       const seg = segs[n];
       // «Se esce 5 o 6, … Se esce 1, …»: ognuno guarda il dado, non se quello prima ha fatto qualcosa.
-      const die = onDie[seg.opts[0]] && g.rt.roll !== undefined;
+      const die = onDie[headOf(seg)] && g.rt.roll !== undefined;
       const also = seg.when === 'also';
       if (!also) {
         c.runs = !(seg.when === 'then' && !c.did && !die) && !(seg.when === 'else' && c.did);
@@ -1107,35 +1165,61 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
         g.rt.prev = c.prev;
         g.rt.hits = c.hits;
       }
-      let pick = seg.opts[0];
-      // A caso, oppure a giro: al turno 1 il primo, al turno 2 il secondo… e poi da capo.
-      if (seg.opts.length > 1 && seg.how === 'rand') pick = seg.opts[Math.floor(rand(g) * seg.opts.length)];
-      else if (seg.opts.length > 1 && seg.how === 'turn') pick = seg.opts[(((g.s.turn - 1) % seg.opts.length) + seg.opts.length) % seg.opts.length];
-      else if (seg.opts.length > 1) {
-        const idx = g.decide[self.side](
-          g,
-          self.side,
-          { title: `${self.name}: quale effetto?`, options: seg.opts.map((o) => ({ label: labels[o] })), optional: false },
-          (g2, i) => {
+      const next: After = (g2, u2, e2) => {
+        go(g2, u2, e2, segs, n + 1, { ...c, did: true, band: false }, after);
+        after?.(g2, u2, e2);
+      };
+      const fresh = (g2: G): Chain => ({ did: false, band: false, runs: false, prev: g2.rt.prev, hits: g2.rt.hits });
+      let leaf = isChoice(seg) ? -1 : seg.at;
+      if (isChoice(seg)) {
+        const { opts, how } = seg;
+        // A caso, oppure a giro: al turno 1 il primo, al turno 2 il secondo… e poi da capo.
+        let k = 0;
+        if (how === 'rand') k = Math.floor(rand(g) * opts.length);
+        else if (how === 'turn') k = (((g.s.turn - 1) % opts.length) + opts.length) % opts.length;
+        else {
+          // «L'avversario sceglie»: decide lui, e il testo parla ancora a chi ha giocato la carta.
+          const who = how === 'orf' ? other(self.side) : self.side;
+          const title = how === 'orf' ? `${self.name}: scegli tu che cosa fa (è una carta dell'avversario: «tu» è lui)` : `${self.name}: quale effetto?`;
+          const idx = g.decide[who](g, who, { title, options: opts.map((o) => ({ label: branchLabel(o) })), optional: false }, (g2, i) => {
             const u2 = findUnit(g2, self.uid) ?? structuredClone(self);
-            acts[seg.opts[i]](g2, u2, evOn(g2, ev));
-          },
-        );
-        pick = seg.opts[Math.max(0, Math.min(seg.opts.length - 1, idx))];
+            const only = opts[i].length === 1 ? opts[i][0] : null;
+            if (only && !isChoice(only)) acts[only.at](g2, u2, evOn(g2, ev));
+            else go(g2, u2, evOn(g2, ev), opts[i], 0, fresh(g2));
+          });
+          k = Math.max(0, Math.min(opts.length - 1, idx));
+        }
+        const way = opts[k];
+        if (way.length === 1 && !isChoice(way[0])) leaf = way[0].at;
+        else {
+          // Un ramo con più passi: «peschi 2 carte (e anche: ne scarti una)».
+          const r = go(g, self, ev, way, 0, fresh(g), next);
+          c.did = r.did || ((also || (die && c.band)) && c.did);
+          c.band = die;
+          if (!r.hit && also) {
+            g.rt.hits = done.hits;
+            g.rt.prev = done.prev;
+          }
+          all.did ||= r.did;
+          all.hit ||= r.hit;
+          continue;
+        }
       }
       const rest = g.rt.rest;
-      if (LOOK_AHEAD.includes(group[pick].template))
+      if (LOOK_AHEAD.includes(group[leaf].template))
         g.rt.rest = (g2, prev) => {
           g2.rt.prev = prev ?? g.rt.prev;
           g2.rt.hits = prev ? prev.length : g.rt.hits;
-          go(g2, findUnit(g2, self.uid) ?? structuredClone(self), evOn(g2, ev), n + 1, { ...c, did: true, band: false });
+          next(g2, findUnit(g2, self.uid) ?? structuredClone(self), evOn(g2, ev));
         };
       let r: ReturnType<typeof traced>;
       try {
-        r = traced(g, self, () => acts[pick](g, self, ev));
+        r = traced(g, self, () => acts[leaf](g, self, ev));
       } finally {
         g.rt.rest = rest;
       }
+      all.did ||= r.did;
+      all.hit ||= r.prev.length > 0;
       // Un «Altrimenti» dopo più «se esce…» vale solo se non ne è scattato nessuno.
       c.did = r.did || ((also || (die && c.band)) && c.did);
       c.band = die;
@@ -1148,12 +1232,13 @@ function groupAct(group: EffectSpec[], key = ''): ActFn {
         g.rt.prev = done.prev;
       }
     }
+    return all;
   };
   return (g, self, ev) => {
     const saved = g.rt.hits;
     const savedPrev = g.rt.prev;
     try {
-      withRoll(g, reactsToRoll ? g.rt.roll : undefined, () => go(g, self, ev, 0, { did: false, band: false, runs: false, prev: savedPrev, hits: saved }));
+      withRoll(g, reactsToRoll ? g.rt.roll : undefined, () => go(g, self, ev, tree, 0, { did: false, band: false, runs: false, prev: savedPrev, hits: saved }));
     } finally {
       g.rt.hits = saved;
       g.rt.prev = savedPrev;
@@ -1177,7 +1262,13 @@ function compileParts(effects: EffectSpec[], prefix = '', code = prefix): ZoneEf
     if (group.some((e) => Object.values(e.params ?? {}).some((v) => v === 'foe_played_stronger' || v === 'foe_new_stronger'))) part.snap = true;
     if (part.canActivate) {
       // «Attiva: nei turni dispari… Altrimenti, nei turni pari…»: si può usare anche quando vale solo il secondo pezzo.
-      const keys = [group[0], ...group.slice(1, 1 + [...group.slice(1), { link: 'then' }].findIndex((e) => e.link !== 'else' && e.link !== 'also'))].map((e) => condKey(withDefaults(TEMPLATES[e.template], e.params)));
+      // «Scegli: A; oppure B»: basta che ne valga una.
+      const heads = (n: LinkNode): number[] => (isChoice(n) ? n.opts.flatMap((o) => heads(o[0])) : [n.at]);
+      const tree = linkTree(group);
+      const keys = tree
+        .slice(0, 1 + [...tree.slice(1), { when: 'then' }].findIndex((n) => n.when !== 'else' && n.when !== 'also'))
+        .flatMap(heads)
+        .map((k) => condKey(withDefaults(TEMPLATES[group[k].template], group[k].params)));
       if (keys.length > 1) part.canActivate = (g, u) => keys.some((k) => !k || k === 'always' || cond(g, u, k));
     }
     parts.push(withActor(group[0].after === 'objective' ? gate(part) : part));
@@ -1233,6 +1324,7 @@ export function buildDb(cards: CardDef[] | Record<string, CardDef>, threats: Thr
   };
   const zoneRules = Object.values(fx).some((f) => f.zoneRule) || Object.values(threatFx).some((f) => f?.rules);
   const leadWatch = Object.values(map).some((c) => c.effects.some((e) => LEAD_TRIGGERS.includes(e.on ?? '')));
+  const goalWatch = Object.values(map).some((c) => c.effects.some((e) => GOAL_TRIGGERS.includes(e.on ?? '')));
   const handSwap = Object.values(map).some((c) => c.effects.some((e) => e.template === 'swap_hands'));
-  return { cards: map, fx, threats, threatFx, combo, hidden, untouchable, cond, run, ...(zoneRules ? { zoneRules } : {}), ...(handSwap ? { handSwap } : {}), ...(leadWatch ? { leadWatch } : {}) };
+  return { cards: map, fx, threats, threatFx, combo, hidden, untouchable, cond, run, ...(zoneRules ? { zoneRules } : {}), ...(handSwap ? { handSwap } : {}), ...(leadWatch ? { leadWatch } : {}), ...(goalWatch ? { goalWatch } : {}) };
 }

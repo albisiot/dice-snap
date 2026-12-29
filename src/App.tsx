@@ -2,10 +2,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { fullCatalog, type Overrides } from './data/catalog';
 import { customFor, customRefs, dropCardRefs, mergeCustom, type MergeResult } from './data/custom';
-import { dropThreatRefs, isCustomThreat, mergeThreats, remapThreatRefs, threatsFor, threatsWith, type ThreatOverrides } from './data/threatMods';
+import { dropThreatRefs, dropThreatRules, isCustomThreat, mergeThreats, remapThreatRefs, threatsFor, threatsWith, type ThreatOverrides } from './data/threatMods';
 import { CONFIG } from './engine/config';
 import type { CardDef, EffectSpec } from './engine/types';
-import { rememberCardNames, setExtraThreats } from './engine/effects/templates';
+import { rememberCardNames } from './engine/effects/templates';
+import { setExtraThreats } from './engine/effects/threatList';
 import { validateDeck } from './engine/game';
 import { newMatch, prepareMatch, trialMatch, type MatchRecord, type TrialWhat } from './engine/match';
 import { backState, useBack } from './ui/back';
@@ -168,8 +169,10 @@ export function App() {
       if (list.some((c, i) => c.effects.length !== custom[i].effects.length)) updateCustom(list);
       dropFromOverrides((e) => dropThreatRefs(e, removed));
     }
-    setThreatRaw(m);
-    saveThreatMods(m);
+    // Anche le regole degli altri Imprevisti che diventavano quello cancellato.
+    const next = removed ? dropThreatRules(m, removed) : m;
+    setThreatRaw(next);
+    saveThreatMods(next);
   };
   /** Carte create e Imprevisti ricevuti (link o file): si aggiungono ai tuoi, con i codici sistemati. */
   const receive = (cards: CardDef[], its: ThreatOverrides = {}) => {
@@ -331,6 +334,7 @@ export function App() {
             onShare={setSharing}
             onImport={() => setPasting(true)}
             onTry={startTrial}
+            deck={deck && !deckError ? deck : null}
             onNotice={(text) => setNotice({ text })}
             onBack={back}
           />

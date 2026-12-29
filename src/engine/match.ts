@@ -80,13 +80,19 @@ export interface TrialWhat {
 
 /** Una partita di prova dell'EDITOR con la carta (o l'Imprevisto) come lo vedi adesso, anche se non è ancora salvato. */
 export function trialMatch(cards: CardDef[], threats: Threat[], deck: string[], level: BotLevel, seed: number, what: TrialWhat): MatchRecord {
-  const { card: c, threat: t, scene } = what;
+  const { card: raw, threat: t, scene } = what;
+  // In prova vanno bene anche le carte speciali e quelle da finire: per questa partita sono come le altre.
+  const free = (x: CardDef): CardDef => {
+    const { only: _only, ...rest } = x;
+    return rest;
+  };
+  const c = raw && free(raw);
   const swap = <T,>(list: T[], one: T | undefined, same: (x: T) => boolean) => (!one ? list : list.some(same) ? list.map((x) => (same(x) ? one : x)) : [...list, one]);
   // Nel mazzo ci sono la carta da provare e quelle da avere in mano; le altre restano quelle del mazzo, finché ci stanno.
   const want = [...new Set([...(c ? [c.code] : []), ...(scene?.hand ?? [])])];
   const mine = want.every((x) => deck.includes(x)) ? deck : [...want, ...deck.filter((x) => !want.includes(x))].slice(0, deck.length);
   return {
-    ...newMatch(swap(cards, c, (x) => x.code === c?.code), swap(threats, t, (x) => x.id === t?.id), mine, level, seed),
+    ...newMatch(swap(cards, c, (x) => x.code === c?.code).map((x) => (x.only && mine.includes(x.code) ? free(x) : x)), swap(threats, t, (x) => x.id === t?.id), mine, level, seed),
     trial: { ...scene, ...(c ? { code: c.code } : {}), ...(t ? { threat: t.id } : {}) },
   };
 }

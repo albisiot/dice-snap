@@ -48,14 +48,19 @@ function giveUp() {
  */
 const WORKER_FILE = import.meta.env.DEV ? './botWorker.ts' : './bot-worker.js';
 
-function getWorker(): Worker | null {
-  if (worker !== undefined) return worker;
+/** Un worker nuovo (null: qui non si può). Lo usa anche «Quanto è forte?», con i suoi, per non far aspettare il bot. */
+export function newBotWorker(): Worker | null {
   try {
-    worker = new Worker(new URL(WORKER_FILE, import.meta.url), { type: 'module' });
+    return new Worker(new URL(WORKER_FILE, import.meta.url), { type: 'module' });
   } catch {
-    worker = null;
     return null;
   }
+}
+
+function getWorker(): Worker | null {
+  if (worker !== undefined) return worker;
+  worker = newBotWorker();
+  if (!worker) return null;
   worker.onmessage = (e: MessageEvent<BotReply>) => {
     // Il worker è di un'altra build: le sue regole possono essere diverse da quelle della pagina.
     if ('stale' in e.data) {

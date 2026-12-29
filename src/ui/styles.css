@@ -2191,6 +2191,30 @@ h4 {
   border-color: var(--gold);
 }
 
+.power progress {
+  width: 100%;
+  accent-color: var(--gold);
+}
+
+.power-row {
+  display: grid;
+  grid-template-columns: 88px 1fr 28px;
+  align-items: center;
+  gap: 8px;
+}
+
+.power-bar {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--bg2);
+  overflow: hidden;
+}
+
+.power-bar > div {
+  height: 100%;
+  border-radius: 6px;
+}
+
 .ed-item .mod {
   color: var(--warn);
   font-size: 11px;

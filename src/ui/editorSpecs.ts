@@ -1,7 +1,8 @@
 // Gli effetti come li mostra l'EDITOR (tutti i campi, anche quelli non usati) e come si salvano (EffectSpec).
 import { CARDS } from '../data/catalog';
-import { EVENT_MOMENTS, EVENT_NEVER, LIMIT_MOMENTS, canDelay, fitParams, specDelay, specMoment, whyInvalid, withDefaults } from '../engine/effects/compile';
+import { EVENT_MOMENTS, EVENT_NEVER, LIMIT_MOMENTS, LIMIT_TEXT, canDelay, fitParams, specDelay, specMoment, whyInvalid, withDefaults } from '../engine/effects/compile';
 import { CARD_FILTERS, FILTER_N, type P } from '../engine/effects/helpers';
+import { linkInfo } from '../engine/effects/links';
 import { GS_ACTIONS, HIDDEN_CARD, OFF_MOMENTS, OFF_NEVER, OFF_ZONES, TEMPLATE_LIST, TEMPLATES, TRIGGERS, amountKey, type MomentKey, type TemplateDef } from '../engine/effects/templates';
 import type { CardDef, EffectSpec } from '../engine/types';
 
@@ -25,8 +26,13 @@ export interface EditEffect {
   /** «Dalla mano o dal mazzo»: quando scatta e dove deve stare questa carta. */
   hw: string;
   hp: string;
+  /** Reazioni a una carta: di chi ('any', 'own', 'foe') e dove ('any', 'here', 'else', 'near'). */
+  es: string;
+  ew: string;
   /** Legame con l'effetto prima: 'none', 'then', 'else', 'or'… */
   link: string;
+  /** Fin dove arriva il legame: '' (quello di partenza), 'one', 'all' o 'in' (vedi effects/links.ts). */
+  lk: string;
   /** 'none', 'turn' (una volta per turno), 'game' (una volta per partita). */
   limit: string;
   /** Per le reazioni: 0, oppure ogni quante volte il numero principale cresce di 1. */
@@ -55,6 +61,21 @@ export function templatesFor(m: MomentKey, kind?: CardDef['kind']): TemplateDef[
   return TEMPLATE_LIST.filter(ok);
 }
 
+/** Le azioni che in questo momento non ci sono, con il primo momento dove si trovano: scegliendole si cambia anche il momento. */
+export function templatesElsewhere(m: MomentKey, kind?: CardDef['kind']): { t: TemplateDef; moment: MomentKey }[] {
+  const seen = new Set(templatesFor(m, kind).map((t) => t.id));
+  const out: { t: TemplateDef; moment: MomentKey }[] = [];
+  for (const k of MOMENT_ORDER) {
+    if (k === m || (kind === 'event' && !EVENT_MOMENTS.includes(k))) continue;
+    for (const t of templatesFor(k, kind)) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      out.push({ t, moment: k });
+    }
+  }
+  return out;
+}
+
 export function fromSpec(spec: EffectSpec): EditEffect {
   const t = TEMPLATES[spec.template];
   const moment = specMoment(spec);
@@ -75,7 +96,10 @@ export function fromSpec(spec: EffectSpec): EditEffect {
     ec2: spec.ec2 ?? CARDS[0].code,
     hw: spec.hw ?? 'own_play',
     hp: spec.hp ?? 'both',
+    es: spec.es ?? 'any',
+    ew: spec.ew ?? 'any',
     link: spec.link ?? 'none',
+    lk: spec.lk ?? '',
     limit: spec.limit ?? 'none',
     grow: spec.grow ?? 0,
     delay: specDelay(spec),
@@ -107,7 +131,12 @@ function toSpec(ed: EditEffect): EffectSpec {
         if (CARD_FILTERS.includes(ed.ef2)) spec.ec2 = ed.ec2;
       }
     }
-    if (canLimit(ed.moment) && (ed.limit === 'turn' || ed.limit === 'game')) spec.limit = ed.limit;
+    if (ed.moment === 'react') {
+      const trig = TRIGGERS.find((tr) => tr.v === ed.trigger);
+      if (trig?.sides && ed.es !== 'any') spec.es = ed.es as EffectSpec['es'];
+      if (trig?.at && ed.ew !== 'any') spec.ew = ed.ew as EffectSpec['ew'];
+    }
+    if (canLimit(ed.moment) && LIMIT_TEXT[ed.limit]) spec.limit = ed.limit as EffectSpec['limit'];
     if (ed.moment === 'delay') spec.delay = Math.max(1, ed.delay);
     else if (canDelay(spec.on) && ed.delay > 0) spec.delay = ed.delay;
     if (ed.moment === 'react' && ed.grow > 0 && !spec.delay && amountKey(t)) spec.grow = ed.grow;
@@ -124,7 +153,7 @@ function toSpec(ed: EditEffect): EffectSpec {
 export const canLimit = (m: MomentKey): boolean => m === 'react' || m === 'hidden' || LIMIT_MOMENTS.includes(m);
 
 /** I campi che dicono quando scatta un effetto: chi è legato li prende da quello prima. */
-const MOMENT_KEYS = ['on', 'hw', 'hp', 'ef', 'en', 'ec', 'ef2', 'en2', 'ec2', 'onCost', 'onEach', 'after', 'limit', 'delay'] as const;
+const MOMENT_KEYS = ['on', 'hw', 'hp', 'ef', 'en', 'ec', 'ef2', 'en2', 'ec2', 'es', 'ew', 'onCost', 'onEach', 'after', 'limit', 'delay'] as const;
 
 /** Un effetto legato scatta con quello prima: ne copia momento, innesco, filtro e costo di attivazione. */
 export function toSpecs(effects: EditEffect[]): EffectSpec[] {
@@ -138,10 +167,13 @@ export function toSpecs(effects: EditEffect[]): EffectSpec[] {
       for (const k of MOMENT_KEYS) if (prev[k] !== undefined) (spec as unknown as Record<string, unknown>)[k] = prev[k];
       // A fine turno e a inizio turno ogni effetto legato ha il suo «Quante volte».
       if (LIMIT_MOMENTS.includes(prev.on ?? '')) {
-        if (ed.limit === 'turn' || ed.limit === 'game') spec.limit = ed.limit;
+        if (LIMIT_TEXT[ed.limit]) spec.limit = ed.limit as EffectSpec['limit'];
         else delete spec.limit;
       }
       spec.link = ed.link as EffectSpec['link'];
+      // Il «fin dove» resta solo se qui si può scegliere (spostando gli effetti può non servire più).
+      const { scope } = linkInfo([...out, spec], i);
+      if (scope === 'alt' ? ed.lk === 'one' || ed.lk === 'all' : scope === 'step' && ed.lk === 'in') spec.lk = ed.lk as EffectSpec['lk'];
     }
     out.push(spec);
   });
@@ -206,13 +238,22 @@ export function setMoment(effects: EditEffect[], i: number, m: MomentKey, kind?:
 
 export function setTemplate(effects: EditEffect[], i: number, tid: string, kind?: CardDef['kind']): EditEffect[] {
   if (!TEMPLATES[tid]) return effects;
+  // Un'azione di un altro momento («Sempre», «In mano»…) porta con sé il suo momento.
+  const cur = effects[i];
+  // Un effetto legato segue il momento di quello prima: solo azioni.
+  if (isLinked(effects, i) && !TEMPLATES[tid].act) return effects;
+  if (cur && !isLinked(effects, i) && !templatesFor(cur.moment, kind).some((t) => t.id === tid)) {
+    const there = templatesElsewhere(cur.moment, kind).find((x) => x.t.id === tid);
+    if (!there) return effects;
+    effects = setMoment(effects, i, there.moment, kind);
+  }
   return fitEffect(effects.map((e, k) => (k === i ? { ...e, template: tid, params: withDefaults(TEMPLATES[tid], {}) } : e)), i, kind);
 }
 
 export function setLink(effects: EditEffect[], i: number, link: string, kind?: CardDef['kind']): EditEffect[] {
   const cur = effects[i];
   const swap = link !== 'none' && !TEMPLATES[cur.template]?.act;
-  return fitEffect(effects.map((e, k) => (k === i ? { ...e, link, ...(swap ? { template: 'give', params: withDefaults(TEMPLATES.give, {}) } : {}) } : e)), i, kind);
+  return fitEffect(effects.map((e, k) => (k === i ? { ...e, link, lk: '', ...(swap ? { template: 'give', params: withDefaults(TEMPLATES.give, {}) } : {}) } : e)), i, kind);
 }
 
 /** Da personaggio a Evento (o viceversa): i momenti che un Evento non ha diventano «Quando lo giochi», e le scelte si sistemano. */

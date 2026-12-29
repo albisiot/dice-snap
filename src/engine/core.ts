@@ -9,6 +9,7 @@ import {
   type Actor,
   type CardDef,
   type Chain,
+  type Db,
   type Decider,
   type DeckMod,
   type Delay,
@@ -25,6 +26,7 @@ import {
   type ThreatFx,
   type Unit,
   type ZoneEffect,
+  type FlagRules,
 } from './types';
 
 // ---------- Contesto ----------
@@ -54,6 +56,7 @@ export function cloneG(g: G, opts: { quiet?: boolean; deciders?: [Decider, Decid
   // Le prove per scegliere una carta dentro una reazione ricordano chi sta già reagendo: senza, la carta reagirebbe
   // di nuovo dentro la prova, e così via all'infinito.
   rt.reacting = new Set(g.rt.reacting);
+  if (g.rt.threatOn?.size) rt.threatOn = new Set(g.rt.threatOn);
   rt.depth = g.rt.depth;
   rt.gainDepth = g.rt.gainDepth;
   rt.drawDepth = g.rt.drawDepth;
@@ -68,6 +71,14 @@ export function cloneG(g: G, opts: { quiet?: boolean; deciders?: [Decider, Decid
   rt.actor = g.rt.actor;
   if (g.rt.pending) rt.pending = structuredClone(g.rt.pending);
   return { s, db: g.db, decide: opts.deciders ?? g.decide, rt };
+}
+
+const LOOSE = new WeakMap<Record<string, CardDef>, string[]>();
+/** Le carte che possono uscire a caso o stare in un mazzo: tutte, tranne quelle speciali e quelle da finire (si cercano una volta sola). */
+export function catalogCodes(db: Pick<Db, 'cards'>): string[] {
+  let list = LOOSE.get(db.cards);
+  if (!list) LOOSE.set(db.cards, (list = Object.keys(db.cards).filter((c) => !db.cards[c].only)));
+  return list;
 }
 
 export const other = (side: Side): Side => (side === 0 ? 1 : 0);
@@ -155,7 +166,7 @@ export function log(g: G, text: string, refs?: Unit[], side?: Side) {
 }
 
 /** Gli eventi che non si vedono sul tabellone (non servono alle animazioni dello svelamento). */
-const UNSEEN_EVS = new Set<Ev['type']>(['lead', 'threat_revealed', 'arrived', 'event_played', 'arrive_effect', 'turn_start', 'turn_end', 'game_end', 'touched', 'activated']);
+const UNSEEN_EVS = new Set<Ev['type']>(['lead', 'objective', 'threat_revealed', 'arrived', 'event_played', 'arrive_effect', 'turn_start', 'turn_end', 'game_end', 'touched', 'activated']);
 
 /** Tutto lo stato che un effetto può cambiare (per dire se ha fatto qualcosa, anche un segno che non si vede). */
 function fullSig(g: G): string {
@@ -290,7 +301,16 @@ export function isUntouchable(g: G, u: Unit): boolean {
   const own = u.text ?? u.code;
   if (!set.has(own) && !u.extra?.some((c) => set.has(c.replace(/^([A-Z]:)+/, '')))) return false;
   const fx = u.extra?.length && g.db.combo ? comboFx(g, [own, ...u.extra]) : g.db.fx[own];
-  return !!fx?.untouchable && flagsOn(g, u, fx);
+  if (!fx?.untouchable) return false;
+  if (!fx.flagParts) return flagsOn(g, u, fx);
+  // Solo a una condizione: mentre la si guarda, le altre carte così si vedono (niente giri in tondo).
+  if (g.rt.untouching) return false;
+  g.rt.untouching = true;
+  try {
+    return !!flagsNow(g, u, fx)?.untouchable;
+  } finally {
+    g.rt.untouching = false;
+  }
 }
 
 /** L'effetto in corso è di un'altra carta (o di un Imprevisto) e questa carta non si tocca. */
@@ -302,6 +322,8 @@ export function shielded(g: G, u: Unit): boolean {
 export function handUntouchable(g: G, side: Side, hc: HandCard): boolean {
   const code = hc.textOf ?? hc.code;
   if (!g.db.untouchable?.has(code) || hc.muted) return false;
+  // In mano non ha un rione: «Intoccabile se…» vale solo in gioco.
+  if (g.db.fx[code].flagParts?.every((x) => x.ok || !x.is.untouchable)) return false;
   return !(g.db.fx[code] as ZoneEffect & { flagsAfter?: boolean }).flagsAfter || objDone(g, side, hc.code);
 }
 export function shieldedHand(g: G, side: Side, hc: HandCard): boolean {
@@ -413,6 +435,7 @@ function comboFx(g: G, codes: string[]): ZoneEffect {
 export function fxOf(g: G, u: Unit): ZoneEffect | null {
   if (!u.code || u.silenced) return null;
   if (g.s.zones[u.zone]?.silenced && !isUntouchable(g, u)) return null;
+  if (u.held && heldMute(g, u)) return null;
   // Testo sostituito: quello di un'altra carta al posto del suo.
   const own = u.text ?? u.code;
   // Testo copiato o preso con una fusione: il suo testo più quello delle altre carte.
@@ -492,6 +515,27 @@ export function flagsOn(g: G, u: Unit, fx: ZoneEffect): boolean {
   return !(fx as ZoneEffect & { flagsAfter?: boolean }).flagsAfter || objDone(g, u.side, u.code);
 }
 
+/** Più regole fisse insieme: vince la più forte, e le resistenze si sommano. */
+export function mergeFlags(list: FlagRules[]): FlagRules {
+  const out: FlagRules = {};
+  for (const p of list) {
+    if (p.nullifies) out.nullifies = p.nullifies === 'all' || out.nullifies === 'all' ? 'all' : 'foes';
+    if (p.capOpponents !== undefined) out.capOpponents = Math.min(out.capOpponents ?? Infinity, p.capOpponents);
+    if (p.doublesOngoing) out.doublesOngoing = true;
+    if (p.doublesArrive) out.doublesArrive = true;
+    if (p.untouchable) out.untouchable = true;
+    if (p.standIn) out.standIn = out.standIn === 'any' ? 'any' : p.standIn;
+    if (p.survive) out.survive = { n: (out.survive?.n ?? 0) + p.survive.n, gain: Math.max(out.survive?.gain ?? 0, p.survive.gain) };
+  }
+  return out;
+}
+
+/** Le regole fisse di una carta che valgono adesso (null: nessuna). */
+export function flagsNow(g: G, u: Unit, fx: ZoneEffect): FlagRules | null {
+  if (!flagsOn(g, u, fx)) return null;
+  return fx.flagParts ? mergeFlags(fx.flagParts.filter((x) => !x.ok || x.ok(g, u)).map((x) => x.is)) : fx;
+}
+
 // ---------- Tabellone ----------
 
 /** Gli effetti dell'Imprevisto di un rione, se valgono: scoperto, rione non distrutto né senza effetti. */
@@ -509,6 +553,9 @@ const printedTalent = (g: G, u: Unit, a: Ability): boolean => !!u.code && !!g.db
 /** La carta in gioco ha questo talento? Quelli scritti, più quelli dati e meno quelli tolti dagli effetti. */
 export function hasTalent(g: G, u: Unit, a: Ability): boolean {
   if (!u.code) return false;
+  // Dato o tolto «finché…»: vince l'ultimo.
+  const h = heldNow(g, u, `tal:${a}`);
+  if (h) return h.n > 0;
   const v = u.data[`tl_${a}`];
   return v ? v > 0 : printedTalent(g, u, a);
 }
@@ -666,6 +713,7 @@ export interface BoardInfo {
 
 export function applyLossGuards(g: G, target: Unit, delta: number, by: Side | null): number {
   let d = delta;
+  if (heldSafe(g, target, 'loss', by)) return 0;
   const alone = isUntouchable(g, target);
   for (const p of g.s.units) {
     if (alone && p !== target) continue;
@@ -712,6 +760,7 @@ export function ampFactor(g: G, t: Unit, d: number): number {
 }
 
 export function isGuarded(g: G, action: GuardAction, target: Unit, by: Side | null): boolean {
+  if (heldSafe(g, target, action, by)) return true;
   const alone = isUntouchable(g, target);
   for (const p of g.s.units) {
     if (alone && p !== target) continue;
@@ -751,7 +800,7 @@ function boardOf(g: G): BoardInfo {
     const doubled = s.units.some((o) => {
       if (alone || o === src || o.side !== src.side || o.zone !== src.zone) return false;
       const ofx = fxOf(g, o);
-      return !!ofx?.doublesOngoing && flagsOn(g, o, ofx);
+      return !!ofx?.doublesOngoing && !!flagsNow(g, o, ofx)?.doublesOngoing;
     });
     return doubled || src.data.doubled ? 2 : 1;
   };
@@ -772,6 +821,7 @@ function boardOf(g: G): BoardInfo {
   for (const u of s.units) {
     if (!u.held) continue;
     for (const h of u.held) {
+      if (h.k) continue;
       const src = heldOn(g, h);
       if (!src || (src !== u && isUntouchable(g, u))) continue;
       let d = h.n * ampFactor(g, u, h.n);
@@ -797,8 +847,9 @@ function boardOf(g: G): BoardInfo {
 
   // Tetti e azzeramenti.
   for (const src of s.units) {
-    const fx = fxOf(g, src);
-    if (!fx || !flagsOn(g, src, fx)) continue;
+    const all = fxOf(g, src);
+    const fx = all && (all.nullifies || all.capOpponents !== undefined) ? flagsNow(g, src, all) : null;
+    if (!fx) continue;
     if (fx.capOpponents !== undefined) {
       for (const t of unitsIn(g, src.zone, other(src.side))) {
         if (isUntouchable(g, t)) continue;
@@ -915,6 +966,19 @@ function canHear(g: G, uid: number, ev: Ev): boolean {
   return ![ev.unit, ev.other].some((x) => x && x.uid !== uid && isUntouchable(g, x));
 }
 
+/** L'Imprevisto di un rione reagisce a una carta eliminata o spostata lì (non a quello che succede mentre reagisce lui). */
+function threatReacts(g: G, what: 'moved' | 'eliminated', zone: number, u: Unit) {
+  const run = threatFx(g, zone)?.[what];
+  if (!run || g.rt.threatOn?.has(zone) || isUntouchable(g, u)) return;
+  const on = (g.rt.threatOn ??= new Set());
+  on.add(zone);
+  try {
+    asThreat(g, () => run(g, zone, u));
+  } finally {
+    on.delete(zone);
+  }
+}
+
 export function emit(g: G, ev: Ev) {
   const rt = g.rt;
   // Una carta che entra può riempire i posti di quel lato: conta per «hai riempito un rione N volte».
@@ -948,6 +1012,7 @@ export function emit(g: G, ev: Ev) {
     }
     const come = ev.type === 'arrived' && ev.unit && g.s.units.includes(ev.unit) && !isUntouchable(g, ev.unit) ? ev.unit : null;
     if (come) asThreat(g, () => threatFx(g, come.zone)?.arrive?.(g, come.zone, come, !!ev.played));
+    if ((ev.type === 'moved' || ev.type === 'eliminated') && ev.unit && ev.zone !== undefined) threatReacts(g, ev.type, ev.zone, ev.unit);
     const subject = ev.unit;
     if (
       subject &&
@@ -998,11 +1063,107 @@ export function changePresence(g: G, u: Unit, delta: number, by: Side | null): n
   return d;
 }
 
-/** Chi dà quell'Influenza «finché…», se adesso conta: è in gioco, ha ancora il suo effetto e la condizione è vera. */
+/** Chi dà quell'effetto «finché…», se adesso conta: è in gioco, ha ancora il suo effetto e la condizione è vera. */
 export function heldOn(g: G, h: Held): Unit | null {
   const src = g.s.units.find((x) => x.uid === h.by);
   if (!src || src.silenced || (g.s.zones[src.zone]?.silenced && !isUntouchable(g, src))) return null;
-  return h.c === 'always' || g.db.cond?.(g, src, h.c) ? src : null;
+  // Due carte che si tolgono l'effetto a vicenda «finché…» restano senza tutte e due.
+  if (h.k !== 'mute' && src.held && heldMute(g, src)) return null;
+  if (h.c === 'always') return src;
+  if (!h.k || g.rt.holding) return g.db.cond?.(g, src, h.c) ? src : null;
+  // La condizione si guarda com'è la partita senza questi effetti: così non gira in tondo.
+  g.rt.holding = true;
+  try {
+    return g.db.cond?.(g, src, h.c) ? src : null;
+  } finally {
+    g.rt.holding = false;
+  }
+}
+
+/** Vale adesso? Fino a un turno preciso, oppure finché chi lo dà è in gioco e la condizione è vera. */
+export const holds = (g: G, h: Held): boolean => (h.until !== undefined ? g.s.turn <= h.until : !!heldOn(g, h));
+
+/** L'effetto «finché…» di quel tipo che vale adesso su una carta in gioco (l'ultimo arrivato). */
+function heldNow(g: G, u: Unit, k: string): Held | null {
+  if (!u.held || g.rt.holding) return null;
+  for (let i = u.held.length - 1; i >= 0; i--) {
+    const h = u.held[i];
+    if (h.k === k && (h.by === u.uid || !isUntouchable(g, u)) && holds(g, h)) return h;
+  }
+  return null;
+}
+/** Una carta in gioco adesso è senza effetto per colpa di un «finché…»? */
+export const heldMute = (g: G, u: Unit): boolean => !!heldNow(g, u, 'mute');
+/** È senza effetto, per sempre, per un po' o «finché…» (il rione senza effetti si guarda a parte). */
+export const isMuted = (g: G, u: Unit): boolean => u.silenced || heldMute(g, u);
+/** Spostabile «finché…». */
+export const heldMove = (g: G, u: Unit): boolean => !!heldNow(g, u, 'move');
+
+/** «Protegge una carta»: che cosa non le può succedere. */
+const SAFE_FROM: Record<string, readonly string[]> = {
+  loss: ['loss'],
+  eliminate: ['eliminate', 'exile'],
+  destroy: ['eliminate'],
+  move: ['move', 'control'],
+  all: ['loss', 'eliminate', 'exile', 'move', 'control'],
+  silence: ['silence'],
+};
+function heldSafe(g: G, u: Unit, action: GuardAction | 'loss', by: Side | null): boolean {
+  if (!u.held || g.rt.holding) return false;
+  return u.held.some((h) => {
+    const [k, from, who] = h.k?.split(':') ?? [];
+    return k === 'safe' && !!SAFE_FROM[from]?.includes(action) && (who === 'any' || by !== u.side) && holds(g, h);
+  });
+}
+
+/** Il testo del registro: finché la carta che lo dà è in gioco, o finché vale la sua condizione. */
+const untilText = (c: string) => `finché ${c === 'always' ? '{1} è in gioco' : 'vale la condizione di {1}'}`;
+
+/**
+ * Dà a una carta in gioco un effetto «finché…» (vedi `Held.k`), o fino alla fine del turno `until`.
+ * Dice se è cambiato qualcosa; what: come si legge nel registro («{0} è Spostabile»).
+ */
+export function holdOn(g: G, u: Unit, h: Held, what: string): boolean {
+  const from = findUnit(g, h.by);
+  if (!inPlay(g, u) || shielded(g, u) || (h.until === undefined && !from)) return false;
+  const list = (u.held ??= []);
+  const same = list.find((x) => x.by === h.by && x.c === h.c && x.k === h.k && (x.until === undefined) === (h.until === undefined));
+  if (same) {
+    if (same.n === h.n && (h.until === undefined || same.until! >= h.until)) return false;
+    list.splice(list.indexOf(same), 1);
+  }
+  list.push({ ...h });
+  if (h.until === undefined) log(g, `${what} ${untilText(h.c)}.`, [u, from!]);
+  else log(g, `${what}${h.until >= FOREVER ? ' per il resto della partita' : ` fino alla fine del turno ${h.until}`}.`, [u]);
+  noteTouched(g, u.side, u.code ?? '', u);
+  return true;
+}
+/** «Per il resto della partita» in un effetto con una scadenza. */
+export const FOREVER = 99;
+
+/** Una carta resta senza effetto «finché…»: chi reagisce a «perde l'effetto» se ne accorge solo se adesso conta. */
+export function holdMute(g: G, u: Unit, src: Unit, c: string) {
+  if (!u.code || !inPlay(g, u) || shielded(g, u) || (u.silenced && u.data.muteEnd === undefined)) return;
+  if (isGuarded(g, 'silence', u, src.side)) {
+    log(g, '{0} non può perdere l\'effetto.', [u]);
+    return;
+  }
+  const had = isMuted(g, u);
+  if (!holdOn(g, u, { by: src.uid, n: 1, c, k: 'mute' }, '{0} resta senza effetto') || had || !isMuted(g, u)) return;
+  emit(g, { type: 'silenced', unit: u, zone: u.zone, side: u.side, by: src.side });
+  textChanged(g, u, src.side);
+}
+
+/** Una carta in mano costa di più o di meno «finché…». */
+export function holdCost(g: G, side: Side, hc: HandCard, n: number, src: Unit, c: string): boolean {
+  const from = findUnit(g, src.uid);
+  if (!from || n === 0 || shieldedHand(g, side, hc)) return false;
+  const list = (hc.held ??= []);
+  const same = list.find((h) => h.by === src.uid && h.c === c);
+  if (same) same.n += n;
+  else list.push({ by: src.uid, n, c, k: 'cost' });
+  noteTouched(g, side, hc.code);
+  return true;
 }
 
 /** Dà (o toglie) Influenza a una carta finché src è in gioco e la condizione è vera. Più volte dalla stessa carta si somma. */
@@ -1010,10 +1171,10 @@ export function holdPresence(g: G, u: Unit, delta: number, src: Unit, c: string)
   const from = findUnit(g, src.uid);
   if (!from || !inPlay(g, from) || !inPlay(g, u) || delta === 0 || shielded(g, u)) return false;
   const list = (u.held ??= []);
-  const same = list.find((h) => h.by === src.uid && h.c === c);
+  const same = list.find((h) => !h.k && h.by === src.uid && h.c === c);
   if (same) same.n += delta;
   else list.push({ by: src.uid, n: delta, c });
-  log(g, `{0}: ${delta > 0 ? '+' : '−'}${Math.abs(delta)} Influenza finché ${c === 'always' ? '{1} è in gioco' : 'vale la condizione di {1}'}.`, [u, from]);
+  log(g, `{0}: ${delta > 0 ? '+' : '−'}${Math.abs(delta)} Influenza ${untilText(c)}.`, [u, from]);
   noteTouched(g, u.side, u.code ?? '', u);
   return true;
 }
@@ -1129,8 +1290,9 @@ function standIn(g: G, u: Unit, by: Side | null): Unit | null {
   if (isUntouchable(g, u)) return null;
   for (const p of g.s.units) {
     if (p === u || p.side !== u.side) continue;
-    const fx = fxOf(g, p);
-    if (!fx?.standIn || !flagsOn(g, p, fx) || (fx.standIn === 'here' && p.zone !== u.zone)) continue;
+    const all = fxOf(g, p);
+    const fx = all?.standIn ? flagsNow(g, p, all) : null;
+    if (!fx?.standIn || (fx.standIn === 'here' && p.zone !== u.zone)) continue;
     if (!shielded(g, p) && !isGuarded(g, 'eliminate', p, by)) return p;
   }
   return null;
@@ -1139,8 +1301,8 @@ function standIn(g: G, u: Unit, by: Side | null): Unit | null {
 /** «La prima volta che sta per essere eliminata, resta in gioco e ottiene +N»: si è salvata? */
 function survives(g: G, u: Unit): boolean {
   const fx = fxOf(g, u);
-  const sv = fx?.survive;
-  if (!sv || !flagsOn(g, u, fx) || (u.data.survived ?? 0) >= sv.n) return false;
+  const sv = fx?.survive && flagsNow(g, u, fx)?.survive;
+  if (!sv || (u.data.survived ?? 0) >= sv.n) return false;
   u.data.survived = (u.data.survived ?? 0) + 1;
   log(g, '{0} stava per essere eliminata, ma resta in gioco.', [u]);
   // Per chi voleva eliminarla non è successo niente: «se lo fai» no, «altrimenti» sì.
@@ -1442,7 +1604,7 @@ function arriveTwice(g: G, u: Unit): boolean {
   return g.s.units.some((o) => {
     if (o === u || o.side !== u.side || o.zone !== u.zone) return false;
     const ofx = fxOf(g, o);
-    return !!ofx?.doublesArrive && flagsOn(g, o, ofx);
+    return !!ofx?.doublesArrive && !!flagsNow(g, o, ofx)?.doublesArrive;
   });
 }
 

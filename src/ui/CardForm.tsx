@@ -22,6 +22,11 @@ const BANDS: Record<Rarity, { cost: string; table: string; note: string }> = {
   5: { cost: '3–5', table: '3→11, 4→13, 5→15', note: `effetto forte: da −1 a −3 ${W.pres}` },
 };
 const FACTIONS: Faction[] = ['hero', 'villain', 'neutral'];
+const ONLY_OPTIONS: PickOption[] = [
+  { v: '', label: 'nei mazzi e fra le carte a caso' },
+  { v: 'effect', label: 'speciale: solo con un effetto' },
+  { v: 'draft', label: 'da finire: non esce ancora' },
+];
 
 interface Draft {
   name: string;
@@ -33,6 +38,8 @@ interface Draft {
   lore: string;
   team: string;
   next: string;
+  /** Dove si trova: nei mazzi (''), solo con un effetto, o ancora da finire. */
+  only: '' | 'effect' | 'draft';
   cost: number;
   presence: number;
   isEvent: boolean;
@@ -48,6 +55,8 @@ const draftOf = (c: CardDef): Draft => ({
   lore: c.lore,
   team: c.team ?? '',
   next: c.next ?? '',
+  // Una carta mai salvata, salvandola, va nei mazzi (se non scegli altro).
+  only: c.only === 'effect' || c.only === 'draft' ? c.only : '',
   cost: c.cost,
   presence: c.presence,
   isEvent: c.kind === 'event',
@@ -67,6 +76,7 @@ function reviveDraft(x: Record<string, unknown>, base: Draft): Draft {
     lore: text('lore'),
     team: text('team'),
     next: text('next'),
+    only: x.only === 'effect' || x.only === 'draft' ? x.only : x.only === '' ? '' : base.only,
     faction: one('faction', FACTIONS),
     rarity: one('rarity', [1, 2, 3, 4, 5] as Rarity[]),
     family: one('family', FAMILIES),
@@ -137,6 +147,7 @@ export function CardForm({
   onDelete,
   onDuplicate,
   onTry,
+  onPower,
   scene,
   onScene,
   resume,
@@ -158,6 +169,8 @@ export function CardForm({
   onDuplicate: (c: CardDef) => void;
   /** Una partita di prova con la carta come si vede adesso. */
   onTry: (c: CardDef) => void;
+  /** «Quanto è forte?», con la carta come si vede adesso. */
+  onPower: (c: CardDef) => void;
   /** Da dove comincia la prova, in breve; onScene la fa scegliere. */
   scene: string;
   onScene: (c: CardDef) => void;
@@ -180,6 +193,8 @@ export function CardForm({
   const markSaved = useDraft(draftText, onDirty);
   const [savedText, setSavedText] = useState(draftText);
   const dirty = draftText !== savedText;
+  /** Mai salvata: si può salvare anche così com'è. */
+  const fresh = card.only === 'new';
   useKeptDraft({ kind: 'card', code: card.code, name: isCustom ? d.name.trim() || card.name : card.name }, dirty, draftText);
   // Una bozza ripresa è una modifica come le altre: con «Annulla» si torna alla carta salvata.
   const resumed = useRef<unknown>(null);
@@ -196,9 +211,9 @@ export function CardForm({
   const pres = isEvent ? 0 : d.presence;
   const teamV = d.team.trim().replace(/\s+/g, ' ');
   const preview: CardDef = useMemo(() => {
-    const { kind: _k, team: _t, next: _n, ...plain } = card;
+    const { kind: _k, team: _t, next: _n, only: _o, ...plain } = card;
     const identity = isCustom ? { name: d.name.trim(), epithet: d.epithet.trim(), faction: d.faction, rarity: d.rarity, family: d.family, talents: d.talents, lore: d.lore.trim() } : {};
-    const extra = { ...(teamV ? { team: teamV } : {}), ...(d.next ? { next: d.next } : {}) };
+    const extra = { ...(teamV ? { team: teamV } : {}), ...(d.next ? { next: d.next } : {}), ...(isCustom && d.only ? { only: d.only } : {}) };
     return { ...plain, ...identity, ...extra, ...(isEvent ? { kind: 'event' as const } : {}), cost: d.cost, presence: isEvent ? 0 : d.presence, effects: specs };
   }, [card, d, isCustom, isEvent, specs, teamV]);
 
@@ -330,7 +345,19 @@ export function CardForm({
             <Pick label="Rarità" value={String(d.rarity)} options={([1, 2, 3, 4, 5] as Rarity[]).map((r) => ({ v: String(r), label: RARITY_NAMES[r] }))} onChange={(v) => patch({ rarity: Number(v) as Rarity })} />
             <Pick label="Banda" value={d.faction} options={FACTIONS.map((f) => ({ v: f, label: FACTION_NAMES[f] }))} onChange={(v) => patch({ faction: v as Faction })} />
             <Pick label="Famiglia" value={d.family} options={FAMILIES.map((f) => ({ v: f, label: FAMILY_NAMES[f] }))} onChange={(v) => patch({ family: v as Family })} />
+            <Pick label="Dove si trova" value={d.only} options={ONLY_OPTIONS} onChange={(v) => patch({ only: v as Draft['only'] })} />
           </div>
+          {(fresh || d.only) && (
+            <div className="muted small" role="note">
+              {d.only === 'effect'
+                ? usedBy.length
+                  ? `Non sta nei mazzi e non esce mai a caso: la portano in gioco ${usedBy.map((n) => `«${n}»`).join(', ')}.`
+                  : 'Non sta nei mazzi e non esce mai a caso: arriva solo con un effetto che la indica (per esempio «Crea carte in mano» → una carta precisa, o la sua squadra). Per adesso nessuna carta la indica.'
+                : d.only === 'draft'
+                  ? 'Da finire: non sta nei mazzi, non esce a caso e il bot non la usa. Puoi provarla con «▶ Prova».'
+                  : 'Mai salvata: finché non premi «Salva» non esce in partita e il bot non la usa.'}
+            </div>
+          )}
           <Section title="Talenti" summary={d.talents.map((a) => ABILITY_NAMES[a]).join(', ') || 'nessuno'} open={d.talents.length === 0}>
             <span className="muted small">
               Quanti vuoi, anche nessuno: +{CONFIG.affinity.perTalent} {W.pres} per ognuno che l'{W.threat} del suo {W.zone} chiede, fino a +{CONFIG.affinity.max}.
@@ -387,6 +414,12 @@ export function CardForm({
               Originale: Costo {original.cost}, {original.kind === 'event' ? 'Evento' : `${W.pres} ${original.presence}`}.
             </>
           )}
+        </div>
+        <div className="row wrap">
+          <button type="button" className="btn small" disabled={!!error} onClick={() => onPower(preview)} title="Il bot gioca da solo 200 partite, con la carta e senza, e ti dice che differenza fa">
+            Quanto è forte?
+          </button>
+          <span className="muted small">Il bot la prova da solo in 200 partite.</span>
         </div>
       </Section>
       <Section title="Squadra e forma successiva" summary={[teamV, nextName && `poi «${nextName}»`].filter(Boolean).join(', ') || 'facoltative'}>
@@ -455,7 +488,7 @@ export function CardForm({
         }
         text={text || 'Nessun effetto.'}
         error={error}
-        dirty={dirty}
+        dirty={dirty || fresh}
         canUndo={canUndo}
         onUndo={undo}
         onOpen={() => setFull(true)}

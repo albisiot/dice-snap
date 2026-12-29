@@ -1,12 +1,13 @@
 // La vista di un lato: ciò che quel giocatore può vedere, e niente di più.
 // Il client mostra solo questa: mano e mazzo avversari, Imprevisti coperti e carte coperte restano nascosti.
 import { CONFIG } from './config';
-import { baseOf, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, heldOn, isFrontLine, other, sizeOf, talentMod, threatFx } from './core';
+import { baseOf, card, computeBoard, delaysOf, findUnit, fxOf, handBonus, heldMute, holds, FOREVER, isFrontLine, other, sizeOf, talentMod, threatFx } from './core';
 import { isHiddenFor } from './deciders';
-import { whileText } from './effects/helpers';
+import { SAFE_WHAT, whileText } from './effects/helpers';
 import { PART_NAMES } from './effects/templates';
 import { canActivateNow, canMoveNow, activationCost, forcedModes, forcedZone, handCostAnywhere, seesFirst, zoneClosing } from './game';
-import { ABILITIES, type Ability, type ForceMode, type G, type HandCard, type LogLine, type Move, type Play, type Quest, type Result, type Seen, type Side, type Threat, type Unit } from './types';
+import { ABILITY_NAMES, W } from './theme';
+import { ABILITIES, type Ability, type ForceMode, type G, type HandCard, type Held, type LogLine, type Move, type Play, type Quest, type Result, type Seen, type Side, type Threat, type Unit } from './types';
 
 /** Un testo che una carta ha in più, preso da un'altra: tutto, o solo la parte di un momento («All'arrivo», «Sempre»…). */
 export interface ExtraView {
@@ -15,6 +16,17 @@ export interface ExtraView {
   part: string | null;
   /** Il nome da mostrare: «Nome», «Nome (solo «Sempre»)», «Nome (×2)». */
   label: string;
+}
+
+/** Un effetto «finché…» su una carta: che cosa dà, se adesso conta, da chi e fino a quando. */
+export interface HeldView {
+  /** «+3 Influenza», «Senza effetto», «Non può essere eliminata»… */
+  what: string;
+  on: boolean;
+  /** Il nome di chi lo dà ('' se vale fino a un turno preciso, qualunque cosa succeda). */
+  from: string;
+  mine: boolean;
+  until: string;
 }
 
 export interface UnitView {
@@ -55,8 +67,10 @@ export interface UnitView {
   shield: number;
   /** I «Ritardo (N)» che contano: turni interi che mancano, il turno alla cui fine scattano, che cosa faranno. */
   delays: { left: number; at: number; body: string }[];
-  /** Influenza «finché…» ricevuta da carte in gioco: quanta, se adesso conta, da chi e fino a quando. */
-  held: { n: number; on: boolean; from: string; mine: boolean; until: string }[];
+  /** Influenza e altri effetti «finché…» ricevuti da carte in gioco. */
+  held: HeldView[];
+  /** È senza effetto solo «finché…»: può riaverlo. */
+  heldMute: boolean;
   /** I talenti cambiati dagli effetti: 1 dato, −1 tolto. */
   talents: Partial<Record<Ability, 1 | -1>>;
 }
@@ -115,6 +129,8 @@ export interface HandView {
   textOf: string | null;
   /** I testi in più, presi da altre carte: li ha anche quando la giochi. */
   extra: ExtraView[];
+  /** Costo in più o in meno «finché…». */
+  held: HeldView[];
 }
 
 export interface SideView {
@@ -207,7 +223,8 @@ export function buildView(g: G, viewer: Side): SideView {
         base: hidden ? 0 : u.base,
         bonus: hidden ? 0 : u.bonus,
         hidden,
-        silenced: !hidden && (u.silenced || s.zones[z].silenced),
+        silenced: !hidden && (u.silenced || s.zones[z].silenced || heldMute(g, u)),
+        heldMute: !hidden && !u.silenced && heldMute(g, u),
         mutedUntil: !hidden && u.silenced && u.data.muteEnd !== undefined ? u.data.muteEnd : null,
         tagged: !!u.data.tagged,
         token: !hidden && !u.code,
@@ -223,7 +240,7 @@ export function buildView(g: G, viewer: Side): SideView {
         created: !hidden && !!u.data.created,
         shield: hidden ? 0 : (u.data.shield ?? 0),
         delays: hidden ? [] : delaysOf(g, u),
-        held: hidden ? [] : heldViews(g, u, viewer),
+        held: hidden ? [] : heldViews(g, u.held, viewer, u.uid),
         talents: hidden || !u.code ? {} : Object.fromEntries(ABILITIES.flatMap((a) => (talentMod(g, u, a) ? [[a, talentMod(g, u, a)]] : []))),
       });
     }
@@ -275,6 +292,7 @@ export function buildView(g: G, viewer: Side): SideView {
       muted: !!h.muted,
       textOf: h.textOf ? card(g, h.textOf).name : null,
       extra: extraViews(g, h.extra),
+      held: heldViews(g, h.held, viewer),
     })),
     charge: sd.charge,
     deckCount: sd.deck.length,
@@ -367,14 +385,26 @@ export function peekPlan(g: G, viewer: Side, plan: { plays: Play[]; acts: number
   };
 }
 
-/** L'Influenza «finché…» di una carta, finché chi la dà è in gioco. Se chi la dà è coperta non si dice chi è né la condizione. */
-function heldViews(g: G, u: Unit, viewer: Side): UnitView['held'] {
-  return (u.held ?? []).flatMap((h) => {
+/** Che cosa dà un effetto «finché…». */
+function heldWhat(h: Held): string {
+  if (!h.k) return `${h.n > 0 ? '+' : '−'}${Math.abs(h.n)} ${W.pres}`;
+  if (h.k === 'mute') return 'Senza effetto';
+  if (h.k === 'move') return 'Spostabile una volta per turno';
+  if (h.k === 'cost') return `Costa ${Math.abs(h.n)} in ${h.n > 0 ? 'più' : 'meno'}`;
+  const [k, x] = h.k.split(':');
+  if (k === 'tal') return `${h.n > 0 ? 'Ha' : 'Non ha'} il talento ${ABILITY_NAMES[x as Ability] ?? x}`;
+  return `Non può ${(SAFE_WHAT[x] ?? SAFE_WHAT.loss).one}${h.k.endsWith(':any') ? '' : " per effetti dell'altro giocatore"}`;
+}
+
+/** Gli effetti «finché…» di una carta, finché chi li dà è in gioco. Se chi li dà è coperta non si dice chi è né la condizione. */
+function heldViews(g: G, list: Held[] | undefined, viewer: Side, self?: number): HeldView[] {
+  return (list ?? []).flatMap((h) => {
+    if (h.until !== undefined) return holds(g, h) ? [{ what: heldWhat(h), on: true, from: '', mine: true, until: h.until >= FOREVER ? 'per il resto della partita' : `fino alla fine del turno ${h.until}` }] : [];
     const src = findUnit(g, h.by);
     if (!src) return [];
     const secret = isHiddenFor(g, src, viewer);
-    const from = src === u ? 'questa carta' : secret ? 'una carta coperta' : src.name;
-    return [{ n: h.n, on: !!heldOn(g, h), from, mine: src.side === viewer, until: secret ? '' : whileText(h.c, from) }];
+    const from = src.uid === self ? 'questa carta' : secret ? 'una carta coperta' : src.name;
+    return [{ what: heldWhat(h), on: holds(g, h), from, mine: src.side === viewer, until: secret ? '' : whileText(h.c, from) }];
   });
 }
 
